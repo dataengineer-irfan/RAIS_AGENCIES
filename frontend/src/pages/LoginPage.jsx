@@ -12,7 +12,7 @@ export const LoginPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    const res = await login(username, password);
+    const res = await login(username.trim(), password);
     if (!res.success) {
       setError(res.error);
     }

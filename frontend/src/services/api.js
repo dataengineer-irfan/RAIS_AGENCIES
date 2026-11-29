@@ -227,15 +227,19 @@ api.interceptors.response.use(
   async (error) => {
     const config = error.config;
 
-    // Handle 401 Unauthorized
+    // Handle 401 Unauthorized (never reload/redirect when the login attempt itself fails)
     if (error.response && error.response.status === 401) {
-      localStorage.removeItem('rais_token');
-      localStorage.removeItem('rais_user');
-      if (typeof window !== 'undefined') {
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login';
-        } else {
-          window.location.reload();
+      const reqUrl = (config?.url || '').toLowerCase();
+      const isAuthLoginRequest = reqUrl.includes('/auth/login');
+      if (!isAuthLoginRequest) {
+        localStorage.removeItem('rais_token');
+        localStorage.removeItem('rais_user');
+        if (typeof window !== 'undefined') {
+          if (window.location.pathname !== '/login') {
+            window.location.href = '/login';
+          } else {
+            window.location.reload();
+          }
         }
       }
       return Promise.reject(error);
