@@ -29,7 +29,7 @@ import { emitDataUpdated } from './utils/eventBus';
 
 export const App = () => {
   const { isAuthenticated } = useAuth();
-  const [activeTab, setActiveTab] = useState('home');
+  const [activeTab, setActiveTab] = useState('billing');
   const [dashboardSubPage, setDashboardSubPage] = useState('overview');
   const [globalSearchTerm, setGlobalSearchTerm] = useState('');
 

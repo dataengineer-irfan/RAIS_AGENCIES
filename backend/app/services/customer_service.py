@@ -18,7 +18,13 @@ from app.services.audit_service import AuditService
 from app.domain.enums import AuditAction, InvoiceStatus, CustomerStatus
 from app.core.datetime_utils import get_ist_today
 
+_CUSTOMERS_LIST_CACHE: Dict[str, Any] = {}
+_CUSTOMERS_LIST_CACHE_TTL: float = 120.0  # 2 minutes server-side RAM cache
+
 class CustomerService:
+    @staticmethod
+    def invalidate_list_cache():
+        _CUSTOMERS_LIST_CACHE.clear()
     @staticmethod
     def get_customer_balances(db: Session, customer_id: str) -> Tuple[Decimal, Decimal, Decimal]:
         """
@@ -167,6 +173,14 @@ class CustomerService:
         skip: int = 0,
         limit: int = 100
     ) -> List[CustomerResponse]:
+        db_bind_id = id(db.get_bind()) if db.get_bind() is not None else "no_bind"
+        cache_key = f"{db_bind_id}_{search}_{status}_{skip}_{limit}"
+        now_ts = time.time()
+        if cache_key in _CUSTOMERS_LIST_CACHE:
+            ts, cached_data = _CUSTOMERS_LIST_CACHE[cache_key]
+            if now_ts - ts < _CUSTOMERS_LIST_CACHE_TTL:
+                return cached_data
+
         query = db.query(Customer)
         if status:
             query = query.filter(Customer.status == status)
@@ -238,12 +252,12 @@ class CustomerService:
             if row.product_id not in cost_map and row.purchase_cost is not None:
                 cost_map[row.product_id] = Decimal(str(row.purchase_cost))
 
-        # Single batch query for invoice items across all selected customers
+        # Single batch query for invoice items aggregated per customer/SKU/description
         inv_item_rows = db.query(
             Invoice.customer_id,
             InvoiceItem.product_id,
-            InvoiceItem.quantity,
-            InvoiceItem.line_total,
+            func.coalesce(func.sum(InvoiceItem.quantity), 0),
+            func.coalesce(func.sum(InvoiceItem.line_total), 0),
             Product.base_price,
             InvoiceItem.item_description,
             Product.purchase_cost
@@ -252,6 +266,12 @@ class CustomerService:
          .filter(
             Invoice.customer_id.in_(cust_ids),
             Invoice.status.in_(valid_statuses)
+        ).group_by(
+            Invoice.customer_id,
+            InvoiceItem.product_id,
+            Product.base_price,
+            InvoiceItem.item_description,
+            Product.purchase_cost
         ).all()
 
         profit_map = {cid: Decimal("0.00") for cid in cust_ids}
@@ -317,6 +337,7 @@ class CustomerService:
                 updated_at=c.updated_at
             )
             result.append(c_resp)
+        _CUSTOMERS_LIST_CACHE[cache_key] = (now_ts, result)
         return result
 
     @staticmethod
@@ -386,6 +407,7 @@ class CustomerService:
     def invalidate_alerts_cache(cls):
         cls._ALERTS_CACHE = None
         cls._ALERTS_CACHE_TIME = 0.0
+        cls.invalidate_list_cache()
 
     @classmethod
     def get_inactive_reorder_alerts(cls, db: Session, days_threshold: int = 5) -> List[Dict[str, Any]]:
@@ -744,6 +766,7 @@ class CustomerService:
 
         db.delete(customer)
         db.commit()
+        CustomerService.invalidate_alerts_cache()
 
         return {
             "success": True,

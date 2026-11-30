@@ -12,10 +12,10 @@ import {
 
 export const MobileBottomNav = ({ activeTab, setActiveTab }) => {
   const items = [
-    { id: 'home', label: 'Home', icon: Home },
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'customers', label: 'Outlets', icon: Users },
     { id: 'inventory', label: 'Inventory', icon: Boxes },
+    { id: 'orders', label: 'Orders', icon: ShoppingBag },
     { id: 'billing', label: 'Billing', icon: FileText },
   ];
 

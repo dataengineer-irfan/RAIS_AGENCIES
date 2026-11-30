@@ -37,6 +37,11 @@ class BillingService:
     def invalidate_cache(force_analytics: bool = False):
         global _INVOICES_CACHE, _LAST_ANALYTICS_INVALIDATION
         _INVOICES_CACHE.clear()
+        try:
+            from app.services.customer_service import CustomerService
+            CustomerService.invalidate_list_cache()
+        except Exception:
+            pass
 
         # Debounce heavy downstream analytical cache invalidation to at most once every 60 seconds
         now_ts = datetime.now(timezone.utc).timestamp()
@@ -70,11 +75,6 @@ class BillingService:
             from app.services.product_performance_service import _MATRIX_CACHE
             _MATRIX_CACHE["timestamp"] = 0
             _MATRIX_CACHE["data"] = None
-        except Exception:
-            pass
-        try:
-            from app.api.executive import invalidate_executive_cache
-            invalidate_executive_cache()
         except Exception:
             pass
 
@@ -1138,8 +1138,10 @@ class BillingService:
         balances_map: Optional[Dict[str, Decimal]] = None,
         first_inv_map: Optional[Dict[str, date]] = None,
         cost_map: Optional[Dict[str, Decimal]] = None,
-        is_list: bool = False
+        is_list: bool = False,
+        include_items: Optional[bool] = None
     ) -> InvoiceResponse:
+        compute_items = include_items if include_items is not None else (not is_list)
         cust_balance = None
         cust_since = None
         if balances_map is not None and inv.customer_id:
@@ -1171,7 +1173,7 @@ class BillingService:
             cust_since = inv.customer.created_at
 
         # Resolve product unit procurement costs (COGS) for gross profit analytics
-        if not is_list and cost_map is None and db and inv.items:
+        if compute_items and cost_map is None and db and inv.items:
             try:
                 from app.models.inventory import StockMovement
                 from app.models.catalogue import Product
@@ -1202,7 +1204,7 @@ class BillingService:
 
         total_inv_cogs = Decimal("0.00")
         items_resp = []
-        if not is_list:
+        if compute_items:
             for itm in (inv.items or []):
                 qty = Decimal(str(itm.quantity or "0"))
                 ltotal = Decimal(str(itm.line_total or "0"))
@@ -1242,10 +1244,10 @@ class BillingService:
                     )
                 )
 
-        invoice_cogs = total_inv_cogs.quantize(Decimal("0.01")) if not is_list else None
+        invoice_cogs = total_inv_cogs.quantize(Decimal("0.01")) if compute_items else None
         inv_total = Decimal(str(inv.total_amount or "0"))
-        invoice_profit = (inv_total - invoice_cogs).quantize(Decimal("0.01")) if (not is_list and invoice_cogs is not None) else None
-        invoice_margin = ((invoice_profit / inv_total) * Decimal("100")).quantize(Decimal("0.1")) if (not is_list and invoice_profit is not None and inv_total > Decimal("0")) else None
+        invoice_profit = (inv_total - invoice_cogs).quantize(Decimal("0.01")) if (compute_items and invoice_cogs is not None) else None
+        invoice_margin = ((invoice_profit / inv_total) * Decimal("100")).quantize(Decimal("0.1")) if (compute_items and invoice_profit is not None and inv_total > Decimal("0")) else None
 
         allocs_resp = []
         settled_received_amount = None
@@ -1253,7 +1255,7 @@ class BillingService:
         settled_payment_method = None
         settled_payment_number = None
 
-        if inv.allocations:
+        if not is_list and inv.allocations:
             for alloc in inv.allocations:
                 if alloc.payment:
                     if not is_list:
@@ -1369,7 +1371,8 @@ class BillingService:
             # Lean by default for global lists; include items when filtered by specific customer
             include_items = bool(customer_id)
         import time
-        cache_key = f"{customer_id}_{status}_{search}_{from_date}_{to_date}_{skip}_{limit}_{include_items}"
+        db_bind_id = id(db.get_bind()) if db.get_bind() is not None else "no_bind"
+        cache_key = f"{db_bind_id}_{customer_id}_{status}_{search}_{from_date}_{to_date}_{skip}_{limit}_{include_items}"
         now = time.time()
         if cache_key in _INVOICES_CACHE:
             ts, cached_data = _INVOICES_CACHE[cache_key]
@@ -1377,11 +1380,9 @@ class BillingService:
                 return cached_data
 
         if include_items:
-            from app.models.payment import PaymentAllocation
             query = db.query(Invoice).options(
                 joinedload(Invoice.customer),
-                selectinload(Invoice.items),
-                selectinload(Invoice.allocations).joinedload(PaymentAllocation.payment)
+                selectinload(Invoice.items)
             )
         else:
             query = db.query(Invoice).options(
@@ -1445,7 +1446,7 @@ class BillingService:
                 except Exception:
                     cost_map = {}
 
-        res = [BillingService._build_invoice_response(inv, db, balances_map=balances_map, cost_map=cost_map, is_list=(not include_items)) for inv in invoices]
+        res = [BillingService._build_invoice_response(inv, db, balances_map=balances_map, cost_map=cost_map, is_list=True, include_items=include_items) for inv in invoices]
         _INVOICES_CACHE[cache_key] = (now, res)
         return res
 

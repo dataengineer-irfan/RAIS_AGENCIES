@@ -97,54 +97,10 @@ export const HomePage = ({
     }
   };
 
-  // Initial mount + high-efficiency 5-minute polling + smart focus sync + immediate event bus
+  // Auto-polling, focus refetching, and forced mutation refreshes disabled to minimize Supabase egress
   useEffect(() => {
-    fetchBriefingData();
-
-    // 5-minute background telemetry polling (keeps Supabase egress minimal)
-    const pollInterval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchBriefingData(false, true);
-      }
-    }, 300000);
-
-    const handleVisibilityChange = () => {
-      // Only refetch on tab switch if at least 180s have passed since last sync
-      if (document.visibilityState === 'visible' && (Date.now() - lastFetchRef.current > 180000)) {
-        fetchBriefingData(false, true);
-      }
-    };
-
-    const handleWindowFocus = () => {
-      // Only refetch on window focus if at least 180s have passed since last sync
-      if (Date.now() - lastFetchRef.current > 180000) {
-        fetchBriefingData(false, true);
-      }
-    };
-
-    const handleDataUpdated = () => {
-      // Immediate refresh when user creates invoice, records payment, or edits data
-      fetchBriefingData(true, true);
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleWindowFocus);
-    window.addEventListener('rais:data-updated', handleDataUpdated);
-
-    return () => {
-      clearInterval(pollInterval);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleWindowFocus);
-      window.removeEventListener('rais:data-updated', handleDataUpdated);
-    };
+    fetchBriefingData(false, false);
   }, []);
-
-  // React immediately to global invoices/payments/orders events
-  useEffect(() => {
-    if (dataRefreshKey && dataRefreshKey > 0) {
-      fetchBriefingData(true, true);
-    }
-  }, [dataRefreshKey]);
 
   const handleSaveMemo = async () => {
     try {

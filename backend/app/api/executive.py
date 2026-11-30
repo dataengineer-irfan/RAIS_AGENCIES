@@ -155,17 +155,17 @@ def get_executive_briefing(
         if cr.product_id not in cost_map and cr.purchase_cost is not None:
             cost_map[cr.product_id] = float(cr.purchase_cost)
 
-    # Calculate MTD gross profit
+    # Calculate MTD gross profit (aggregated per SKU in SQL)
     mtd_items = db.query(
         InvoiceItem.product_id,
-        InvoiceItem.quantity,
-        InvoiceItem.line_total
+        func.coalesce(func.sum(InvoiceItem.quantity), 0),
+        func.coalesce(func.sum(InvoiceItem.line_total), 0)
     ).join(Invoice, Invoice.id == InvoiceItem.invoice_id)\
      .filter(
          Invoice.invoice_date >= first_day_month,
          Invoice.invoice_date <= today,
          Invoice.status.in_(valid_statuses)
-     ).all()
+     ).group_by(InvoiceItem.product_id).all()
 
     mtd_profit = 0.0
     for pid, qty, l_total in mtd_items:

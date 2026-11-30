@@ -421,10 +421,11 @@ class ReportingService:
 
         inv_items_sold = db.query(
             InvoiceItem.product_id,
-            InvoiceItem.quantity,
-            InvoiceItem.line_total
+            func.coalesce(func.sum(InvoiceItem.quantity), 0),
+            func.coalesce(func.sum(InvoiceItem.line_total), 0)
         ).join(Invoice, Invoice.id == InvoiceItem.invoice_id)\
-         .filter(Invoice.status.in_(valid_statuses)).all()
+         .filter(Invoice.status.in_(valid_statuses))\
+         .group_by(InvoiceItem.product_id).all()
 
         total_rev = Decimal("0.00")
         total_cost = Decimal("0.00")
