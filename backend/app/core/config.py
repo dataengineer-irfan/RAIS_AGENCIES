@@ -1,4 +1,5 @@
 import os
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
 
@@ -35,6 +36,16 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="allow")
+
+    @field_validator("ACCESS_TOKEN_EXPIRE_MINUTES", mode="before")
+    @classmethod
+    def enforce_minimum_session_duration(cls, v) -> int:
+        try:
+            parsed = int(v) if v not in (None, "") else 43200
+        except (TypeError, ValueError):
+            parsed = 43200
+        # Prevent legacy 8-hour (480 min) env overrides from logging counters out mid-shift
+        return max(parsed, 43200)
 
 @lru_cache()
 def get_settings() -> Settings:
