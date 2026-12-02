@@ -367,9 +367,17 @@ class BillingService:
         custom_amount_paid = getattr(data, "amount_paid", None)
         has_custom_payment = custom_amount_paid is not None and Decimal(str(custom_amount_paid)) > Decimal("0.00")
 
+        cust_name_lower = (customer.business_name or "").lower().strip()
+        cust_contact_lower = (customer.contact_person or "").lower().strip()
+        # Walk-in immediate cash auto-settlement applies only to counter Cash accounts (e.g. CUST-0044),
+        # never to credit-tracking accounts such as 'CASH Account - Credit' (CUST-0051).
         is_cash_customer = (
             customer.customer_code == "CUST-0044" or
-            "cash" in (customer.business_name or "").lower().strip()
+            (
+                "cash" in cust_name_lower
+                and "credit" not in cust_name_lower
+                and "credit" not in cust_contact_lower
+            )
         )
         cash_val = Decimal(str(data.cash_amount)) if getattr(data, "cash_amount", None) is not None and Decimal(str(data.cash_amount)) > Decimal("0.00") else Decimal("0.00")
         upi_val = Decimal(str(data.upi_amount)) if getattr(data, "upi_amount", None) is not None and Decimal(str(data.upi_amount)) > Decimal("0.00") else Decimal("0.00")

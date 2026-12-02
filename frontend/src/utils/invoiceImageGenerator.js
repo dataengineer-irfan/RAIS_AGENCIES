@@ -540,6 +540,8 @@ export const generateInvoiceCanvas = ({
   const restockStripHeight = suggestion ? 84 : 0;
 
   // Canvas Sizing
+  const invNotes = (invoice?.notes || '').trim();
+  const customerBoxExtra = invNotes ? 22 : 0;
   const scale = 2; // 2x for Retina / Mobile High-DPI
   const width = 800;
   const headerHeight = 160;
@@ -549,7 +551,7 @@ export const generateInvoiceCanvas = ({
   const totalsHeight = 190;
   const linksHeight = 72;
   const footerHeight = 120;
-  const height = headerHeight + 110 + tableHeight + restockStripHeight + totalsHeight + linksHeight + footerHeight;
+  const height = headerHeight + 110 + customerBoxExtra + tableHeight + restockStripHeight + totalsHeight + linksHeight + footerHeight;
 
   const canvas = document.createElement('canvas');
   canvas.width = width * scale;
@@ -621,15 +623,16 @@ export const generateInvoiceCanvas = ({
 
   // 2. Customer Info Section
   let curY = headerHeight + 20;
+  const custBoxHeight = 90 + customerBoxExtra;
   ctx.fillStyle = '#f8fafc';
   if (ctx.roundRect) {
     ctx.beginPath();
-    ctx.roundRect(30, curY, width - 60, 90, 8);
+    ctx.roundRect(30, curY, width - 60, custBoxHeight, 8);
     ctx.fill();
     ctx.strokeStyle = '#e2e8f0';
     ctx.stroke();
   } else {
-    ctx.fillRect(30, curY, width - 60, 90);
+    ctx.fillRect(30, curY, width - 60, custBoxHeight);
   }
 
   ctx.fillStyle = '#64748b';
@@ -648,13 +651,19 @@ export const generateInvoiceCanvas = ({
   if (custAddress) subInfo.push(custAddress);
   ctx.fillText(subInfo.join('  •  ') || 'Wholesale Registered Outlet', 46, curY + 66);
 
+  if (invNotes) {
+    ctx.fillStyle = '#b45309';
+    ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(`Party / Name: ${invNotes.slice(0, 68)}`, 46, curY + 88);
+  }
+
   // Payment terms
   ctx.fillStyle = '#64748b';
   ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.fillText(`Terms: ${terms}`, width - 260, curY + 44);
 
   // 3. Line Items Table
-  curY += 105;
+  curY += 105 + customerBoxExtra;
   const tableX = 30;
   const tableWidth = width - 60; // 740px
   const tableRightX = tableX + tableWidth - 18; // 752px (18px clean padding inside table border)

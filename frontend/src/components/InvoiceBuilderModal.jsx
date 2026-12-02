@@ -13,6 +13,16 @@ import { getLocalDateString } from '../utils/dateUtils';
 import { emitDataUpdated } from '../utils/eventBus';
 import { playSoundboxChime } from '../utils/soundbox';
 
+const isCreditCashAccount = (cust) => {
+  if (!cust) return false;
+  return /credit/i.test(cust.business_name || '') || /credit/i.test(cust.contact_person || '');
+};
+
+const isWalkInCashCustomer = (cust) => {
+  if (!cust || isCreditCashAccount(cust)) return false;
+  return cust.customer_code === 'CUST-0044' || /cash/i.test(cust.business_name || '');
+};
+
 export const InvoiceBuilderModal = ({ 
   isOpen, 
   onClose, 
@@ -161,7 +171,17 @@ export const InvoiceBuilderModal = ({
 
       // 1. Resolve initial customer
       if (preselectedCustomer) {
-        setCustomerId(typeof preselectedCustomer === 'object' ? preselectedCustomer.id : preselectedCustomer);
+        const preId = typeof preselectedCustomer === 'object' ? preselectedCustomer.id : preselectedCustomer;
+        setCustomerId(preId);
+        const preCustObj = custData.find(c => c.id === preId) || (typeof preselectedCustomer === 'object' ? preselectedCustomer : null);
+        if (isWalkInCashCustomer(preCustObj)) {
+          setMarkAsPaid(true);
+          setAutoIssue(true);
+        } else if (isCreditCashAccount(preCustObj)) {
+          setMarkAsPaid(false);
+          setPaymentTerms('Net 7 Days');
+          setShowNotes(true);
+        }
       } else {
         setCustomerId('');
       }
@@ -412,9 +432,17 @@ export const InvoiceBuilderModal = ({
   const handleCustomerChange = (id) => {
     setCustomerId(id);
     const cust = customers.find(c => c.id === id);
-    if (cust && /cash/i.test(cust.business_name || '')) {
+    if (isWalkInCashCustomer(cust)) {
       setMarkAsPaid(true);
       setAutoIssue(true);
+    } else {
+      if (!collectedAmount || parseFloat(collectedAmount) === 0) {
+        setMarkAsPaid(false);
+      }
+      if (isCreditCashAccount(cust)) {
+        setPaymentTerms('Net 7 Days');
+        setShowNotes(true);
+      }
     }
   };
 
@@ -930,6 +958,7 @@ export const InvoiceBuilderModal = ({
             </div>
             <p className="text-sm text-slate-300">
               Grand Total: <strong className="text-amber-400 font-mono font-bold">₹{parseFloat(successInvoice.total_amount).toFixed(2)}</strong> | Billed to <strong className="text-white">{successInvoice.customer_name}{successInvoice.customer_contact ? ` (${successInvoice.customer_contact})` : (selectedCustomerObj?.contact_person ? ` (${selectedCustomerObj.contact_person})` : '')}</strong>
+              {successInvoice.notes ? (<> | Party: <strong className="text-amber-300">{successInvoice.notes}</strong></>) : null}
             </p>
             <p className="text-xs text-slate-400 font-mono">
               Date: {successInvoice.invoice_date} • Terms: {successInvoice.payment_terms || 'Cash on Delivery'}
@@ -1708,7 +1737,7 @@ export const InvoiceBuilderModal = ({
                           onClick={() => setShowNotes(true)}
                           className="text-[11px] font-medium text-slate-400 hover:text-amber-400 transition-colors"
                         >
-                          + Delivery Note
+                          {(isCreditCashAccount(selectedCustomerObj) || isWalkInCashCustomer(selectedCustomerObj)) ? '+ Party Name / Note' : '+ Delivery Note'}
                         </button>
                       )}
                       {items.some(i => i.product_id) && (
@@ -1739,15 +1768,21 @@ export const InvoiceBuilderModal = ({
                     </div>
                   </div>
 
-                  {/* Optional Notes Toggle / Row */}
+                  {/* Optional Notes / Party Name Row */}
                   {(showNotes || notes) && (
                     <div className="relative animate-in fade-in duration-150">
                       <input
                         type="text"
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Delivery notes, reference number..."
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-3 pr-8 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500 shadow-inner"
+                        placeholder={isCreditCashAccount(selectedCustomerObj)
+                          ? "Enter Customer / Party Name & Phone (e.g. Raju Fast Food - 9848012345) — shown on bill & WhatsApp"
+                          : "Party / Customer name, delivery notes, or reference..."}
+                        className={`w-full rounded-xl pl-3 pr-8 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-amber-500 shadow-inner ${
+                          isCreditCashAccount(selectedCustomerObj) && !notes.trim()
+                            ? 'bg-amber-950/30 border border-amber-500/60 placeholder:text-amber-300/70'
+                            : 'bg-slate-950 border border-slate-800 placeholder:text-slate-500'
+                        }`}
                       />
                       <button
                         type="button"

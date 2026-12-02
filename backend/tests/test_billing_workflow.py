@@ -245,3 +245,42 @@ def test_mark_as_paid_invoice_auto_settlement(test_db):
     assert pmt.amount == Decimal("300.00")
     assert pmt.payment_method == "UPI"
 
+
+def test_cash_credit_account_stays_unpaid_unless_settled(test_db):
+    """
+    Validates that 'CASH Account - Credit' (CUST-0051) is NOT treated as an immediate counter cash sale;
+    invoices must stay ISSUED/unpaid with full outstanding balance unless payment is explicitly recorded.
+    """
+    prod = test_db.query(Product).first()
+
+    cash_credit_cust = Customer(
+        customer_code="CUST-0051",
+        business_name="CASH Account - Credit",
+        contact_person="CASH CREDIT",
+        phone="9347453135",
+        address_line1="Rayachoty Depot"
+    )
+    test_db.add(cash_credit_cust)
+    test_db.commit()
+
+    inv_data = InvoiceCreate(
+        customer_id=cash_credit_cust.id,
+        auto_issue=True,
+        mark_as_paid=False,
+        payment_terms="Net 7 Days",
+        notes="Raju Fast Food - 9848012345",
+        items=[InvoiceItemCreate(product_id=prod.id, quantity=Decimal("2.00"))]
+    )
+
+    inv = BillingService.create_invoice(test_db, inv_data)
+
+    assert inv.status == InvoiceStatus.ISSUED.value
+    assert inv.total_amount == Decimal("600.00")
+    assert inv.paid_amount == Decimal("0.00")
+    assert inv.outstanding_amount == Decimal("600.00")
+    assert inv.notes == "Raju Fast Food - 9848012345"
+
+    from app.models.payment import Payment
+    pmt = test_db.query(Payment).filter(Payment.customer_id == cash_credit_cust.id).first()
+    assert pmt is None
+

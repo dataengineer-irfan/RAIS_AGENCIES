@@ -1487,6 +1487,11 @@ export const CustomersPage = ({
                                   {inv.invoice_date} {inv.due_date ? `| Due: ${inv.due_date}` : ''}
                                 </span>
                               </div>
+                              {inv.notes && (
+                                <p className="text-[11px] font-semibold text-amber-300 mt-0.5 truncate">
+                                  👤 {inv.notes}
+                                </p>
+                              )}
                               {Array.isArray(inv.items) && inv.items.length > 0 && (
                                 <p className="text-[10px] text-slate-400 mt-1 truncate">
                                   📦 {inv.items.map(it => `${it.quantity}x ${it.item_description}`).join(', ')}

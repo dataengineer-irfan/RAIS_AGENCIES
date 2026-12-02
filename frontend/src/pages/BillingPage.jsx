@@ -1013,6 +1013,12 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
                         )}
                       </h4>
 
+                      {inv?.notes && (
+                        <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 truncate mt-0.5">
+                          👤 {inv.notes}
+                        </p>
+                      )}
+
                       {/* Items Preview Chip */}
                       {firstItemName ? (
                         <p className="text-[11px] text-amber-700 dark:text-amber-200/80 mt-0.5 flex items-center gap-1 font-mono min-w-0">
@@ -1238,6 +1244,11 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
                         </>
                       )}
                     </div>
+                    {selectedInvoice.notes && (
+                      <p className="text-xs font-bold text-amber-700 dark:text-amber-300 mt-1">
+                        👤 Party / Note: {selectedInvoice.notes}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>

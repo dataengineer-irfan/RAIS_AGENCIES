@@ -274,10 +274,11 @@ export const shareInvoiceOnWhatsApp = async ({
     }
   }
 
+  const invNotes = (invoice?.notes || '').trim();
   const message = 
 `🧾 *TAX INVOICE — RAIS AGENCIES*
 📄 *Bill #${invNumber}* • ${invoiceDateTimeStr}
-🏪 *Customer:* *${custName}*
+🏪 *Customer:* *${custName}*${invNotes ? `\n👤 *Party / Name:* ${invNotes}` : ''}
 ━━━━━━━━━━━━━━━━━━━━
 📦 *Items (${totalItemsCount}):*
 ${itemLines}
