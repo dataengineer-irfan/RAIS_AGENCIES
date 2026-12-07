@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import { billingApi, customerApi, getApiErrorMessage } from '../services/api';
 import { playSoundboxChime } from '../utils/soundbox';
-import { copyToClipboard, openWhatsApp } from '../utils/mobileHelpers';
+import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileHelpers';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
@@ -532,7 +532,7 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
   }, [filteredInvoices, selectedInvoiceId]);
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden gap-2">
+    <div className="flex flex-col lg:h-full w-full lg:overflow-hidden gap-2 pb-24 lg:pb-0">
       
       {/* ─── DESKTOP UNIFIED COMMAND RIBBON (>= md) ─── */}
       <div className="hidden md:flex items-center gap-2 bg-slate-900/95 border border-slate-800 rounded-2xl px-3 py-1.5 shrink-0 shadow-md min-h-[46px] w-full">
@@ -853,10 +853,10 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
       </div>
 
       {/* ─── MASTER-DETAIL SPLIT-PANE CONTAINER ─── */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-hidden">
+      <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:overflow-hidden">
         
         {/* ─── LEFT MASTER PANE (Invoices List) ─── */}
-        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg flex-col overflow-hidden`}>
+        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg flex-col lg:h-full lg:overflow-hidden`}>
           <div className="pb-2 mb-2 border-b border-slate-800/80 shrink-0 space-y-1.5">
             <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               <span>{loading && invoices.length === 0 ? 'Tax Invoices' : invoices.length > 0 ? `Tax Invoices (${filteredInvoices.length})` : 'Tax Invoices'}</span>
@@ -935,7 +935,7 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
           </div>
 
           {/* Master Scrollable List */}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1 pb-28 md:pb-2">
+          <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-1.5 lg:pr-1 pb-24 lg:pb-2">
             {loading ? (
               <div className="space-y-2 animate-pulse">
                 {[1, 2, 3, 4, 5].map(i => (
@@ -1093,7 +1093,7 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
             </span>
           </div>
           {selectedInvoice ? (
-            <div className="h-full flex flex-col overflow-hidden">
+            <div className="lg:h-full flex flex-col lg:overflow-hidden">
               
               {/* Sleek Inspector Command Header */}
               <div className="flex flex-col gap-2 pb-2.5 border-b border-slate-800 shrink-0">
@@ -1165,15 +1165,14 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
                     )}
 
                     {/* A4 PDF View */}
-                    <a
-                      href={billingApi.getPrintHtmlUrl(selectedInvoice.id)}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => openExternalUrl(billingApi.getPrintHtmlUrl(selectedInvoice.id))}
                       className="h-8 px-2.5 flex items-center justify-center text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-300 dark:text-slate-300 dark:hover:text-white dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-700 rounded-lg text-xs font-bold transition-colors"
                       title="Standard A4 Tax Invoice PDF"
                     >
                       <Eye className="w-3.5 h-3.5" />
-                    </a>
+                    </button>
 
                     {/* Edit Bill */}
                     {parseFloat(selectedInvoice.paid_amount || 0) === 0 && hasRole(['ADMIN', 'OPERATOR']) && (
@@ -1254,7 +1253,7 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
               </div>
 
               {/* Inspector Tab Bar */}
-              <div className="flex items-center gap-1.5 pt-2 pb-3 border-b border-slate-200 dark:border-slate-800/80 shrink-0">
+              <div className="sticky top-0 z-10 bg-slate-900 flex items-center gap-1.5 pt-2 pb-3 border-b border-slate-200 dark:border-slate-800/80 shrink-0 overflow-x-auto no-scrollbar">
                 {[
                   { id: 'items', label: 'Itemized Line Items', icon: FileText },
                   { id: 'payment', label: 'Settlement & Ledger', icon: CreditCard },
@@ -1279,8 +1278,8 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
                 })}
               </div>
 
-              {/* Inspector Content Area (Internal Scroll) */}
-              <div className="flex-1 min-h-0 overflow-y-auto pt-3 pr-1 pb-28 md:pb-4">
+              {/* Inspector Content Area */}
+              <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pt-3 lg:pr-1 pb-28 lg:pb-4">
                 
                 {/* ─── TAB 1: ITEMIZED TAX INVOICE LINES ─── */}
                 {activeInspectorTab === 'items' && (
@@ -1459,10 +1458,9 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
                         </div>
                       </button>
 
-                      <a
-                        href={billingApi.getPrintHtmlUrl(selectedInvoice.id)}
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => openExternalUrl(billingApi.getPrintHtmlUrl(selectedInvoice.id))}
                         className="p-3 bg-slate-800 hover:bg-slate-750 border border-slate-700 rounded-xl flex items-center gap-2.5 text-left text-slate-300 transition-all hover:scale-[1.02]"
                       >
                         <Eye className="w-5 h-5" />
@@ -1470,7 +1468,7 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
                           <div className="font-bold text-xs text-white">Standard A4 Invoice</div>
                           <span className="text-[10px] text-slate-400">Full formal B2B wholesale invoice</span>
                         </div>
-                      </a>
+                      </button>
 
                       <button
                         onClick={() => handleSendWhatsAppInvoice(selectedInvoice)}
@@ -1691,9 +1689,9 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
         />
       )}
 
-      {/* Floating Notification */}
+      {/* Floating Notification (Clears Mobile Bottom Nav) */}
       {notification && (
-        <div className={`fixed bottom-5 right-5 z-50 p-4 rounded-2xl border shadow-2xl flex items-center gap-3 text-xs font-semibold animate-fadeIn ${
+        <div className={`fixed bottom-20 md:bottom-5 right-4 md:right-5 left-4 sm:left-auto z-[70] p-4 rounded-2xl border shadow-2xl flex items-center gap-3 text-xs font-semibold animate-fadeIn ${
           notification.type === 'success' 
             ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-300' 
             : 'bg-rose-950/90 border-rose-500/50 text-rose-300'

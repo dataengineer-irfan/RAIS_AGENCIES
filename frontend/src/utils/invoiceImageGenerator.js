@@ -5,6 +5,7 @@
  */
 
 import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
+import { saveOrShareBlob } from './mobileHelpers.js';
 
 export const formatInvoiceDateTime = (invoiceDate, createdAt) => {
   let datePart = invoiceDate || '';
@@ -1350,13 +1351,5 @@ export const generateInvoiceFile = async (data) => {
 export const downloadInvoiceImage = async (data) => {
   const blob = await generateInvoiceBlob(data);
   const invNumber = data?.invoice?.invoice_number || 'INV';
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `RAIS_Invoice_${invNumber}.png`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-  return true;
+  return saveOrShareBlob(blob, `RAIS_Invoice_${invNumber}.png`, 'image/png', `RAIS Invoice #${invNumber}`);
 };

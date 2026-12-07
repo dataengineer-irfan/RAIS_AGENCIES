@@ -979,8 +979,8 @@ export const DashboardPage = ({
         </div>
       </div>
 
-      {/* ─── CANVAS VIEWPORT: flex-1 fills remaining height ─── */}
-      <div className="flex-1 min-h-0 overflow-y-auto md:overflow-hidden">
+      {/* ─── CANVAS VIEWPORT: flex-1 fills remaining height on md+, full-scroll on mobile ─── */}
+      <div className="md:flex-1 md:min-h-0 md:overflow-hidden pb-24 md:pb-0">
         
         {/* ═══════════════════════════════════════════════════════════════════════
             PAGE 1: OVERVIEW
@@ -1955,7 +1955,7 @@ export const DashboardPage = ({
             PAGE 3: RECEIVABLES & RISK
            ═══════════════════════════════════════════════════════════════════════ */}
         {activePage === 'receivables' && (
-          <div className="h-full flex flex-col gap-2 overflow-hidden animate-fadeIn">
+          <div className="lg:h-full flex flex-col gap-2 lg:overflow-hidden pb-24 lg:pb-0 animate-fadeIn">
             {/* Total Outstanding Sales Amount */}
             <div className="shrink-0">
               <TotalOutstandingSalesCard 
@@ -1965,8 +1965,8 @@ export const DashboardPage = ({
                 onViewOutlets={() => handleDashboardNavigate('customers')}
               />
             </div>
-            {/* Customer Health (fills remaining, internal scroll) */}
-            <div className="flex-1 min-h-0 overflow-hidden">
+            {/* Customer Health (fills remaining on lg+, expands cleanly on mobile) */}
+            <div className="lg:flex-1 lg:min-h-0 lg:overflow-hidden">
               <CustomerHealthCard 
                 onSelectCustomer={(c) => handleDashboardNavigate('customers', c)} 
                 onOpenPaymentModal={onOpenPaymentModal}
@@ -1979,7 +1979,7 @@ export const DashboardPage = ({
             PAGE 4: PRODUCT INTELLIGENCE
            ═══════════════════════════════════════════════════════════════════════ */}
         {activePage === 'products' && (
-          <div className="h-full overflow-hidden animate-fadeIn">
+          <div className="lg:h-full lg:overflow-hidden pb-24 lg:pb-0 animate-fadeIn">
             <ProductPerformanceMatrix 
               dateRange={filters.dateRange} 
               onDateRangeChange={(r) => handleFilterChange('dateRange', r)}
@@ -1998,10 +1998,10 @@ export const DashboardPage = ({
             PAGE 5: ACTIVITY & RECEIPTS (Split-Screen High-Density Hub)
            ═══════════════════════════════════════════════════════════════════════ */}
         {activePage === 'activity' && (
-          <div className="h-full flex flex-col lg:grid lg:grid-cols-12 gap-2.5 overflow-y-auto lg:overflow-hidden pb-16 sm:pb-0 animate-fadeIn">
+          <div className="lg:h-full flex flex-col lg:grid lg:grid-cols-12 gap-2.5 lg:overflow-hidden pb-24 lg:pb-0 animate-fadeIn">
             
             {/* ─── LEFT: INVOICE SLIPS & BILLING STREAM (7 cols on Desktop) ─── */}
-            <div className="lg:col-span-7 bg-slate-900 rounded-xl border border-slate-800 p-2.5 sm:p-3 shadow-lg flex flex-col overflow-hidden min-h-[400px] lg:min-h-0 h-full">
+            <div className="lg:col-span-7 bg-slate-900 rounded-xl border border-slate-800 p-2.5 sm:p-3 shadow-lg flex flex-col lg:overflow-hidden min-h-[320px] lg:min-h-0 lg:h-full">
               {/* Command Ribbon */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-800/80 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
@@ -2197,7 +2197,7 @@ export const DashboardPage = ({
             </div>
 
             {/* ─── RIGHT: RECENT COLLECTIONS & RECEIPTS (5 cols on Desktop) ─── */}
-            <div className="lg:col-span-5 flex flex-col h-full min-h-[350px] lg:min-h-0">
+            <div className="lg:col-span-5 flex flex-col lg:h-full min-h-[300px] lg:min-h-0">
               <RecentPaymentsCard 
                 payments={kpis?.recent_payments || []} 
                 onNavigateToPayments={() => onNavigate('payments')} 

@@ -23,7 +23,7 @@ import {
   XCircle
 } from 'lucide-react';
 import { orderApi, billingApi } from '../services/api';
-import { copyToClipboard, openWhatsApp } from '../utils/mobileHelpers';
+import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileHelpers';
 import { shareOrderOnWhatsApp, shareInvoiceOnWhatsApp, shareInvoiceImageFile } from '../utils/whatsappShare';
 import { useAuth } from '../context/AuthContext';
 import { OrderBuilderModal } from '../components/OrderBuilderModal';
@@ -152,7 +152,7 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
 
   const handlePrintOrder = (ord) => {
     if (!ord?.id) return;
-    window.open(orderApi.getPrintHtmlUrl(ord.id), '_blank');
+    openExternalUrl(orderApi.getPrintHtmlUrl(ord.id));
   };
 
   // Micro-Metrics & Status Counts for 1-Click Ribbon
@@ -199,7 +199,7 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
   const selectedOrder = selectedOrderDetails || orders.find(o => o.id === selectedOrderId);
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden gap-2">
+    <div className="flex flex-col lg:h-full w-full lg:overflow-hidden gap-2 pb-24 lg:pb-0">
       
       {/* ─── DESKTOP UNIFIED COMMAND RIBBON (>= md) ─── */}
       <div className="hidden md:flex items-center justify-between gap-2.5 bg-slate-900/95 border border-slate-800 rounded-2xl px-3.5 py-1.5 shrink-0 shadow-md min-h-[46px]">
@@ -404,18 +404,18 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
         </div>
       )}
 
-      {/* ─── MASTER-DETAIL SPLIT-PANE CONTAINER (100% Viewport-Locked) ─── */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-hidden">
+      {/* ─── MASTER-DETAIL SPLIT-PANE CONTAINER (Scrolls naturally on Mobile, Viewport-Locked on Desktop lg+) ─── */}
+      <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:overflow-hidden">
         
         {/* ─── LEFT MASTER PANE (42% Width = 5 cols) ─── */}
-        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg flex-col overflow-hidden`}>
+        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg flex-col lg:h-full lg:overflow-hidden`}>
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/80 text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
             <span>Advance Orders ({filteredOrders.length})</span>
             <span>Total Value</span>
           </div>
 
           {/* Master Scrollable List */}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
+          <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-1.5 lg:pr-1 pb-24 lg:pb-2">
             {loading ? (
               <div className="space-y-2 animate-pulse">
                 {[1, 2, 3, 4, 5].map(i => (
@@ -552,7 +552,7 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
           </div>
 
           {selectedOrder ? (
-            <div className="h-full flex flex-col overflow-hidden">
+            <div className="lg:h-full flex flex-col lg:overflow-hidden">
               
               {/* Inspector Header */}
               <div className="flex items-start justify-between pb-3 border-b border-slate-800 shrink-0">
@@ -637,8 +637,8 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                 })}
               </div>
 
-              {/* Inspector Content Area (Internal Scroll) */}
-              <div className="flex-1 min-h-0 overflow-y-auto pt-3 pr-1">
+              {/* Inspector Content Area (Full page scroll on mobile, internal scroll on Desktop lg+) */}
+              <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pt-3 lg:pr-1 pb-28 lg:pb-4">
                 
                 {/* ─── TAB 1: ITEMIZED ORDER ITEMS ─── */}
                 {activeInspectorTab === 'items' && (

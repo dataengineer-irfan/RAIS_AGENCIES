@@ -24,6 +24,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { RaisLogo } from './RaisLogo';
+import { APP_BUILD_LABEL } from '../utils/appVersion';
 
 export const Sidebar = ({ 
   activeTab, 
@@ -164,7 +165,7 @@ export const Sidebar = ({
             <div className="overflow-hidden">
               <p className="text-xs font-bold text-slate-200 truncate">{user?.full_name}</p>
               <span className="inline-block text-xs font-semibold uppercase tracking-wider text-amber-400/90 truncate">
-                {user?.role}
+                {user?.role} • {APP_BUILD_LABEL}
               </span>
             </div>
           </div>

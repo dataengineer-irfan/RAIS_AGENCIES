@@ -6,6 +6,7 @@
 
 import { formatInvoiceDateTime, formatCustomerDisplayName, deriveRestockSuggestion } from './invoiceImageGenerator.js';
 import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
+import { saveOrShareBlob } from './mobileHelpers.js';
 
 export const generatePaymentCanvas = ({
   payment,
@@ -545,13 +546,5 @@ export const generatePaymentFile = async (data) => {
 export const downloadPaymentImage = async (data) => {
   const blob = await generatePaymentBlob(data);
   const pNumber = data?.payment?.payment_number || 'RECEIPT';
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `RAIS_Receipt_${pNumber}.png`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-  return true;
+  return saveOrShareBlob(blob, `RAIS_Receipt_${pNumber}.png`, 'image/png', `RAIS Receipt #${pNumber}`);
 };

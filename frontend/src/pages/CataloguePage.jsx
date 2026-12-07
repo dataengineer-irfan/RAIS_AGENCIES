@@ -235,7 +235,7 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
   };
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden gap-2">
+    <div className="flex flex-col md:h-full w-full md:overflow-hidden gap-2 pb-24 md:pb-0">
       {/* ─── TOP ACTION & FILTER HEADER BAR ─── */}
       {/* ─── DESKTOP UNIFIED COMMAND RIBBON (>= md) ─── */}
       <div className="hidden md:flex flex-col gap-2 bg-slate-900/95 border border-slate-800 rounded-2xl p-2.5 shrink-0 shadow-md">
@@ -636,14 +636,14 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
         </div>
 
       {/* ─── HIERARCHICAL MATRIX / CARDS CONTAINER ─── */}
-      <div className="flex-1 min-h-0 bg-slate-900 rounded-2xl border border-slate-800 p-2 sm:p-3 shadow-xl flex flex-col overflow-hidden">
+      <div className="md:flex-1 md:min-h-0 bg-slate-900 rounded-2xl border border-slate-800 p-2 sm:p-3 shadow-xl flex flex-col md:overflow-hidden">
         
         {viewMode === 'matrix' ? (
           /* MATRIX MODE: Native mobile card layout on mobile, full scrollable table on tablet/desktop */
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="md:flex-1 md:min-h-0 flex flex-col md:overflow-hidden">
             
             {/* MOBILE-ONLY CARD LIST (< 640px) */}
-            <div className="sm:hidden flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5">
+            <div className="sm:hidden space-y-3 pb-24">
               {loading ? (
                 <div className="space-y-2 p-2 animate-pulse">
                   {[1, 2, 3, 4].map(i => (
@@ -942,7 +942,7 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
           </div>
         ) : (
           /* GRID CARDS MODE */
-          <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 p-1">
+          <div className="md:flex-1 md:min-h-0 md:overflow-y-auto grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 p-1 pb-24 md:pb-1">
             {filteredProducts.map(prod => (
               <div 
                 key={prod.id}

@@ -37,7 +37,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { customerApi, billingApi, getLocalCachedSnapshot } from '../services/api';
-import { copyToClipboard, openWhatsApp } from '../utils/mobileHelpers';
+import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileHelpers';
 import { shareCustomerStatementOnWhatsApp } from '../utils/whatsappShare';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
@@ -133,6 +133,11 @@ export const CustomersPage = ({
   const [activeInspectorTab, setActiveInspectorTab] = useState('overview'); // overview, invoices, ledger, actions
   const [copiedCode, setCopiedCode] = useState(false);
   const [mobileView, setMobileView] = useState(initialCustomerId ? 'detail' : 'list'); // 'list' | 'detail'
+  const [mobileStandingExpanded, setMobileStandingExpanded] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() => (typeof window === 'undefined' ? true : window.innerWidth >= 1024));
+  const loadedInvoicesCustRef = useRef(null);
+  const loadedLedgerCustRef = useRef(null);
+  const rootContainerRef = useRef(null);
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState('ALL'); // ALL, UNPAID, PAID, OVERDUE
   const [invoiceSortOrder, setInvoiceSortOrder] = useState('DATE_DESC'); // DATE_DESC, DATE_ASC, AMOUNT_DESC, AMOUNT_ASC
@@ -163,16 +168,46 @@ export const CustomersPage = ({
     }
   }, [initialCustomerId]);
 
-  // ─── MASTER SYNCHRONIZER: Keep Ledger & Invoices Strictly Locked to Active Customer ───
   useEffect(() => {
-    if (selectedCustomerId) {
-      loadCustomerLedger(selectedCustomerId);
-      loadCustomerInvoices(selectedCustomerId);
-    } else {
-      setLedgerData([]);
-      setCustomerInvoices([]);
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e) => setIsDesktopViewport(e.matches);
+    setIsDesktopViewport(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  // Scroll mobile container back to top whenever toggling between list and detail views
+  useEffect(() => {
+    if (!isDesktopViewport && rootContainerRef.current) {
+      rootContainerRef.current.closest('main')?.scrollTo?.({ top: 0, behavior: 'auto' });
     }
+  }, [mobileView, isDesktopViewport]);
+
+  // Reset cached tab payloads when switching selected customer
+  useEffect(() => {
+    loadedInvoicesCustRef.current = null;
+    loadedLedgerCustRef.current = null;
+    setLedgerData(null);
+    setCustomerInvoices([]);
+    setMobileStandingExpanded(false);
   }, [selectedCustomerId]);
+
+  // ─── LAZY EGRESS-SAFE SYNCHRONIZER: Fetch Invoices/Ledger ONLY when Detail & Tab are active ───
+  useEffect(() => {
+    if (!selectedCustomerId) return;
+    const isDetailVisible = isDesktopViewport || mobileView === 'detail';
+    if (!isDetailVisible) return;
+
+    if (loadedInvoicesCustRef.current !== selectedCustomerId) {
+      loadedInvoicesCustRef.current = selectedCustomerId;
+      loadCustomerInvoices(selectedCustomerId);
+    }
+    if (activeInspectorTab === 'ledger' && loadedLedgerCustRef.current !== selectedCustomerId) {
+      loadedLedgerCustRef.current = selectedCustomerId;
+      loadCustomerLedger(selectedCustomerId);
+    }
+  }, [selectedCustomerId, mobileView, activeInspectorTab, isDesktopViewport]);
 
   const loadCustomers = async (selectId = null) => {
     if (customers.length === 0) setLoading(true);
@@ -266,7 +301,7 @@ export const CustomersPage = ({
 
   const handlePrintStatement = (cust) => {
     if (!cust?.id) return;
-    window.open(customerApi.getStatementPrintUrl(cust.id), '_blank');
+    openExternalUrl(customerApi.getStatementPrintUrl(cust.id));
   };
 
   const handleDeleteCustomer = async () => {
@@ -487,7 +522,7 @@ export const CustomersPage = ({
   }, [filteredCustomerLedger, ledgerData]);
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden gap-1.5 font-sans">
+    <div ref={rootContainerRef} className="flex flex-col lg:h-full w-full lg:overflow-hidden gap-1.5 font-sans pb-24 lg:pb-0">
       
       {/* ─── ROW 1: DESKTOP SLEEK COMMAND RIBBON (Single Unified 44px Header) ─── */}
       <div className="hidden md:flex bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5 shrink-0 shadow-md items-center justify-between gap-2.5 text-xs">
@@ -713,10 +748,10 @@ export const CustomersPage = ({
       </div>
 
       {/* ─── ROW 3: RAIS MASTER-DETAIL SPLIT CANVAS ─── */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2 overflow-hidden">
+      <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2 lg:overflow-hidden">
         
         {/* ─── LEFT MASTER PANE (38% Width = 5 cols) ─── */}
-        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-xl border border-slate-800 p-2.5 shadow-lg flex-col overflow-hidden`}>
+        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-xl border border-slate-800 p-2.5 shadow-lg flex-col lg:h-full lg:overflow-hidden`}>
           <div className="flex items-center justify-between pb-2 mb-1.5 border-b border-slate-800/80 text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
             <span className="flex items-center gap-1.5 truncate pr-2">
               <span>Customer Accounts ({filteredCustomers.length})</span>
@@ -730,7 +765,7 @@ export const CustomersPage = ({
           </div>
 
           {/* Master Scrollable List */}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
+          <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-1.5 lg:pr-1 pb-24 lg:pb-0 custom-scrollbar">
             {loading ? (
               <div className="space-y-2 animate-pulse p-2">
                 {[1, 2, 3, 4, 5, 6].map(i => (
@@ -919,25 +954,32 @@ export const CustomersPage = ({
         </div>
 
         {/* ─── RIGHT DETAIL INSPECTOR (62% Width = 7 cols) ─── */}
-        <div className={`${mobileView === 'list' ? 'hidden lg:flex' : 'flex'} lg:col-span-7 bg-slate-900 rounded-xl border border-slate-800 p-2.5 sm:p-3 shadow-xl flex-col overflow-hidden`}>
-          {/* Mobile Back to List button */}
-          <div className="lg:hidden pb-2 mb-2 border-b border-slate-800 flex items-center justify-between shrink-0">
+        <div className={`${mobileView === 'list' ? 'hidden lg:flex' : 'flex'} lg:col-span-7 bg-slate-900 rounded-xl border border-slate-800 p-2.5 sm:p-3 shadow-xl flex-col lg:h-full lg:overflow-hidden`}>
+          {/* Mobile Back to List + Compact Identity Bar */}
+          <div className="lg:hidden pb-2 mb-1.5 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
             <button
               onClick={() => setMobileView('list')}
-              className="flex items-center gap-1.5 text-amber-400 hover:text-amber-300 font-bold text-xs"
+              className="flex items-center gap-1.5 text-amber-400 hover:text-amber-300 font-bold text-xs shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back to Outlets List</span>
+              <span>Outlets</span>
             </button>
-            <span className="text-[10px] text-slate-500 font-mono">
-              {filteredCustomers.length} Outlets
-            </span>
+            {selectedCustomer && (
+              <div className="flex items-center gap-1.5 min-w-0 truncate text-xs">
+                <span className="font-black text-white truncate">{selectedCustomer.business_name}</span>
+                <span className={`font-mono font-bold text-[11px] shrink-0 ${
+                  selectedCustomerBalance > 0.01 ? 'text-rose-400' : 'text-emerald-400'
+                }`}>
+                  • ₹{selectedCustomerBalance.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                </span>
+              </div>
+            )}
           </div>
           {selectedCustomer ? (
-            <div className="h-full flex flex-col overflow-hidden">
+            <div className="lg:h-full flex flex-col lg:overflow-hidden">
               
-              {/* Sleek Modern Inspector Header */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-800 shrink-0">
+              {/* Sleek Modern Inspector Header (Full on Desktop lg+ & Dossier/Operations; compact on Mobile Invoices/Ledger) */}
+              <div className={`${['invoices', 'ledger'].includes(activeInspectorTab) ? 'hidden lg:flex' : 'flex'} flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-800 shrink-0`}>
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-mono font-bold text-xs text-amber-300 bg-slate-800 px-2 py-0.5 rounded-md border border-slate-700 shadow-xs flex items-center gap-1.5">
@@ -1052,8 +1094,29 @@ export const CustomersPage = ({
                 </div>
               </div>
 
-              {/* Persistent Commercial Standing Strip (5-Card Complete Economics Strip with Opening Balance Transparency) */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 py-2 border-b border-slate-200 dark:border-slate-800 shrink-0">
+              {/* Mobile Compact Standing Summary Toggle (Shown on Dossier/Operations only on mobile; Invoices/Ledger jump straight to list) */}
+              <div className={`${['invoices', 'ledger'].includes(activeInspectorTab) ? 'hidden' : 'lg:hidden flex'} py-1.5 border-b border-slate-200 dark:border-slate-800 items-center justify-between gap-2 text-xs`}>
+                <div className="flex items-center gap-2 min-w-0 truncate font-mono">
+                  <span className={selectedCustomerBalance > 0.01 ? 'text-rose-400 font-black' : 'text-emerald-400 font-black'}>
+                    Due: ₹{selectedCustomerBalance.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  </span>
+                  <span className="text-slate-600">•</span>
+                  <span className="text-slate-300">
+                    Billed: ₹{selectedCustomerBilledRev.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileStandingExpanded(prev => !prev)}
+                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 text-[10px] font-bold shrink-0 flex items-center gap-1"
+                >
+                  <span>{mobileStandingExpanded ? 'Hide Stats' : 'Summary'}</span>
+                  <ChevronDown className={`w-3 h-3 transition-transform ${mobileStandingExpanded ? 'rotate-180' : ''}`} />
+                </button>
+              </div>
+
+              {/* Persistent Commercial Standing Strip (Always shown on Desktop lg+, collapsible on Mobile Dossier) */}
+              <div className={`${['invoices', 'ledger'].includes(activeInspectorTab) ? 'hidden lg:grid' : (mobileStandingExpanded ? 'grid' : 'hidden lg:grid')} grid-cols-2 sm:grid-cols-5 gap-1.5 py-2 border-b border-slate-200 dark:border-slate-800 shrink-0`}>
                 <div className="p-2 bg-amber-50/50 dark:bg-slate-950/80 border border-amber-500/20 rounded-lg shadow-xs">
                   <div className="flex items-center justify-between">
                     <span className="text-[9px] font-bold text-amber-600 dark:text-amber-500 uppercase font-sans flex items-center gap-1">
@@ -1154,9 +1217,9 @@ export const CustomersPage = ({
                 </div>
               </div>
 
-              {/* Frequent SKUs Pill Strip */}
+              {/* Frequent SKUs Pill Strip (Desktop lg+ or Dossier tab) */}
               {Array.isArray(selectedCustomer.top_items) && selectedCustomer.top_items.length > 0 && (
-                <div className="flex items-center gap-1.5 py-1.5 border-b border-slate-200 dark:border-slate-800/80 shrink-0 overflow-x-auto no-scrollbar text-xs">
+                <div className={`${['invoices', 'ledger'].includes(activeInspectorTab) ? 'hidden lg:flex' : 'flex'} items-center gap-1.5 py-1.5 border-b border-slate-200 dark:border-slate-800/80 shrink-0 overflow-x-auto no-scrollbar text-xs`}>
                   <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider shrink-0 font-sans">Frequent SKUs:</span>
                   {selectedCustomer.top_items.map((sku, idx) => (
                     <span key={idx} className="text-[10px] bg-slate-100 dark:bg-slate-950 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-800 font-mono whitespace-nowrap shrink-0 flex items-center gap-1">
@@ -1168,11 +1231,11 @@ export const CustomersPage = ({
               )}
 
               {/* Inspector Tab Navigation Bar */}
-              <div className="flex items-center gap-1.5 pt-2 pb-2 border-b border-slate-200 dark:border-slate-800/80 shrink-0 overflow-x-auto no-scrollbar">
+              <div className="sticky -top-2 z-10 bg-slate-900 flex items-center gap-1.5 pt-2.5 pb-2 border-b border-slate-200 dark:border-slate-800/80 shrink-0 overflow-x-auto no-scrollbar">
                 {[
                   { id: 'overview', label: '360° Dossier', icon: ShieldCheck },
                   { id: 'invoices', label: `Invoices (${customerInvoices.length})`, icon: FileText },
-                  { id: 'ledger', label: `Ledger (${Array.isArray(ledgerData) ? ledgerData.length : 0})`, icon: History },
+                  { id: 'ledger', label: Array.isArray(ledgerData) ? `Ledger (${ledgerData.length})` : 'Ledger', icon: History },
                   { id: 'actions', label: 'Operations', icon: SlidersHorizontal },
                 ].map(tab => {
                   const Icon = tab.icon;
@@ -1181,7 +1244,7 @@ export const CustomersPage = ({
                     <button
                       key={tab.id}
                       onClick={() => setActiveInspectorTab(tab.id)}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-all ${
                         isActive
                           ? 'bg-amber-500 text-slate-950 shadow-sm font-black'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60'
@@ -1194,8 +1257,8 @@ export const CustomersPage = ({
                 })}
               </div>
 
-              {/* Inspector Tab Viewport (Internal Scroll with FAB clearance) */}
-              <div className="flex-1 min-h-0 overflow-y-auto pt-2.5 pr-1 custom-scrollbar space-y-3 pb-28">
+              {/* Inspector Tab Viewport (Full page scroll on mobile, internal scroll on Desktop lg+) */}
+              <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pt-2.5 lg:pr-1 custom-scrollbar space-y-3 pb-28 lg:pb-6">
                 
                 {/* ─── TAB 1: 360° DOSSIER & FINANCIAL EXPOSURE ─── */}
                 {activeInspectorTab === 'overview' && (
@@ -1480,11 +1543,11 @@ export const CustomersPage = ({
                             className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-2.5 sm:p-3 flex items-center justify-between text-xs hover:border-slate-700 transition-colors"
                           >
                             <div className="min-w-0 pr-2 flex-1">
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono font-bold text-amber-400 text-xs">{inv.invoice_number}</span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-mono font-bold text-amber-400 text-xs whitespace-nowrap shrink-0">{inv.invoice_number}</span>
                                 <StatusBadge status={inv.status} />
-                                <span className="text-[10px] text-slate-400 font-mono">
-                                  {inv.invoice_date} {inv.due_date ? `| Due: ${inv.due_date}` : ''}
+                                <span className="text-[10px] text-slate-400 font-mono whitespace-nowrap">
+                                  {inv.invoice_date}{inv.due_date && inv.due_date !== inv.invoice_date ? ` • Due ${inv.due_date}` : ''}
                                 </span>
                               </div>
                               {inv.notes && (

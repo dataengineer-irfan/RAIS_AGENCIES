@@ -25,7 +25,7 @@ import {
   Clock
 } from 'lucide-react';
 import { paymentApi, catalogueApi, getLocalCachedSnapshot } from '../services/api';
-import { copyToClipboard, openWhatsApp } from '../utils/mobileHelpers';
+import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileHelpers';
 import { sharePaymentOnWhatsApp, sharePaymentImageFile } from '../utils/whatsappShare';
 import { useAuth } from '../context/AuthContext';
 import { EditPaymentModal } from '../components/EditPaymentModal';
@@ -222,7 +222,7 @@ export const PaymentsPage = ({ onOpenPaymentModal, onNavigate }) => {
 
   const handlePrintVoucher = (p) => {
     if (!p?.id) return;
-    window.open(paymentApi.getPrintHtmlUrl(p.id), '_blank');
+    openExternalUrl(paymentApi.getPrintHtmlUrl(p.id));
   };
 
   const handleReconcileCustomer = async (customerId) => {
@@ -430,7 +430,7 @@ export const PaymentsPage = ({ onOpenPaymentModal, onNavigate }) => {
   const totalCollected = payments.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden gap-2">
+    <div className="flex flex-col lg:h-full w-full lg:overflow-hidden gap-2 pb-24 lg:pb-0">
       
       {/* ─── DESKTOP UNIFIED COMMAND RIBBON (>= md) ─── */}
       <div className="hidden md:flex flex-col gap-2 bg-slate-900/95 border border-slate-800 rounded-2xl p-2.5 shrink-0 shadow-md">
@@ -845,18 +845,18 @@ export const PaymentsPage = ({ onOpenPaymentModal, onNavigate }) => {
         </div>
       </div>
 
-      {/* ─── MASTER-DETAIL SPLIT-PANE CONTAINER (100% Viewport-Locked) ─── */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-hidden">
+      {/* ─── MASTER-DETAIL SPLIT-PANE CONTAINER (Full page scroll on mobile, locked on Desktop lg+) ─── */}
+      <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:overflow-hidden">
         
         {/* ─── LEFT MASTER PANE (42% Width = 5 cols) ─── */}
-        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg flex-col overflow-hidden`}>
+        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg flex-col lg:h-full lg:overflow-hidden`}>
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/80 text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
             <span>Payment Vouchers ({filteredPayments.length})</span>
             <span>Amount Received</span>
           </div>
 
           {/* Master Scrollable List */}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1 pb-20 lg:pb-0">
+          <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-1.5 lg:pr-1 pb-24 lg:pb-0">
             {loading ? (
               <div className="space-y-2 animate-pulse">
                 {[1, 2, 3, 4, 5].map(i => (
@@ -1033,7 +1033,7 @@ export const PaymentsPage = ({ onOpenPaymentModal, onNavigate }) => {
           </div>
 
           {selectedPayment ? (
-            <div className="h-full flex flex-col overflow-hidden">
+            <div className="lg:h-full flex flex-col lg:overflow-hidden">
               
               {/* Inspector Header */}
               <div className="pb-3 border-b border-slate-800 shrink-0 space-y-2.5">
@@ -1192,8 +1192,8 @@ export const PaymentsPage = ({ onOpenPaymentModal, onNavigate }) => {
                 })}
               </div>
 
-              {/* Inspector Content Area (Internal Scroll) */}
-              <div className="flex-1 min-h-0 overflow-y-auto pt-3 pr-1">
+              {/* Inspector Content Area */}
+              <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pt-3 lg:pr-1 pb-28 lg:pb-4">
                 
                 {/* ─── TAB 1: METADATA & SETTLEMENT DETAILS ─── */}
                 {activeInspectorTab === 'metadata' && (
@@ -1447,9 +1447,9 @@ export const PaymentsPage = ({ onOpenPaymentModal, onNavigate }) => {
 
       </div>
 
-      {/* Floating Notification */}
+      {/* Floating Notification (Clears Mobile Bottom Nav) */}
       {notification && (
-        <div className={`fixed bottom-5 right-5 z-[70] p-4 rounded-2xl border shadow-2xl flex items-center gap-2 text-xs font-semibold animate-fadeIn ${
+        <div className={`fixed bottom-20 md:bottom-5 right-4 md:right-5 left-4 sm:left-auto z-[70] p-4 rounded-2xl border shadow-2xl flex items-center gap-2 text-xs font-semibold animate-fadeIn ${
           notification.type === 'success' 
             ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-300' 
             : 'bg-rose-950/90 border-rose-500/50 text-rose-300'

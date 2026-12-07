@@ -598,7 +598,7 @@ export const InventoryPage = () => {
   };
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden gap-1.5 font-sans">
+    <div className="flex flex-col lg:h-full w-full lg:overflow-hidden gap-1.5 font-sans pb-24 lg:pb-0">
       
       {/* ─── ROW 1: RAIS PERSISTENT SLICER & CONTROL RIBBON ─── */}
       {/* ─── MOBILE CONTROLS (< md) ─── */}
@@ -1008,10 +1008,10 @@ export const InventoryPage = () => {
       </div>
 
       {/* ─── ROW 3: MASTER-DETAIL 2-COLUMN SPLIT CANVAS ─── */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2 overflow-hidden">
+      <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2 lg:overflow-hidden">
         
         {/* ─── LEFT COLUMN: VISUAL SKU DIRECTORY (42% Width = 5 cols) ─── */}
-        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900/95 rounded-xl border border-slate-800 p-2.5 shadow-lg flex-col overflow-hidden`}>
+        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900/95 rounded-xl border border-slate-800 p-2.5 shadow-lg flex-col lg:h-full lg:overflow-hidden`}>
           
           {/* Header */}
           <div className="flex items-center justify-between pb-2 mb-1.5 border-b border-slate-800 text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
@@ -1020,7 +1020,7 @@ export const InventoryPage = () => {
           </div>
 
           {/* Scrollable SKU Cards List */}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
+          <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-1.5 lg:pr-1 pb-24 lg:pb-2">
             {loading ? (
               <div className="space-y-2 animate-pulse">
                 {[1, 2, 3, 4, 5, 6].map(i => (
@@ -1110,7 +1110,7 @@ export const InventoryPage = () => {
         </div>
 
         {/* ─── RIGHT COLUMN: 360° SKU INTELLIGENCE & ACTION CONSOLE (58% Width = 7 cols) ─── */}
-        <div className={`${mobileView === 'list' ? 'hidden lg:flex' : 'flex'} lg:col-span-7 bg-slate-900/95 rounded-xl border border-slate-800 p-2.5 sm:p-3 shadow-lg flex-col overflow-hidden`}>
+        <div className={`${mobileView === 'list' ? 'hidden lg:flex' : 'flex'} lg:col-span-7 bg-slate-900/95 rounded-xl border border-slate-800 p-2.5 sm:p-3 shadow-lg flex-col lg:h-full lg:overflow-hidden`}>
           {/* Mobile Back Button */}
           <div className="lg:hidden pb-2 mb-2 border-b border-slate-800 flex items-center justify-between shrink-0">
             <button
@@ -1254,9 +1254,9 @@ export const InventoryPage = () => {
                 </div>
               </div>
 
-              {/* ─── TAB CONTENT (Scrollable with Momentum Touch & Bottom Navigation Buffer) ─── */}
+              {/* ─── TAB CONTENT (Full page scroll on mobile, momentum touch & Desktop internal scroll) ─── */}
               <div 
-                className="flex-1 min-h-0 overflow-y-auto pr-1 pb-28 lg:pb-4 custom-scrollbar touch-pan-y"
+                className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1 pb-28 lg:pb-4 custom-scrollbar touch-pan-y"
                 style={{ WebkitOverflowScrolling: 'touch' }}
               >
                 

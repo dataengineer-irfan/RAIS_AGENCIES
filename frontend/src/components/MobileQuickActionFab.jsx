@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Plus, FileText, ShoppingBag, UserPlus, Sparkles, X } from 'lucide-react';
 
 export const MobileQuickActionFab = ({
@@ -9,8 +9,22 @@ export const MobileQuickActionFab = ({
   isOpenModal = false
 }) => {
   const [open, setOpen] = useState(false);
+  const [hasDomModal, setHasDomModal] = useState(false);
 
-  if (isOpenModal) return null;
+  // Auto-hide FAB whenever any child/page modal (fixed inset-0) is mounted in the DOM
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const checkModals = () => {
+      const overlays = document.querySelectorAll('.fixed.inset-0:not([data-fab-overlay="true"])');
+      setHasDomModal(overlays.length > 0);
+    };
+    checkModals();
+    const observer = new MutationObserver(checkModals);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
+
+  if (isOpenModal || hasDomModal) return null;
 
   const actions = [
     {
@@ -44,12 +58,13 @@ export const MobileQuickActionFab = ({
       {/* Backdrop */}
       {open && (
         <div
+          data-fab-overlay="true"
           onClick={() => setOpen(false)}
           className="md:hidden fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-40 transition-opacity"
         />
       )}
 
-      <div className="md:hidden fixed bottom-[74px] right-4 z-50 flex flex-col items-end gap-2.5 pointer-events-auto">
+      <div className="md:hidden fixed bottom-[72px] right-3 z-30 flex flex-col items-end gap-2 pointer-events-auto">
         {/* Speed-dial options */}
         {open && (
           <div className="flex flex-col items-end gap-2 mb-1 animate-in fade-in slide-in-from-bottom-4 duration-200">
@@ -77,14 +92,14 @@ export const MobileQuickActionFab = ({
         {/* Main Floating Trigger Button */}
         <button
           onClick={() => setOpen(!open)}
-          className={`w-12 h-12 rounded-full flex items-center justify-center shadow-2xl transition-all active:scale-90 ${
+          className={`w-11 h-11 rounded-full flex items-center justify-center shadow-2xl transition-all active:scale-90 ${
             open
               ? 'bg-slate-800 text-slate-200 border border-slate-600 rotate-90 shadow-black/40'
-              : 'bg-gradient-to-tr from-amber-500 to-amber-400 text-slate-950 shadow-amber-500/30 ring-4 ring-amber-500/20 scale-105'
+              : 'bg-gradient-to-tr from-amber-500 to-amber-400 text-slate-950 shadow-amber-500/30 ring-2 ring-amber-500/25'
           }`}
           title="Quick Actions"
         >
-          {open ? <X className="w-6 h-6" /> : <Plus className="w-6 h-6 stroke-[2.5]" />}
+          {open ? <X className="w-5 h-5" /> : <Plus className="w-5 h-5 stroke-[2.5]" />}
         </button>
       </div>
     </>

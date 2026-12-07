@@ -30,11 +30,13 @@ import {
   Moon,
   Volume2,
   VolumeX,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Compass
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { isSoundboxEnabled, setSoundboxEnabled } from '../utils/soundbox';
+import { APP_BUILD_LABEL } from '../utils/appVersion';
 import { backupApi } from '../services/api';
 import { RaisLogo } from './RaisLogo';
 import { ContinuousLiveTicker } from './DashboardLiveTicker';
@@ -241,29 +243,29 @@ export const Header = ({
       <div className="md:hidden flex flex-col px-3 py-2">
         <div className="flex items-center justify-between gap-2 h-11">
           {/* Brand & Depot Identity + Mobile Menu Button */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               onClick={() => setMobileNavDrawerOpen(true)}
-              className="p-1.5 -ml-1 text-slate-300 hover:text-white hover:bg-slate-800 rounded-xl active:scale-95 transition"
+              className="p-1.5 -ml-1 text-slate-300 hover:text-white hover:bg-slate-800 rounded-xl active:scale-95 transition shrink-0"
               title="Open Navigation Menu"
             >
               <Menu className="w-5 h-5 text-amber-400" />
             </button>
-            <div className="w-8 h-8 rounded-xl bg-[#0b1329] border border-amber-500/30 flex items-center justify-center p-0.5 shadow-md shadow-amber-500/10 shrink-0 overflow-hidden">
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-[#0b1329] border border-amber-500/30 flex items-center justify-center p-0.5 shadow-md shadow-amber-500/10 shrink-0 overflow-hidden">
               <RaisLogo alt="RAIS" className="w-full h-full object-contain" />
             </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-black tracking-wider text-white">RAIS AGENCIES</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <div className="flex items-center gap-1 min-w-0">
+              <span className="text-[11px] sm:text-xs font-black tracking-wide text-white leading-tight truncate">RAIS</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
             </div>
           </div>
 
           {/* Mobile Right Action Icons */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 shrink-0">
             {/* Theme Toggle Button (Mobile) */}
             <button
               onClick={toggleTheme}
-              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 dark:bg-slate-800/80 dark:border-slate-700/80 dark:text-slate-300 shadow-xs transition-all active:scale-95 flex items-center justify-center"
+              className="p-1.5 sm:p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 dark:bg-slate-800/80 dark:border-slate-700/80 dark:text-slate-300 shadow-xs transition-all active:scale-95 flex items-center justify-center"
               title="Toggle Theme"
             >
               {theme === 'dark' ? (
@@ -280,7 +282,7 @@ export const Header = ({
                 setSoundboxActive(next);
                 setSoundboxEnabled(next);
               }}
-              className={`p-2 rounded-xl border transition-all active:scale-95 flex items-center justify-center ${
+              className={`p-1.5 sm:p-2 rounded-xl border transition-all active:scale-95 flex items-center justify-center ${
                 soundboxActive
                   ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-400'
                   : 'bg-slate-100 text-slate-400 border-slate-200 dark:bg-slate-800/80 dark:border-slate-700/80 dark:text-slate-500'
@@ -297,7 +299,7 @@ export const Header = ({
             {/* Search Expand Toggle */}
             <button
               onClick={() => setMobileSearchExpanded(!mobileSearchExpanded)}
-              className={`p-2 rounded-xl border transition-all ${
+              className={`p-1.5 sm:p-2 rounded-xl border transition-all ${
                 mobileSearchExpanded || globalSearchTerm
                   ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-sm'
                   : 'bg-slate-800/80 text-slate-300 border-slate-700/80 hover:text-white'
@@ -311,7 +313,7 @@ export const Header = ({
             {onOpenInactiveReminder && (
               <button
                 onClick={onOpenInactiveReminder}
-                className="relative p-2 rounded-xl bg-slate-800/80 border border-slate-700/80 text-amber-400 shadow-sm transition-all active:scale-95 flex items-center justify-center"
+                className="relative p-1.5 sm:p-2 rounded-xl bg-slate-800/80 border border-slate-700/80 text-amber-400 shadow-sm transition-all active:scale-95 flex items-center justify-center"
                 title="Inactive Outlets & Re-Stock Alerts"
               >
                 <Bell className="w-4 h-4 text-amber-400" />
@@ -326,7 +328,7 @@ export const Header = ({
             {/* AI Assistant Button */}
             <button
               onClick={onToggleAI}
-              className="p-2 rounded-xl bg-gradient-to-br from-amber-500/20 to-amber-600/20 border border-amber-500/40 text-amber-400 shadow-sm transition-all active:scale-95 flex items-center justify-center"
+              className="p-1.5 sm:p-2 rounded-xl bg-gradient-to-br from-amber-500/20 to-amber-600/20 border border-amber-500/40 text-amber-400 shadow-sm transition-all active:scale-95 flex items-center justify-center"
               title="AI Co-Pilot"
             >
               <Sparkles className="w-4 h-4 animate-pulse" />
@@ -416,7 +418,7 @@ export const Header = ({
                   <span className="text-slate-400 text-xs">Cloud Server</span>
                   <span className="font-mono text-emerald-400 text-[11px] flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    Live (Render)
+                    Live (Render) • {APP_BUILD_LABEL}
                   </span>
                 </div>
               </div>
@@ -546,6 +548,7 @@ export const Header = ({
                   { id: 'ai', label: 'Executive AI Co-Pilot', icon: Sparkles },
                   ...(hasRole && (hasRole('ADMIN') || hasRole('OPERATOR')) ? [
                     { id: 'financial-audit', label: 'Financial Audit Hub (Excel/Dossiers)', icon: FileSpreadsheet, highlight: true },
+                    { id: 'intelligence', label: 'Commercial Intelligence', icon: Compass, highlight: true },
                     { id: 'audit', label: 'Audit & Data Vault (Backup)', icon: ShieldCheck }
                   ] : [])
                 ].map(item => {
@@ -655,7 +658,7 @@ export const Header = ({
               {/* Drawer Footer */}
               <div className="pt-3 border-t border-slate-800 text-[10px] text-slate-500 flex items-center justify-between shrink-0">
                 <span>Near Reddies Colony</span>
-                <span className="font-mono text-emerald-400">Hub Online</span>
+                <span className="font-mono text-emerald-400">Hub Online • {APP_BUILD_LABEL}</span>
               </div>
             </div>
           </div>,

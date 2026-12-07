@@ -1,4 +1,4 @@
-import { openWhatsApp } from './mobileHelpers.js';
+import { openWhatsApp, isNativeCapacitor } from './mobileHelpers.js';
 import { 
   generateInvoiceFile, 
   downloadInvoiceImage, 
@@ -348,8 +348,8 @@ ${settlementSection}${restockSection}${upiSection}${getCompactQuickLinks(cleanBi
 
     // MODE 2: DIRECT CUSTOMER CHAT (Default 1-tap WhatsApp delivery)
     if (hasDirectCustomer) {
-      // Auto-cache image card in background so it's in the device gallery ready to drop in if needed
-      if (invoiceFile) {
+      // Auto-cache image card only on web browsers (avoid hijacking direct WhatsApp chat on native Android Share Sheet)
+      if (invoiceFile && !isNativeCapacitor()) {
         try {
           await downloadInvoiceImage({
             invoice,
@@ -617,7 +617,7 @@ ${ledgerSection}${restockSection}${getCompactQuickLinks(cleanPayUrl, 'Download V
 
     // MODE 2: DIRECT CUSTOMER CHAT (Default 1-tap WhatsApp delivery)
     if (hasDirectCustomer) {
-      if (paymentFile) {
+      if (paymentFile && !isNativeCapacitor()) {
         try {
           await downloadPaymentImage({
             payment,

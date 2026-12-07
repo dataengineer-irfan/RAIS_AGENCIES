@@ -364,7 +364,7 @@ export const AuditPage = ({ initialParams = null, onNavigate }) => {
   const selectedCust = selectedBefore?.customer_name || selectedAfter?.customer_name;
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden gap-2">
+    <div className="flex flex-col lg:h-full w-full lg:overflow-hidden gap-2 pb-24 lg:pb-0">
       
       {/* ─── TOP AUDIT SUITE NAVIGATION TABS ─── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-900/95 border border-slate-800 rounded-2xl px-4 py-2 shrink-0 shadow-md">
@@ -930,18 +930,18 @@ export const AuditPage = ({ initialParams = null, onNavigate }) => {
         </button>
       </div>
 
-      {/* ─── MASTER-DETAIL SPLIT-PANE CONTAINER (100% Viewport-Locked) ─── */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-hidden">
+      {/* ─── MASTER-DETAIL SPLIT-PANE CONTAINER ─── */}
+      <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:overflow-hidden">
         
         {/* ─── LEFT MASTER PANE (42% Width = 5 cols) ─── */}
-        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg flex-col overflow-hidden`}>
+        <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg flex-col lg:h-full lg:overflow-hidden`}>
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/80 text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
             <span>Audit Journal ({filteredLogs.length})</span>
             <span>Timestamp</span>
           </div>
 
           {/* Master Scrollable List */}
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
+          <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-1.5 lg:pr-1 pb-24 lg:pb-2">
             {loading ? (
               <div className="space-y-2 animate-pulse">
                 {[1, 2, 3, 4, 5].map(i => (
@@ -1040,9 +1040,9 @@ export const AuditPage = ({ initialParams = null, onNavigate }) => {
         </div>
 
         {/* ─── RIGHT DETAIL INSPECTOR (58% Width = 7 cols) ─── */}
-        <div className={`${mobileView === 'list' ? 'hidden lg:flex' : 'flex'} lg:col-span-7 bg-slate-900 rounded-2xl border border-slate-800 p-4 shadow-xl flex-col overflow-hidden`}>
+        <div className={`${mobileView === 'list' ? 'hidden lg:flex' : 'flex'} lg:col-span-7 bg-slate-900 rounded-2xl border border-slate-800 p-4 shadow-xl flex-col lg:h-full lg:overflow-hidden`}>
           {selectedLog ? (
-            <div className="h-full flex flex-col overflow-hidden">
+            <div className="lg:h-full flex flex-col lg:overflow-hidden">
               
               {/* Mobile Back Button */}
               <div className="lg:hidden mb-2">
@@ -1118,8 +1118,8 @@ export const AuditPage = ({ initialParams = null, onNavigate }) => {
                 })}
               </div>
 
-              {/* Inspector Content Area (Internal Scroll) */}
-              <div className="flex-1 min-h-0 overflow-y-auto pt-3 pr-1 space-y-3">
+              {/* Inspector Content Area */}
+              <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pt-3 lg:pr-1 space-y-3 pb-28 lg:pb-4">
                 
                 {/* ─── HIGHLIGHT CARD: DELETED INVOICE AUDIT ─── */}
                 {selectedLog.action === 'DELETE' && (

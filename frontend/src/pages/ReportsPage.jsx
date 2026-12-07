@@ -233,7 +233,7 @@ export const ReportsPage = ({ onNavigate }) => {
   const totalOutstandingVal = parseFloat(reconciledAging?.total_outstanding || 0);
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden gap-2">
+    <div className="flex flex-col lg:h-full w-full lg:overflow-hidden gap-2 pb-24 lg:pb-0">
       
       {/* ─── RECONCILIATION SUCCESS NOTIFICATION ─── */}
       {reconcileSuccess && (
@@ -506,10 +506,10 @@ export const ReportsPage = ({ onNavigate }) => {
       </div>
 
       {/* ─── 2-COLUMN SPLIT GRID (55% / 45%) ─── */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-hidden">
+      <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:overflow-hidden">
         
         {/* Left Column: Customer Aging Table (55% = 7 cols) */}
-        <div className={`${mobileTab === 'velocity' ? 'hidden lg:flex' : 'flex'} lg:col-span-7 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-xl flex-col overflow-hidden`}>
+        <div className={`${mobileTab === 'velocity' ? 'hidden lg:flex' : 'flex'} lg:col-span-7 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-xl flex-col lg:h-full lg:overflow-hidden`}>
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800 text-xs font-bold text-white shrink-0">
             <div className="flex items-center gap-1.5 flex-wrap">
               <Users className="w-3.5 h-3.5 text-amber-400" />
@@ -531,7 +531,7 @@ export const ReportsPage = ({ onNavigate }) => {
             <span className="text-[10px] text-slate-500">1-Click WhatsApp reminder</span>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-auto pb-20 sm:pb-2">
+          <div className="lg:flex-1 lg:min-h-0 lg:overflow-auto pb-28 lg:pb-2">
             {/* ─── MOBILE CARD VIEW (< sm) ─── */}
             <div className="sm:hidden space-y-2">
               {(filteredCustomerAging || []).map(c => {
@@ -703,7 +703,7 @@ export const ReportsPage = ({ onNavigate }) => {
         </div>
 
         {/* Right Column: Product Velocity Leaderboard (45% = 5 cols) */}
-        <div className={`${mobileTab === 'aging' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-xl flex flex-col overflow-hidden`}>
+        <div className={`${mobileTab === 'aging' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-xl flex flex-col lg:h-full lg:overflow-hidden`}>
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800 text-xs font-bold text-white shrink-0 flex-wrap gap-1.5">
             <div className="flex items-center gap-1.5">
               <Package className="w-3.5 h-3.5 text-emerald-400" />
@@ -751,7 +751,7 @@ export const ReportsPage = ({ onNavigate }) => {
             </button>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5 pb-20 sm:pb-2">
+          <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-1.5 lg:pr-0.5 pb-28 lg:pb-2">
             {sortedProductSales.map((prod, idx) => (
               <div 
                 key={idx}

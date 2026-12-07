@@ -75,12 +75,24 @@ export const openWhatsApp = (phone, text) => {
 };
 
 /**
- * Safely opens an external or print URL.
+ * Detects if running inside a native Capacitor Android/iOS shell.
+ */
+export const isNativeCapacitor = () => {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    window.Capacitor?.isNativePlatform?.() ||
+    window.location.protocol === 'capacitor:'
+  );
+};
+
+/**
+ * Safely opens an external or print URL across desktop browsers and Android WebView.
  */
 export const openExternalUrl = (url) => {
   if (!url) return;
   try {
-    const win = window.open(url, '_blank', 'noopener,noreferrer');
+    const target = isNativeCapacitor() ? '_system' : '_blank';
+    const win = window.open(url, target, 'noopener,noreferrer');
     if (!win || win.closed || typeof win.closed === 'undefined') {
       window.location.href = url;
     }
@@ -88,4 +100,37 @@ export const openExternalUrl = (url) => {
     console.warn('openExternalUrl failed, using location.href:', err);
     window.location.href = url;
   }
+};
+
+/**
+ * Safely downloads a generated Blob or falls back to Android Share Sheet in Capacitor WebView
+ * (since Android DownloadManager in MainActivity rejects blob: URIs).
+ */
+export const saveOrShareBlob = async (blob, filename, mimeType = 'application/octet-stream', shareTitle = 'RAIS Document') => {
+  if (!blob) return false;
+  if (isNativeCapacitor()) {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.canShare && typeof File !== 'undefined') {
+        const file = new File([blob], filename, { type: mimeType || blob.type });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({ title: shareTitle || filename, files: [file] });
+          return true;
+        }
+      }
+    } catch (shareErr) {
+      if (shareErr?.name === 'AbortError') return false;
+      console.warn('Capacitor blob share fallback failed:', shareErr);
+    }
+    return false;
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return true;
 };

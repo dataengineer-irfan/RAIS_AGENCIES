@@ -1,27 +1,27 @@
 import React, { useState } from 'react';
 import { X, Printer, Download, ExternalLink, Sparkles, Phone, MapPin } from 'lucide-react';
+import { openExternalUrl, saveOrShareBlob, isNativeCapacitor } from '../utils/mobileHelpers';
 
 export const OfficialFlyerModal = ({ isOpen, onClose }) => {
   const [imgError, setImgError] = useState(false);
   if (!isOpen) return null;
 
   const handlePrint = () => {
+    openExternalUrl('/assets/brochure.jpg');
+  };
+
+  const handleDownload = async (e) => {
+    if (!isNativeCapacitor()) return;
+    e.preventDefault();
     try {
-      const printWin = window.open('/assets/brochure.jpg', '_blank');
-      if (printWin) {
-        printWin.onload = () => {
-          try {
-            printWin.print();
-          } catch (e) {
-            console.warn('printWin.print failed:', e);
-          }
-        };
-      } else {
-        window.print();
+      const resp = await fetch('/assets/brochure.jpg');
+      const blob = await resp.blob();
+      const shared = await saveOrShareBlob(blob, 'RAIS-Agencies-Official-Flyer.jpg', 'image/jpeg', 'RAIS Agencies Official Flyer');
+      if (!shared) {
+        openExternalUrl('https://rais-frontend.onrender.com/assets/brochure.jpg');
       }
-    } catch (err) {
-      console.warn('handlePrint error:', err);
-      window.print();
+    } catch {
+      openExternalUrl('https://rais-frontend.onrender.com/assets/brochure.jpg');
     }
   };
 
@@ -57,6 +57,7 @@ export const OfficialFlyerModal = ({ isOpen, onClose }) => {
             <a
               href="/assets/brochure.jpg"
               download="RAIS-Agencies-Official-Flyer.jpg"
+              onClick={handleDownload}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-black transition-all shadow-md shadow-amber-500/20"
               title="Download High-Res JPG"
             >
