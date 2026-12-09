@@ -43,6 +43,7 @@ export const PaymentModal = ({
   const [referenceNumber, setReferenceNumber] = useState('');
   const [notes, setNotes] = useState('');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
+  const [isAmountManuallyEdited, setIsAmountManuallyEdited] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -75,6 +76,7 @@ export const PaymentModal = ({
       if (activeInvoice) {
         setSelectedInvoiceId(activeInvoice?.id || '');
         setAmount(String(activeInvoice?.outstanding_amount ?? '0'));
+        setIsAmountManuallyEdited(false);
       }
     } catch (err) {
       setError('Failed to load customers.');
@@ -95,15 +97,18 @@ export const PaymentModal = ({
         if (isCreditCashAccount(cust) && open.length > 1) {
           setSelectedInvoiceId('');
           setAmount('');
+          setIsAmountManuallyEdited(false);
         } else {
           setSelectedInvoiceId(open[0]?.id || '');
           setAmount(String(open[0]?.outstanding_amount ?? '0'));
+          setIsAmountManuallyEdited(false);
         }
       } else if (open.length === 0) {
         setSelectedInvoiceId('');
         const cust = (currentCustomers || []).find(c => String(c?.id) === String(cId));
         if (cust && !isCreditCashAccount(cust) && parseFloat(cust?.outstanding_balance || 0) > 0) {
           setAmount(String(cust.outstanding_balance));
+          setIsAmountManuallyEdited(false);
         }
       }
     } catch (err) {
@@ -115,11 +120,21 @@ export const PaymentModal = ({
     setCustomerId(cId);
     setSelectedInvoiceId('');
     setDiscountAmount('');
+    setIsAmountManuallyEdited(false);
     if (cId) {
       await loadCustomerInvoices(cId);
     } else {
       setOpenInvoices([]);
       setAmount('');
+    }
+  };
+
+  const handleDiscountChange = (rawVal) => {
+    setDiscountAmount(rawVal);
+    const nextDisc = parseFloat(rawVal) || 0;
+    if (!isAmountManuallyEdited && activeDue > 0) {
+      const adjusted = Math.max(0, activeDue - nextDisc);
+      setAmount(adjusted > 0 ? adjusted.toFixed(2) : '');
     }
   };
 
@@ -148,6 +163,14 @@ export const PaymentModal = ({
     }
     if (isSharedCreditCustomer && (openInvoices || []).length > 0 && !selectedInvoiceId) {
       setError('Please select the specific party invoice on CASH Account - Credit so payments never mix across parties.');
+      return;
+    }
+    if (isSharedCreditCustomer && selectedInvoice && totalSettled > invOutstanding + 0.009) {
+      const suggested = Math.max(0, invOutstanding - discNum).toFixed(2);
+      setError(
+        `Total settled (₹${totalSettled.toFixed(2)}) exceeds ${selectedInvoice.invoice_number} due (₹${invOutstanding.toFixed(2)}). ` +
+        `On CASH Account - Credit, adjust Amount Received to ₹${suggested} so excess doesn't spill to another party.`
+      );
       return;
     }
     if (!amtNum || amtNum <= 0) {
@@ -279,6 +302,7 @@ export const PaymentModal = ({
               onChange={(e) => {
                 setSelectedInvoiceId(e.target.value);
                 setDiscountAmount('');
+                setIsAmountManuallyEdited(false);
                 const inv = (openInvoices || []).find(i => i?.id === e.target.value);
                 if (inv) {
                   setAmount(String(inv?.outstanding_amount ?? '0'));
@@ -321,6 +345,7 @@ export const PaymentModal = ({
                     onClick={() => {
                       setAmount(activeDue.toFixed(2));
                       setDiscountAmount('');
+                      setIsAmountManuallyEdited(false);
                     }}
                     className="text-[10px] text-amber-400 hover:text-amber-300 font-bold underline"
                   >
@@ -333,7 +358,10 @@ export const PaymentModal = ({
                 step="0.01"
                 min="0.01"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  setIsAmountManuallyEdited(true);
+                  setAmount(e.target.value);
+                }}
                 placeholder="0.00"
                 required
                 className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
@@ -350,7 +378,7 @@ export const PaymentModal = ({
                 {discNum > 0 && (
                   <button
                     type="button"
-                    onClick={() => setDiscountAmount('')}
+                    onClick={() => handleDiscountChange('')}
                     className="text-[10px] text-slate-400 hover:text-white underline flex items-center gap-0.5"
                   >
                     <RotateCcw className="w-2.5 h-2.5" /> Clear
@@ -362,7 +390,7 @@ export const PaymentModal = ({
                 step="0.01"
                 min="0"
                 value={discountAmount}
-                onChange={(e) => setDiscountAmount(e.target.value)}
+                onChange={(e) => handleDiscountChange(e.target.value)}
                 placeholder="0.00 (Optional)"
                 className="w-full bg-slate-900 border border-slate-700/80 focus:border-amber-500 rounded-lg px-3 py-2 text-xs text-amber-300 font-mono focus:outline-none placeholder:text-slate-600"
               />
@@ -437,9 +465,26 @@ export const PaymentModal = ({
                 )}
               </div>
               {excessToAdvance > 0 && (
-                <div className="flex justify-between items-center text-amber-400 text-[11px] pt-1">
-                  <span>Advance Credit (Excess):</span>
-                  <span className="font-mono font-bold">+₹{excessToAdvance.toFixed(2)}</span>
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex justify-between items-center text-amber-400 text-[11px]">
+                    <span>Advance Credit (Excess):</span>
+                    <span className="font-mono font-bold">+₹{excessToAdvance.toFixed(2)}</span>
+                  </div>
+                  {discNum > 0 && activeDue > discNum && (
+                    <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300">
+                      <span>Did customer pay ₹{(activeDue - discNum).toFixed(2)} after ₹{discNum.toFixed(2)} round-off?</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAmount((activeDue - discNum).toFixed(2));
+                          setIsAmountManuallyEdited(false);
+                        }}
+                        className="px-2 py-0.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 rounded font-bold text-amber-200 shrink-0"
+                      >
+                        Fix to ₹{(activeDue - discNum).toFixed(2)}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

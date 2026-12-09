@@ -43,21 +43,42 @@ class PaymentService:
 
         from app.services.customer_service import CustomerService
         is_credit_cash = CustomerService.is_credit_cash_account(customer)
-        if is_credit_cash and not data.allocations:
-            has_open_inv = db.query(Invoice.id).filter(
-                Invoice.customer_id == customer.id,
-                Invoice.status.in_([
-                    InvoiceStatus.ISSUED.value,
-                    InvoiceStatus.PARTIALLY_PAID.value,
-                    InvoiceStatus.OVERDUE.value
-                ]),
-                Invoice.outstanding_amount > Decimal("0.00")
-            ).first()
-            if has_open_inv:
-                raise InvalidFinancialOperationException(
-                    "Shared walk-in credit account (CASH Account - Credit) holds separate parties. "
-                    "Please select the specific open invoice to settle so payments never mix across parties."
+        if is_credit_cash:
+            if not data.allocations:
+                has_open_inv = db.query(Invoice.id).filter(
+                    Invoice.customer_id == customer.id,
+                    Invoice.status.in_([
+                        InvoiceStatus.ISSUED.value,
+                        InvoiceStatus.PARTIALLY_PAID.value,
+                        InvoiceStatus.OVERDUE.value
+                    ]),
+                    Invoice.outstanding_amount > Decimal("0.00")
+                ).first()
+                if has_open_inv:
+                    raise InvalidFinancialOperationException(
+                        "Shared walk-in credit account (CASH Account - Credit) holds separate parties. "
+                        "Please select the specific open invoice to settle so payments never mix across parties."
+                    )
+            else:
+                discount_req = data.discount_amount or Decimal("0.00")
+                alloc_inv_ids = list({a.invoice_id for a in data.allocations})
+                selected_due_total = sum(
+                    (
+                        Decimal(str(row[0] or "0.00"))
+                        for row in db.query(Invoice.outstanding_amount).filter(
+                            Invoice.id.in_(alloc_inv_ids),
+                            Invoice.customer_id == customer.id
+                        ).all()
+                    ),
+                    Decimal("0.00")
                 )
+                if (data.amount + discount_req) > (selected_due_total + Decimal("0.01")):
+                    suggested_cash = max(Decimal("0.00"), selected_due_total - discount_req)
+                    raise InvalidFinancialOperationException(
+                        f"On CASH Account - Credit, Amount Received (₹{data.amount:.2f}) + Discount (₹{discount_req:.2f}) = "
+                        f"₹{(data.amount + discount_req):.2f} exceeds selected invoice due (₹{selected_due_total:.2f}). "
+                        f"To allow ₹{discount_req:.2f} round-off, set Amount Received to ₹{suggested_cash:.2f}."
+                    )
 
         # ─── DATABASE-LEVEL IDEMPOTENCY GUARD ───
         idempotency_key = getattr(data, "idempotency_key", None)

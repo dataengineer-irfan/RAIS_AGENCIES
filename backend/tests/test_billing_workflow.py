@@ -418,4 +418,31 @@ def test_shared_credit_bucket_isolates_parties_and_blocks_blind_fifo(test_db):
     assert inv_moti.status == InvoiceStatus.ISSUED.value
     assert inv_moti.outstanding_amount == Decimal("300.00")
 
+    # Round-off discount + cash must NOT exceed selected invoice due on CUST-0051 (prevents ₹4 excess leaking to Moti)
+    with pytest.raises(InvalidFinancialOperationException):
+        PaymentService.record_payment(test_db, PaymentCreate(
+            customer_id=shared_cust.id,
+            amount=Decimal("600.00"),
+            discount_amount=Decimal("4.00"),
+            payment_method="UPI",
+            allocations=[PaymentAllocationCreate(invoice_id=inv_royal_1.id, amount=Decimal("600.00"))]
+        ))
+
+    # Proper round-off: Received ₹596 + Discount ₹4 settles ₹600 bill cleanly without affecting Moti (₹300)
+    pay_disc = PaymentService.record_payment(test_db, PaymentCreate(
+        customer_id=shared_cust.id,
+        amount=Decimal("596.00"),
+        discount_amount=Decimal("4.00"),
+        payment_method="UPI",
+        allocations=[PaymentAllocationCreate(invoice_id=inv_royal_1.id, amount=Decimal("596.00"))]
+    ))
+    test_db.refresh(inv_royal_1)
+    test_db.refresh(inv_moti)
+    assert inv_royal_1.status == InvoiceStatus.PAID.value
+    assert inv_royal_1.outstanding_amount == Decimal("0.00")
+    assert pay_disc.unallocated_amount == Decimal("0.00")
+    assert inv_moti.status == InvoiceStatus.ISSUED.value
+    assert inv_moti.outstanding_amount == Decimal("300.00")
+
+
 
