@@ -12,16 +12,11 @@ import { IS_VOICE_ENABLED } from '../utils/featureFlags';
 import { getLocalDateString } from '../utils/dateUtils';
 import { emitDataUpdated } from '../utils/eventBus';
 import { playSoundboxChime } from '../utils/soundbox';
-
-const isCreditCashAccount = (cust) => {
-  if (!cust) return false;
-  return /credit/i.test(cust.business_name || '') || /credit/i.test(cust.contact_person || '');
-};
-
-const isWalkInCashCustomer = (cust) => {
-  if (!cust || isCreditCashAccount(cust)) return false;
-  return cust.customer_code === 'CUST-0044' || /cash/i.test(cust.business_name || '');
-};
+import {
+  isCreditCashAccount,
+  isWalkInCashCustomer,
+  findCreditCashAccount
+} from '../utils/creditAccountHelpers';
 
 export const InvoiceBuilderModal = ({ 
   isOpen, 
@@ -64,6 +59,7 @@ export const InvoiceBuilderModal = ({
   const [paymentTerms, setPaymentTerms] = useState('Cash on Delivery / Immediate Settlement');
   const [notes, setNotes] = useState('');
   const [showNotes, setShowNotes] = useState(false);
+  const [autoCreditSwitchNotice, setAutoCreditSwitchNotice] = useState('');
   const [autoIssue, setAutoIssue] = useState(true);
   const [markAsPaid, setMarkAsPaid] = useState(false);
   const [includeRestockSuggestion, setIncludeRestockSuggestion] = useState(true);
@@ -158,6 +154,7 @@ export const InvoiceBuilderModal = ({
       setCashSplitAmount('');
       setNotes('');
       setShowNotes(false);
+      setAutoCreditSwitchNotice('');
       const curToday = getLocalDateString();
       setInvoiceDate(curToday);
       setDueDate(curToday);
@@ -431,6 +428,7 @@ export const InvoiceBuilderModal = ({
 
   const handleCustomerChange = (id) => {
     setCustomerId(id);
+    setAutoCreditSwitchNotice('');
     const cust = customers.find(c => c.id === id);
     if (isWalkInCashCustomer(cust)) {
       setMarkAsPaid(true);
@@ -444,6 +442,19 @@ export const InvoiceBuilderModal = ({
         setShowNotes(true);
       }
     }
+  };
+
+  const switchToCreditBucketIfWalkInCash = () => {
+    if (!isWalkInCashCustomer(selectedCustomerObj)) return false;
+    const creditAcct = findCreditCashAccount(customers);
+    if (!creditAcct) return false;
+    setCustomerId(creditAcct.id);
+    setPaymentTerms('Net 7 Days');
+    setShowNotes(true);
+    setAutoCreditSwitchNotice(
+      `Switched to ${creditAcct.business_name} (${creditAcct.customer_code || 'CUST-0051'}) for credit tracking. Prior walk-in bills won't mix.`
+    );
+    return true;
   };
 
   const handleAdjustQuantity = (index, delta) => {
@@ -559,7 +570,8 @@ export const InvoiceBuilderModal = ({
   // ─── COUNTER COLLECTION & SETTLEMENT DERIVED VALUES ───
   const billTotal = parseFloat(totals.total) || 0;
   const numCollected = parseFloat(collectedAmount) || 0;
-  const custLedgerDue = Math.max(0, parseFloat(selectedCustomerObj?.outstanding_balance || 0));
+  const isSharedCreditBucket = isCreditCashAccount(selectedCustomerObj);
+  const custLedgerDue = isSharedCreditBucket ? 0 : Math.max(0, parseFloat(selectedCustomerObj?.outstanding_balance || 0));
   const effectivePaid = numCollected > 0 ? numCollected : (markAsPaid ? billTotal : 0);
   const billSettledAmount = Math.min(billTotal, effectivePaid);
   const surplusAmount = Math.max(0, effectivePaid - billTotal);
@@ -769,7 +781,8 @@ export const InvoiceBuilderModal = ({
 
         const billTotalVal = parseFloat(totals.total) || 0;
         const surplusAmt = Math.max(0, effectiveAmountPaid - billTotalVal);
-        const custLedgerDueVal = Math.max(0, parseFloat(selectedCustomerObj?.outstanding_balance || 0));
+        const isSharedCreditCust = isCreditCashAccount(selectedCustomerObj);
+        const custLedgerDueVal = isSharedCreditCust ? 0 : Math.max(0, parseFloat(selectedCustomerObj?.outstanding_balance || 0));
         const closingLedgerVal = Math.max(0, custLedgerDueVal + billTotalVal - effectiveAmountPaid);
         const methodVal = isSplit ? 'CASH & UPI' : ((paymentTerms || '').toUpperCase().includes('UPI') ? 'UPI' : 'CASH');
 
@@ -793,13 +806,16 @@ export const InvoiceBuilderModal = ({
         if (res && (effectiveAmountPaid > 0 || willMarkAsPaid)) {
           res.received_amount = effectiveAmountPaid > 0 ? effectiveAmountPaid : billTotalVal;
           res.applied_to_invoice = Math.min(parseFloat(res.total_amount), res.received_amount);
-          res.applied_to_previous = surplusAmt;
+          res.applied_to_previous = isSharedCreditCust ? 0 : surplusAmt;
           res.payment_method = methodVal;
-          res.closing_balance = closingLedgerVal;
-          res.customer_outstanding_balance = closingLedgerVal;
+          const serverIsoBal = (res.customer_outstanding_balance !== undefined && res.customer_outstanding_balance !== null)
+            ? parseFloat(res.customer_outstanding_balance)
+            : closingLedgerVal;
+          res.closing_balance = isSharedCreditCust ? serverIsoBal : closingLedgerVal;
+          res.customer_outstanding_balance = res.closing_balance;
         } else if (res) {
-          // Unpaid credit invoice: ensure closing balance includes this bill
-          const prevDue = parseFloat(selectedCustomerObj?.outstanding_balance || 0);
+          // Unpaid credit invoice: ensure closing balance respects party-isolated balance for shared credit buckets
+          const prevDue = isSharedCreditCust ? 0 : parseFloat(selectedCustomerObj?.outstanding_balance || 0);
           const computedBal = (res.customer_outstanding_balance !== undefined && res.customer_outstanding_balance !== null)
             ? parseFloat(res.customer_outstanding_balance)
             : (prevDue + billTotalVal);
@@ -807,9 +823,16 @@ export const InvoiceBuilderModal = ({
           res.customer_outstanding_balance = computedBal;
         }
 
-        // Keep local customer balance in sync so subsequent actions ("Create Another") immediately see updated due
+        // Keep local customer balance in sync so subsequent actions immediately see updated aggregate due
         const latestDue = parseFloat(res?.closing_balance ?? res?.customer_outstanding_balance ?? closingLedgerVal ?? 0);
-        setCustomers(prev => (prev || []).map(c => c.id === customerId ? { ...c, outstanding_balance: latestDue } : c));
+        setCustomers(prev => (prev || []).map(c => {
+          if (c.id !== customerId) return c;
+          if (isSharedCreditCust) {
+            const aggDue = Math.max(0, parseFloat(c.outstanding_balance || 0) + billTotalVal - effectiveAmountPaid);
+            return { ...c, outstanding_balance: aggDue };
+          }
+          return { ...c, outstanding_balance: latestDue };
+        }));
 
         setSuccessInvoice(res);
         setError('');
@@ -1286,10 +1309,12 @@ export const InvoiceBuilderModal = ({
                             <span>Current Bill Due:</span>
                             <strong className="font-mono">₹{parseFloat(totals.total || 0).toFixed(2)}</strong>
                           </div>
-                          <div className="flex justify-between text-[11px] text-gray-700">
-                            <span>Previous Overdue Ledger:</span>
-                            <strong className="font-mono text-amber-900">₹{custLedgerDue.toFixed(2)}</strong>
-                          </div>
+                          {!isSharedCreditBucket && (
+                            <div className="flex justify-between text-[11px] text-gray-700">
+                              <span>Previous Overdue Ledger:</span>
+                              <strong className="font-mono text-amber-900">₹{custLedgerDue.toFixed(2)}</strong>
+                            </div>
+                          )}
                           <div className="flex justify-between text-xs font-black text-rose-900 pt-0.5 border-t border-amber-300">
                             <span>Total Due to Collect:</span>
                             <strong className="font-mono text-xs text-rose-700">₹{(parseFloat(totals.total || 0) + custLedgerDue).toFixed(2)}</strong>
@@ -1347,15 +1372,17 @@ export const InvoiceBuilderModal = ({
                         ₹{Math.max(0, parseFloat(totals.total || 0) - billSettledAmount).toFixed(2)}
                       </span>
                     </div>
-                    <div className="flex justify-between text-xs text-amber-800 font-medium">
-                      <span>Previous Ledger Balance:</span>
-                      <span className="font-mono font-bold">₹{custLedgerDue.toFixed(2)}</span>
-                    </div>
+                    {!isSharedCreditBucket && (
+                      <div className="flex justify-between text-xs text-amber-800 font-medium">
+                        <span>Previous Ledger Balance:</span>
+                        <span className="font-mono font-bold">₹{custLedgerDue.toFixed(2)}</span>
+                      </div>
+                    )}
                     {projectedLedgerDue > 0.01 ? (
                       <div className="flex justify-between items-center text-sm font-black text-rose-800 bg-rose-50 border-2 border-rose-300 p-2 rounded-lg font-sans mt-1.5 shadow-sm">
                         <div>
                           <div className="uppercase tracking-wider text-[10px] text-rose-900 font-black">Total Outstanding Balance:</div>
-                          <div className="text-[9px] font-medium text-rose-600">(This Bill + Previous Dues)</div>
+                          <div className="text-[9px] font-medium text-rose-600">{isSharedCreditBucket ? '(This Party Bill Only)' : '(This Bill + Previous Dues)'}</div>
                         </div>
                         <span className="font-mono text-base font-black text-rose-700">₹{projectedLedgerDue.toFixed(2)}</span>
                       </div>
@@ -2334,6 +2361,7 @@ export const InvoiceBuilderModal = ({
                             setIsSplitPayment(false);
                             setUpiSplitAmount('');
                             setCashSplitAmount('');
+                            switchToCreditBucketIfWalkInCash();
                           }}
                           className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-all active:scale-95 shadow-sm cursor-pointer ${
                             (!collectedAmount || parseFloat(collectedAmount) === 0) && !markAsPaid && !isSplitPayment
@@ -2532,8 +2560,12 @@ export const InvoiceBuilderModal = ({
                         setMarkAsPaid(chk);
                         if (chk && (!collectedAmount || parseFloat(collectedAmount) < parseFloat(totals.total))) {
                           setCollectedAmount(String(parseFloat(totals.total)));
-                        } else if (!chk && parseFloat(collectedAmount) === parseFloat(totals.total)) {
-                          setCollectedAmount('');
+                          setAutoCreditSwitchNotice('');
+                        } else if (!chk) {
+                          if (!collectedAmount || parseFloat(collectedAmount) === parseFloat(totals.total) || parseFloat(collectedAmount) === 0) {
+                            setCollectedAmount('');
+                            switchToCreditBucketIfWalkInCash();
+                          }
                         }
                       }}
                       className="w-3.5 h-3.5 rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-0 cursor-pointer"
@@ -2543,6 +2575,19 @@ export const InvoiceBuilderModal = ({
                     </span>
                   </label>
                 </div>
+
+                {autoCreditSwitchNotice && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] font-semibold text-amber-300 flex items-center justify-between gap-2">
+                    <span>🔄 {autoCreditSwitchNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setAutoCreditSwitchNotice('')}
+                      className="text-amber-400/80 hover:text-amber-200 font-bold text-xs shrink-0"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
 
                 {/* Live Counter Collection Breakdown Ribbon */}
                 {numCollected > 0 && (

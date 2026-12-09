@@ -7,6 +7,7 @@
 import { formatInvoiceDateTime, formatCustomerDisplayName, deriveRestockSuggestion } from './invoiceImageGenerator.js';
 import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
 import { saveOrShareBlob } from './mobileHelpers.js';
+import { resolvePaymentOverallDue } from './creditAccountHelpers.js';
 
 export const generatePaymentCanvas = ({
   payment,
@@ -31,12 +32,7 @@ export const generatePaymentCanvas = ({
   const payAmtFormatted = payAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 });
   const unallocAmt = parseFloat(payment?.unallocated_amount || 0);
 
-  let overallDue = null;
-  if (payment?.customer_outstanding_balance !== undefined && payment?.customer_outstanding_balance !== null) {
-    overallDue = parseFloat(payment.customer_outstanding_balance);
-  } else if (customer?.outstanding_balance !== undefined && customer?.outstanding_balance !== null) {
-    overallDue = parseFloat(customer.outstanding_balance);
-  }
+  let overallDue = resolvePaymentOverallDue(payment, customer);
 
   const { fullText: paymentDateTimeStr } = formatInvoiceDateTime(payment?.payment_date, payment?.created_at);
 

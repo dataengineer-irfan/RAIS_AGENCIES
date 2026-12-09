@@ -322,6 +322,7 @@ def get_printable_invoice(
                     {f'<p class="text-xs font-semibold text-gray-700 mt-0.5">Contact Person: <strong class="text-gray-900">{inv.customer_contact}</strong></p>' if getattr(inv, 'customer_contact', None) and inv.customer_contact.strip() and inv.customer_contact.strip().lower() != inv.customer_name.strip().lower() and inv.customer_contact.strip().lower() not in (inv.customer_name or "").lower() else ''}
                     <p class="text-gray-600 mt-0.5">{inv.customer_address}</p>
                     <p class="text-gray-600 mt-0.5">Phone: <span class="font-medium text-gray-800">{inv.customer_phone}</span></p>
+                    {f'<p class="text-xs font-bold text-amber-800 mt-1">Party / Name: {inv.notes.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")}</p>' if getattr(inv, 'notes', None) and str(inv.notes).strip() else ''}
                 </div>
                 <div class="text-right flex flex-col justify-center">
                     <p class="text-gray-500">Customer Code: <span class="font-mono font-bold text-gray-800">{inv.customer_code}</span></p>
@@ -566,7 +567,9 @@ def get_invoice_image(
     draw.rectangle([(30, 145), (width - 30, 225)], fill=(248, 250, 252), outline=(226, 232, 240))
     draw.text((45, 155), "BILLED TO (CUSTOMER):", fill=(100, 116, 139), font=f_small)
     draw.text((45, 172), inv.customer_name, fill=(15, 23, 42), font=f_bold)
-    draw.text((45, 194), f"Phone: {inv.customer_phone or '-'}  •  Code: {inv.customer_code or '-'}  •  Terms: {inv.payment_terms or 'Standard'}", fill=(71, 85, 105), font=f_regular)
+    draw.text((45, 192), f"Phone: {inv.customer_phone or '-'}  •  Code: {inv.customer_code or '-'}  •  Terms: {inv.payment_terms or 'Standard'}", fill=(71, 85, 105), font=f_regular)
+    if getattr(inv, 'notes', None) and str(inv.notes).strip():
+        draw.text((45, 209), f"Party / Name: {str(inv.notes).strip()[:65]}", fill=(180, 83, 9), font=f_bold)
 
     # 3. Items Table
     tbl_y = 240

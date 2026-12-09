@@ -4,6 +4,7 @@ import { customerApi, billingApi, paymentApi, getApiErrorMessage } from '../serv
 import { SearchableCustomerSelect } from './SearchableCustomerSelect';
 import { emitDataUpdated } from '../utils/eventBus';
 import { playSoundboxChime } from '../utils/soundbox';
+import { isCreditCashAccount } from '../utils/creditAccountHelpers';
 
 export const PaymentModal = ({ 
   isOpen, 
@@ -90,12 +91,18 @@ export const PaymentModal = ({
       setOpenInvoices(open);
       
       if (open.length > 0 && !preselectedInvoice) {
-        setSelectedInvoiceId(open[0]?.id || '');
-        setAmount(String(open[0]?.outstanding_amount ?? '0'));
+        const cust = (currentCustomers || []).find(c => String(c?.id) === String(cId));
+        if (isCreditCashAccount(cust) && open.length > 1) {
+          setSelectedInvoiceId('');
+          setAmount('');
+        } else {
+          setSelectedInvoiceId(open[0]?.id || '');
+          setAmount(String(open[0]?.outstanding_amount ?? '0'));
+        }
       } else if (open.length === 0) {
         setSelectedInvoiceId('');
         const cust = (currentCustomers || []).find(c => String(c?.id) === String(cId));
-        if (cust && parseFloat(cust?.outstanding_balance || 0) > 0) {
+        if (cust && !isCreditCashAccount(cust) && parseFloat(cust?.outstanding_balance || 0) > 0) {
           setAmount(String(cust.outstanding_balance));
         }
       }
@@ -118,7 +125,8 @@ export const PaymentModal = ({
 
   // Determine active outstanding due balance for this transaction
   const currentCustomer = (customers || []).find(c => String(c?.id) === String(customerId));
-  const custOutstanding = parseFloat(currentCustomer?.outstanding_balance || 0);
+  const isSharedCreditCustomer = isCreditCashAccount(currentCustomer);
+  const custOutstanding = isSharedCreditCustomer ? 0 : parseFloat(currentCustomer?.outstanding_balance || 0);
   const selectedInvoice = (openInvoices || []).find(i => i?.id === selectedInvoiceId);
   const invOutstanding = selectedInvoice ? parseFloat(selectedInvoice.outstanding_amount || 0) : 0;
   const activeDue = selectedInvoice ? invOutstanding : custOutstanding;
@@ -136,6 +144,10 @@ export const PaymentModal = ({
     setSuccessMsg('');
     if (!customerId) {
       setError('Please select a customer to record payment.');
+      return;
+    }
+    if (isSharedCreditCustomer && (openInvoices || []).length > 0 && !selectedInvoiceId) {
+      setError('Please select the specific party invoice on CASH Account - Credit so payments never mix across parties.');
       return;
     }
     if (!amtNum || amtNum <= 0) {
@@ -258,7 +270,9 @@ export const PaymentModal = ({
           {/* Open Invoice Allocation Selection */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-              Allocate to Open Invoice (Optional)
+              {isSharedCreditCustomer && (openInvoices || []).length > 0
+                ? 'Allocate to Open Party Invoice (Required) *'
+                : 'Allocate to Open Invoice (Optional)'}
             </label>
             <select
               value={selectedInvoiceId}
@@ -268,19 +282,30 @@ export const PaymentModal = ({
                 const inv = (openInvoices || []).find(i => i?.id === e.target.value);
                 if (inv) {
                   setAmount(String(inv?.outstanding_amount ?? '0'));
-                } else if (custOutstanding > 0) {
+                } else if (!isSharedCreditCustomer && custOutstanding > 0) {
                   setAmount(String(custOutstanding));
+                } else if (isSharedCreditCustomer) {
+                  setAmount('');
                 }
               }}
               className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-medium"
             >
-              <option value="" className="bg-slate-900 text-slate-400">-- No Direct Allocation (Add to Unallocated Pool) --</option>
+              {isSharedCreditCustomer && (openInvoices || []).length > 0 ? (
+                <option value="" className="bg-slate-900 text-amber-300">-- Select Party Invoice to Settle * --</option>
+              ) : (
+                <option value="" className="bg-slate-900 text-slate-400">-- No Direct Allocation (Add to Unallocated Pool) --</option>
+              )}
               {(openInvoices || []).map((inv) => (
                 <option key={inv?.id} value={inv?.id} className="bg-slate-900 text-white py-1">
-                  {inv?.invoice_number || 'INV'} ({inv?.invoice_date || '-'}) — Due: ₹{parseFloat(inv?.outstanding_amount || 0).toFixed(2)}
+                  {inv?.invoice_number || 'INV'}{inv?.notes ? ` — ${inv.notes}` : ''} ({inv?.invoice_date || '-'}) — Due: ₹{parseFloat(inv?.outstanding_amount || 0).toFixed(2)}
                 </option>
               ))}
             </select>
+            {isSharedCreditCustomer && (openInvoices || []).length > 0 && (
+              <p className="mt-1 text-[11px] text-amber-300/90 font-medium">
+                Shared walk-in credit account: select the exact party bill so another party&apos;s balance (e.g. Moti Studio vs Royal Bakery) is never mixed.
+              </p>
+            )}
           </div>
 
           {/* Amount and Discount Row */}

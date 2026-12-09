@@ -7,6 +7,7 @@ import {
   deriveRestockSuggestion
 } from './invoiceImageGenerator.js';
 import { generatePaymentFile, downloadPaymentImage } from './paymentImageGenerator.js';
+import { resolveInvoiceOverallDue, resolvePaymentOverallDue } from './creditAccountHelpers.js';
 
 export { formatCustomerDisplayName };
 
@@ -115,13 +116,8 @@ export const shareInvoiceOnWhatsApp = async ({
     customer?.customerPricingHistory || 
     invoice?.recent_purchases;
 
-  // Overall customer ledger due balance
-  let overallDue = null;
-  if (invoice?.customer_outstanding_balance !== undefined && invoice?.customer_outstanding_balance !== null) {
-    overallDue = parseFloat(invoice.customer_outstanding_balance);
-  } else if (customer?.outstanding_balance !== undefined && customer?.outstanding_balance !== null) {
-    overallDue = parseFloat(customer.outstanding_balance);
-  }
+  // Overall customer ledger due balance (isolated per party for shared credit buckets like CUST-0051)
+  let overallDue = resolveInvoiceOverallDue(invoice, customer);
 
   const status = (invoice?.status || 'ISSUED').toUpperCase();
   const isPaid = status === 'PAID';
@@ -509,14 +505,9 @@ export const sharePaymentOnWhatsApp = async ({
     advanceNote = `ℹ️ *Advance / On-Account Credit:* ₹${unallocAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}\n`;
   }
 
-  // Outstanding ledger balance
+  // Outstanding ledger balance (isolated per party for shared credit buckets like CUST-0051)
   let ledgerSection = '';
-  let overallDue = null;
-  if (payment?.customer_outstanding_balance !== undefined && payment?.customer_outstanding_balance !== null) {
-    overallDue = parseFloat(payment.customer_outstanding_balance);
-  } else if (customer?.outstanding_balance !== undefined && customer?.outstanding_balance !== null) {
-    overallDue = parseFloat(customer.outstanding_balance);
-  }
+  let overallDue = resolvePaymentOverallDue(payment, customer);
 
   if (overallDue !== null) {
     if (overallDue > 0) {

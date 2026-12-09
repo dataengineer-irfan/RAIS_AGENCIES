@@ -367,25 +367,32 @@ class BillingService:
         custom_amount_paid = getattr(data, "amount_paid", None)
         has_custom_payment = custom_amount_paid is not None and Decimal(str(custom_amount_paid)) > Decimal("0.00")
 
+        from app.services.customer_service import CustomerService
         cust_name_lower = (customer.business_name or "").lower().strip()
-        cust_contact_lower = (customer.contact_person or "").lower().strip()
+        is_credit_cash = CustomerService.is_credit_cash_account(customer)
         # Walk-in immediate cash auto-settlement applies only to counter Cash accounts (e.g. CUST-0044),
         # never to credit-tracking accounts such as 'CASH Account - Credit' (CUST-0051).
         is_cash_customer = (
-            customer.customer_code == "CUST-0044" or
-            (
+            not is_credit_cash and (
+                customer.customer_code == "CUST-0044" or
                 "cash" in cust_name_lower
-                and "credit" not in cust_name_lower
-                and "credit" not in cust_contact_lower
             )
         )
         cash_val = Decimal(str(data.cash_amount)) if getattr(data, "cash_amount", None) is not None and Decimal(str(data.cash_amount)) > Decimal("0.00") else Decimal("0.00")
         upi_val = Decimal(str(data.upi_amount)) if getattr(data, "upi_amount", None) is not None and Decimal(str(data.upi_amount)) > Decimal("0.00") else Decimal("0.00")
         is_split = (cash_val > Decimal("0.00") and upi_val > Decimal("0.00"))
 
+        fields_set = getattr(data, "model_fields_set", set())
+        explicit_credit_request = (
+            "mark_as_paid" in fields_set
+            and data.mark_as_paid is False
+            and not is_split
+            and not has_custom_payment
+        )
+
         should_settle = (
             invoice.status == InvoiceStatus.ISSUED.value and
-            (is_split or has_custom_payment or bool(getattr(data, "mark_as_paid", False)) or is_cash_customer)
+            (is_split or has_custom_payment or bool(getattr(data, "mark_as_paid", False)) or (is_cash_customer and not explicit_credit_request))
         )
 
         if is_split and invoice.status == InvoiceStatus.ISSUED.value and invoice.total_amount > Decimal("0.00"):
@@ -487,8 +494,8 @@ class BillingService:
             else:
                 invoice.status = InvoiceStatus.PARTIALLY_PAID.value
 
-            # If customer paid surplus, apply to past dues
-            if (surplus_upi + surplus_cash) > Decimal("0.00"):
+            # If customer paid surplus, apply to past dues (skip FIFO spill across shared credit accounts)
+            if (surplus_upi + surplus_cash) > Decimal("0.00") and not is_credit_cash:
                 from app.services.reconciliation_service import ReconciliationService
                 ReconciliationService.reconcile_customer_fifo(db, customer.id, auto_commit=False)
 
@@ -572,16 +579,25 @@ class BillingService:
             # Automatically apply the surplus to previous unpaid invoices chronologically (FIFO)
             # while permanently preserving this current invoice's PAID status!
             if unalloc_surplus > Decimal("0.00"):
-                open_past_invoices = db.query(Invoice).filter(
-                    Invoice.customer_id == customer.id,
-                    Invoice.id != invoice.id,
-                    Invoice.outstanding_amount > Decimal("0.00"),
-                    Invoice.status.in_([
-                        InvoiceStatus.ISSUED.value,
-                        InvoiceStatus.PARTIALLY_PAID.value,
-                        InvoiceStatus.OVERDUE.value
-                    ])
-                ).order_by(Invoice.invoice_date.asc(), Invoice.created_at.asc()).all()
+                party_key = CustomerService.normalize_party_note(invoice.notes) if is_credit_cash else None
+                if is_credit_cash and not party_key:
+                    open_past_invoices = []
+                else:
+                    open_past_invoices = db.query(Invoice).filter(
+                        Invoice.customer_id == customer.id,
+                        Invoice.id != invoice.id,
+                        Invoice.outstanding_amount > Decimal("0.00"),
+                        Invoice.status.in_([
+                            InvoiceStatus.ISSUED.value,
+                            InvoiceStatus.PARTIALLY_PAID.value,
+                            InvoiceStatus.OVERDUE.value
+                        ])
+                    ).order_by(Invoice.invoice_date.asc(), Invoice.created_at.asc()).all()
+                    if is_credit_cash:
+                        open_past_invoices = [
+                            p_inv for p_inv in open_past_invoices
+                            if CustomerService.normalize_party_note(p_inv.notes) == party_key
+                        ]
 
                 rem_surplus = unalloc_surplus
                 for past_inv in open_past_invoices:
@@ -627,7 +643,8 @@ class BillingService:
         # Automatic Advance Settlement:
         # If customer already has unallocated advance payments in their account,
         # apply the advance chronologically to settle or reduce this new invoice.
-        if not should_settle and invoice.status == InvoiceStatus.ISSUED.value and invoice.outstanding_amount > Decimal("0.00"):
+        # Shared walk-in credit accounts (e.g. CUST-0051) are isolated per bill/party.
+        if not should_settle and not is_credit_cash and invoice.status == InvoiceStatus.ISSUED.value and invoice.outstanding_amount > Decimal("0.00"):
             from app.models.payment import Payment, PaymentAllocation
             unalloc_payments = db.query(Payment).filter(
                 Payment.customer_id == customer.id,
@@ -1144,20 +1161,34 @@ class BillingService:
         inv: Invoice, 
         db: Optional[Session] = None, 
         balances_map: Optional[Dict[str, Decimal]] = None,
+        shared_party_balances_map: Optional[Dict[Any, Decimal]] = None,
         first_inv_map: Optional[Dict[str, date]] = None,
         cost_map: Optional[Dict[str, Decimal]] = None,
         is_list: bool = False,
         include_items: Optional[bool] = None
     ) -> InvoiceResponse:
+        from app.services.customer_service import CustomerService
         compute_items = include_items if include_items is not None else (not is_list)
         cust_balance = None
         cust_since = None
-        if balances_map is not None and inv.customer_id:
+        is_shared_credit = bool(inv.customer and CustomerService.is_credit_cash_account(inv.customer))
+        if is_shared_credit:
+            inv_out_fallback = Decimal(str(inv.outstanding_amount or "0.00")) if inv.status != InvoiceStatus.DRAFT.value else Decimal("0.00")
+            pkey = CustomerService.normalize_party_note(inv.notes)
+            if shared_party_balances_map is not None:
+                cust_balance = shared_party_balances_map.get((str(inv.customer_id), pkey), inv_out_fallback) if pkey else inv_out_fallback
+            elif db and inv.customer_id:
+                try:
+                    cust_balance = CustomerService.get_isolated_credit_invoice_balance(db, inv)
+                except Exception:
+                    cust_balance = inv_out_fallback
+            else:
+                cust_balance = inv_out_fallback
+        elif balances_map is not None and inv.customer_id:
             cust_balance = balances_map.get(inv.customer_id)
         elif not is_list:
             if db and inv.customer_id:
                 try:
-                    from app.services.customer_service import CustomerService
                     _, _, cust_balance = CustomerService.get_customer_balances(db, inv.customer_id)
                 except Exception:
                     cust_balance = None
@@ -1265,7 +1296,7 @@ class BillingService:
 
         if not is_list and inv.allocations:
             for alloc in inv.allocations:
-                if alloc.payment:
+                if alloc.payment and getattr(alloc.payment, "status", "COMPLETED") not in ("CANCELLED", "VOID"):
                     if not is_list:
                         allocs_resp.append(
                             InvoiceAllocationItem(
@@ -1418,12 +1449,20 @@ class BillingService:
 
         cust_ids = list({inv.customer_id for inv in invoices if inv.customer_id})
         balances_map = {}
+        shared_party_balances_map = {}
         if cust_ids:
             try:
                 from app.services.customer_service import CustomerService
                 balances_map = CustomerService.get_customer_balances_map(db, cust_ids)
+                shared_cust_ids = list({
+                    inv.customer_id for inv in invoices
+                    if inv.customer and CustomerService.is_credit_cash_account(inv.customer)
+                })
+                if shared_cust_ids:
+                    shared_party_balances_map = CustomerService.get_shared_credit_party_balances_map(db, shared_cust_ids)
             except Exception:
                 balances_map = {}
+                shared_party_balances_map = {}
 
         cost_map = {}
         if include_items:
@@ -1454,7 +1493,7 @@ class BillingService:
                 except Exception:
                     cost_map = {}
 
-        res = [BillingService._build_invoice_response(inv, db, balances_map=balances_map, cost_map=cost_map, is_list=True, include_items=include_items) for inv in invoices]
+        res = [BillingService._build_invoice_response(inv, db, balances_map=balances_map, shared_party_balances_map=shared_party_balances_map, cost_map=cost_map, is_list=True, include_items=include_items) for inv in invoices]
         _INVOICES_CACHE[cache_key] = (now, res)
         return res
 

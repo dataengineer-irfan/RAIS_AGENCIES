@@ -284,3 +284,138 @@ def test_cash_credit_account_stays_unpaid_unless_settled(test_db):
     pmt = test_db.query(Payment).filter(Payment.customer_id == cash_credit_cust.id).first()
     assert pmt is None
 
+
+def test_explicit_credit_override_on_cash_account_stays_unpaid(test_db):
+    """
+    Validates that explicitly passing mark_as_paid=False with no custom/split payment
+    leaves even a Cash account (CUST-0044) invoice ISSUED/unpaid rather than forcing PAID.
+    """
+    prod = test_db.query(Product).first()
+    cash_cust = Customer(
+        customer_code="CUST-0044",
+        business_name="Cash account",
+        contact_person="Walk-in",
+        phone="9573261696",
+        address_line1="Reddys colony, Rayachoty"
+    )
+    test_db.add(cash_cust)
+    test_db.commit()
+
+    inv_data = InvoiceCreate(
+        customer_id=cash_cust.id,
+        auto_issue=True,
+        mark_as_paid=False,
+        payment_terms="Net 7 Days",
+        notes="Royal Bakery",
+        items=[InvoiceItemCreate(product_id=prod.id, quantity=Decimal("2.00"))]
+    )
+    inv = BillingService.create_invoice(test_db, inv_data)
+
+    assert inv.status == InvoiceStatus.ISSUED.value
+    assert inv.paid_amount == Decimal("0.00")
+    assert inv.outstanding_amount == Decimal("600.00")
+
+    from app.models.payment import Payment
+    assert test_db.query(Payment).filter(Payment.customer_id == cash_cust.id).first() is None
+
+
+def test_shared_credit_bucket_isolates_parties_and_blocks_blind_fifo(test_db):
+    """
+    Validates Option 2 party isolation on CUST-0051 ('CASH Account - Credit'):
+    - Moti Studio (₹300) and Royal Bakery (₹600) share CUST-0051 without mixing balances.
+    - Each invoice reports only that party's balance (Moti=300, Royal Bakery=600, extra Royal=900).
+    - Recording a generic unallocated payment on CUST-0051 is blocked cleanly when open bills exist.
+    - Explicit allocation pays ONLY Royal Bakery (leaving Moti Studio untouched) and PaymentResponse shows ₹0.00 for Royal Bakery.
+    - Reversing Royal Bakery's payment preserves Moti Studio without running generic FIFO reshuffle.
+    """
+    from app.services.customer_service import CustomerService
+    prod = test_db.query(Product).first()
+
+    shared_cust = Customer(
+        customer_code="CUST-0051",
+        business_name="CASH Account - Credit",
+        contact_person="CASH CREDIT",
+        phone="9347453135",
+        address_line1="Rayachoty Depot"
+    )
+    test_db.add(shared_cust)
+    test_db.commit()
+
+    inv_moti = BillingService.create_invoice(test_db, InvoiceCreate(
+        customer_id=shared_cust.id,
+        auto_issue=True,
+        mark_as_paid=False,
+        payment_terms="Net 7 Days",
+        notes="Moti Studio",
+        items=[InvoiceItemCreate(product_id=prod.id, quantity=Decimal("1.00"))]
+    ))
+    inv_royal_1 = BillingService.create_invoice(test_db, InvoiceCreate(
+        customer_id=shared_cust.id,
+        auto_issue=True,
+        mark_as_paid=False,
+        payment_terms="Net 7 Days",
+        notes="Royal Bakery",
+        items=[InvoiceItemCreate(product_id=prod.id, quantity=Decimal("2.00"))]
+    ))
+    inv_royal_2 = BillingService.create_invoice(test_db, InvoiceCreate(
+        customer_id=shared_cust.id,
+        auto_issue=True,
+        mark_as_paid=False,
+        payment_terms="Net 7 Days",
+        notes="  royal   bakery ",
+        items=[InvoiceItemCreate(product_id=prod.id, quantity=Decimal("1.00"))]
+    ))
+
+    # Aggregate customer balance sums all three open bills (300 + 600 + 300 = 1200)
+    _, _, agg_bal = CustomerService.get_customer_balances(test_db, shared_cust.id)
+    assert agg_bal == Decimal("1200.00")
+
+    # Individual invoice responses strictly isolate by party notes
+    resp_moti = BillingService.get_invoice_by_id(test_db, inv_moti.id)
+    resp_royal_1 = BillingService.get_invoice_by_id(test_db, inv_royal_1.id)
+    assert resp_moti.customer_outstanding_balance == Decimal("300.00")
+    assert resp_moti.closing_balance == Decimal("300.00")
+    assert resp_royal_1.customer_outstanding_balance == Decimal("900.00")
+    assert resp_royal_1.closing_balance == Decimal("900.00")
+
+    # List endpoint also returns isolated party balances per invoice
+    listed = BillingService.list_invoices(test_db, customer_id=shared_cust.id)
+    listed_by_id = {x.id: x for x in listed}
+    assert listed_by_id[inv_moti.id].customer_outstanding_balance == Decimal("300.00")
+    assert listed_by_id[inv_royal_1.id].customer_outstanding_balance == Decimal("900.00")
+
+    # Unallocated payment on shared credit bucket with open bills is rejected cleanly
+    with pytest.raises(InvalidFinancialOperationException):
+        PaymentService.record_payment(test_db, PaymentCreate(
+            customer_id=shared_cust.id,
+            amount=Decimal("600.00"),
+            payment_method="CASH"
+        ))
+
+    # Explicit allocation to inv_royal_1 clears only inv_royal_1; Moti remains ISSUED/300; Royal remaining=300
+    pay = PaymentService.record_payment(test_db, PaymentCreate(
+        customer_id=shared_cust.id,
+        amount=Decimal("600.00"),
+        payment_method="UPI",
+        allocations=[PaymentAllocationCreate(invoice_id=inv_royal_1.id, amount=Decimal("600.00"))]
+    ))
+    pay_resp = PaymentService.get_payment_by_id(test_db, pay.id)
+    assert pay_resp.customer_outstanding_balance == Decimal("300.00")  # only inv_royal_2 remaining for Royal Bakery!
+
+    test_db.refresh(inv_moti)
+    test_db.refresh(inv_royal_1)
+    assert inv_moti.status == InvoiceStatus.ISSUED.value
+    assert inv_moti.outstanding_amount == Decimal("300.00")
+    assert inv_royal_1.status == InvoiceStatus.PAID.value
+    assert inv_royal_1.outstanding_amount == Decimal("0.00")
+
+    # Deleting Royal Bakery's payment reverses inv_royal_1 without touching Moti Studio
+    PaymentService.delete_payment(test_db, pay.id, username="admin", user_role="ADMIN")
+    test_db.refresh(inv_royal_1)
+    test_db.refresh(inv_moti)
+    assert inv_royal_1.status == InvoiceStatus.ISSUED.value
+    assert inv_royal_1.outstanding_amount == Decimal("600.00")
+    assert inv_moti.status == InvoiceStatus.ISSUED.value
+    assert inv_moti.outstanding_amount == Decimal("300.00")
+
+

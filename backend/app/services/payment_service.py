@@ -41,6 +41,24 @@ class PaymentService:
         if data.payment_method not in valid_methods:
             raise InvalidFinancialOperationException(f"Invalid payment method '{data.payment_method}'. Must be one of {valid_methods}.")
 
+        from app.services.customer_service import CustomerService
+        is_credit_cash = CustomerService.is_credit_cash_account(customer)
+        if is_credit_cash and not data.allocations:
+            has_open_inv = db.query(Invoice.id).filter(
+                Invoice.customer_id == customer.id,
+                Invoice.status.in_([
+                    InvoiceStatus.ISSUED.value,
+                    InvoiceStatus.PARTIALLY_PAID.value,
+                    InvoiceStatus.OVERDUE.value
+                ]),
+                Invoice.outstanding_amount > Decimal("0.00")
+            ).first()
+            if has_open_inv:
+                raise InvalidFinancialOperationException(
+                    "Shared walk-in credit account (CASH Account - Credit) holds separate parties. "
+                    "Please select the specific open invoice to settle so payments never mix across parties."
+                )
+
         # ─── DATABASE-LEVEL IDEMPOTENCY GUARD ───
         idempotency_key = getattr(data, "idempotency_key", None)
         if idempotency_key:
@@ -152,15 +170,16 @@ class PaymentService:
                 if target_inv and target_inv.outstanding_amount > Decimal("0.00"):
                     target_invoices.append(target_inv)
             
-            other_invs = db.query(Invoice).filter(
-                Invoice.customer_id == customer.id,
-                Invoice.status.in_([InvoiceStatus.ISSUED.value, InvoiceStatus.PARTIALLY_PAID.value, InvoiceStatus.OVERDUE.value]),
-                Invoice.outstanding_amount > Decimal("0.00")
-            ).order_by(Invoice.invoice_date.asc(), Invoice.created_at.asc()).with_for_update().all()
+            if not is_credit_cash:
+                other_invs = db.query(Invoice).filter(
+                    Invoice.customer_id == customer.id,
+                    Invoice.status.in_([InvoiceStatus.ISSUED.value, InvoiceStatus.PARTIALLY_PAID.value, InvoiceStatus.OVERDUE.value]),
+                    Invoice.outstanding_amount > Decimal("0.00")
+                ).order_by(Invoice.invoice_date.asc(), Invoice.created_at.asc()).with_for_update().all()
 
-            for oi in other_invs:
-                if oi not in target_invoices:
-                    target_invoices.append(oi)
+                for oi in other_invs:
+                    if oi not in target_invoices:
+                        target_invoices.append(oi)
 
             total_disc_applied = Decimal("0.00")
             from app.services.billing_service import BillingService
@@ -239,7 +258,7 @@ class PaymentService:
                         amount=safe_alloc_amount,
                         user_id=user_id
                     )
-        else:
+        elif not is_credit_cash:
             # Automatic FIFO settlement: customer recorded a general payment or collection voucher.
             # Settle opening balance and open invoices chronologically (FIFO).
             from app.services.reconciliation_service import ReconciliationService
@@ -429,7 +448,10 @@ class PaymentService:
         if p.customer_id:
             try:
                 from app.services.customer_service import CustomerService
-                _, _, cust_balance = CustomerService.get_customer_balances(db, p.customer_id)
+                if p.customer and CustomerService.is_credit_cash_account(p.customer):
+                    cust_balance = CustomerService.get_isolated_credit_payment_balance(db, p)
+                else:
+                    _, _, cust_balance = CustomerService.get_customer_balances(db, p.customer_id)
             except Exception:
                 cust_balance = None
 
@@ -445,7 +467,8 @@ class PaymentService:
         limit: int = 100
     ) -> List[PaymentResponse]:
         query = db.query(Payment).options(
-            joinedload(Payment.customer)
+            joinedload(Payment.customer),
+            selectinload(Payment.allocations).joinedload(PaymentAllocation.invoice)
         ).filter(Payment.status.notin_(["CANCELLED", "VOID"]))
         if customer_id:
             query = query.filter(Payment.customer_id == customer_id)
@@ -457,11 +480,31 @@ class PaymentService:
         payments = query.order_by(Payment.payment_date.desc(), Payment.created_at.desc()).offset(skip).limit(limit).all()
 
         cust_balance_map = {}
+        credit_cash_cust_ids = set()
         cust_ids = list({p.customer_id for p in payments if p.customer_id})
         if cust_ids:
             try:
                 from app.services.customer_service import CustomerService
-                cust_balance_map = CustomerService.get_customer_balances_map(db, cust_ids)
+                regular_ids = []
+                for p in payments:
+                    if p.customer and CustomerService.is_credit_cash_account(p.customer):
+                        credit_cash_cust_ids.add(p.customer_id)
+                    elif p.customer_id and p.customer_id not in regular_ids:
+                        regular_ids.append(p.customer_id)
+                if regular_ids:
+                    cust_balance_map = CustomerService.get_customer_balances_map(db, regular_ids)
+                return [
+                    PaymentService._build_payment_response(
+                        p,
+                        cust_balance=(
+                            CustomerService.get_isolated_credit_payment_balance(db, p)
+                            if p.customer_id in credit_cash_cust_ids
+                            else cust_balance_map.get(p.customer_id)
+                        ),
+                        is_list=True
+                    )
+                    for p in payments
+                ]
             except Exception:
                 pass
 
@@ -613,7 +656,7 @@ class PaymentService:
                 f"Payment voucher '{payment.payment_number}' is already {payment.status}. Cannot cancel or reverse again."
             )
 
-        # 1. Reverse all allocations on invoices
+        # 1. Reverse all allocations on invoices and remove stale allocation links
         for alloc in list(payment.allocations):
             inv = alloc.invoice
             if inv:
@@ -624,6 +667,7 @@ class PaymentService:
                     inv.status = InvoiceStatus.ISSUED.value
                 else:
                     inv.status = InvoiceStatus.PARTIALLY_PAID.value
+            db.delete(alloc)
 
         # 2. Mark payment as CANCELLED (Soft Cancellation: Preserves physical database row)
         payment.status = "CANCELLED"
@@ -673,9 +717,11 @@ class PaymentService:
         pay_number = payment.payment_number
         db.commit()
 
-        # 4. Re-reconcile customer FIFO in a clean transaction
-        from app.services.reconciliation_service import ReconciliationService
-        ReconciliationService.reconcile_customer_fifo(db, cust_id, auto_commit=True)
+        # 4. Re-reconcile customer FIFO in a clean transaction (skip shared credit buckets to preserve explicit per-party allocations)
+        cust_obj = db.query(Customer).filter(Customer.id == cust_id).first()
+        if not CustomerService.is_credit_cash_account(cust_obj):
+            from app.services.reconciliation_service import ReconciliationService
+            ReconciliationService.reconcile_customer_fifo(db, cust_id, auto_commit=True)
 
         from app.services.billing_service import BillingService
         BillingService.invalidate_cache()

@@ -25,6 +25,94 @@ class CustomerService:
     @staticmethod
     def invalidate_list_cache():
         _CUSTOMERS_LIST_CACHE.clear()
+
+    @staticmethod
+    def is_credit_cash_account(customer: Optional[Customer]) -> bool:
+        """Identifies shared walk-in credit buckets (e.g. CUST-0051 CASH Account - Credit)."""
+        if not customer:
+            return False
+        code = (getattr(customer, "customer_code", None) or "").upper().strip()
+        bname = (getattr(customer, "business_name", None) or "").lower().strip()
+        cperson = (getattr(customer, "contact_person", None) or "").lower().strip()
+        return code == "CUST-0051" or (
+            "cash" in bname and ("credit" in bname or "credit" in cperson)
+        )
+
+    @staticmethod
+    def normalize_party_note(notes: Optional[str]) -> str:
+        """Normalizes walk-in party notes for isolating shared credit account bills."""
+        return " ".join((notes or "").strip().lower().split())
+
+    @staticmethod
+    def get_shared_credit_party_balances_map(
+        db: Session,
+        customer_ids: List[str]
+    ) -> Dict[Tuple[str, str], Decimal]:
+        """Returns {(customer_id, normalized_party_note): open_outstanding_sum} for shared credit buckets."""
+        if not customer_ids:
+            return {}
+        open_statuses = [
+            InvoiceStatus.ISSUED.value,
+            InvoiceStatus.PARTIALLY_PAID.value,
+            InvoiceStatus.OVERDUE.value,
+        ]
+        rows = db.query(
+            Invoice.customer_id,
+            Invoice.notes,
+            Invoice.outstanding_amount
+        ).filter(
+            Invoice.customer_id.in_(customer_ids),
+            Invoice.status.in_(open_statuses),
+            Invoice.outstanding_amount > Decimal("0.00")
+        ).all()
+        party_map: Dict[Tuple[str, str], Decimal] = {}
+        for cid, inv_notes, out_amt in rows:
+            pkey = CustomerService.normalize_party_note(inv_notes)
+            if not pkey:
+                continue
+            key = (str(cid), pkey)
+            party_map[key] = party_map.get(key, Decimal("0.00")) + Decimal(str(out_amt or "0.00"))
+        return party_map
+
+    @staticmethod
+    def get_isolated_credit_invoice_balance(db: Session, inv: Invoice) -> Decimal:
+        """
+        Computes party-isolated outstanding balance for an invoice on a shared credit bucket
+        (e.g. CUST-0051), preventing different walk-in parties (e.g. Moti Studio vs Royal Bakery)
+        from mixing in bill balances, WhatsApp texts, or prints.
+        """
+        inv_out = Decimal(str(inv.outstanding_amount or "0.00")) if inv.status != InvoiceStatus.DRAFT.value else Decimal("0.00")
+        pkey = CustomerService.normalize_party_note(inv.notes)
+        if not pkey:
+            return inv_out
+        party_map = CustomerService.get_shared_credit_party_balances_map(db, [str(inv.customer_id)])
+        return party_map.get((str(inv.customer_id), pkey), inv_out)
+
+    @staticmethod
+    def get_isolated_credit_payment_balance(db: Session, payment: Payment) -> Decimal:
+        """
+        Computes party-isolated remaining outstanding balance for a payment on a shared
+        credit bucket (CUST-0051), scoped strictly to the party/bills settled by this payment.
+        """
+        if not payment or not getattr(payment, "allocations", None):
+            return Decimal("0.00")
+        cust_id = str(payment.customer_id)
+        party_map = CustomerService.get_shared_credit_party_balances_map(db, [cust_id])
+        seen_parties = set()
+        total_due = Decimal("0.00")
+        for alloc in payment.allocations:
+            inv = getattr(alloc, "invoice", None)
+            if not inv:
+                continue
+            pkey = CustomerService.normalize_party_note(inv.notes)
+            if pkey:
+                if pkey not in seen_parties:
+                    seen_parties.add(pkey)
+                    total_due += party_map.get((cust_id, pkey), Decimal("0.00"))
+            else:
+                total_due += Decimal(str(inv.outstanding_amount or "0.00"))
+        return total_due
+
     @staticmethod
     def get_customer_balances(db: Session, customer_id: str) -> Tuple[Decimal, Decimal, Decimal]:
         """

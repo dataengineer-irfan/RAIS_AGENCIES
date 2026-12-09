@@ -6,6 +6,7 @@
 
 import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
 import { saveOrShareBlob } from './mobileHelpers.js';
+import { resolveInvoiceOverallDue } from './creditAccountHelpers.js';
 
 export const formatInvoiceDateTime = (invoiceDate, createdAt) => {
   let datePart = invoiceDate || '';
@@ -475,12 +476,7 @@ export const generateInvoiceCanvas = ({
   const subtotal = parseFloat(invoice?.subtotal || (totalAmount + discountAmount));
   const outstandingAmount = parseFloat(invoice?.outstanding_amount !== undefined ? invoice.outstanding_amount : totalAmount);
 
-  let overallDue = null;
-  if (invoice?.customer_outstanding_balance !== undefined && invoice?.customer_outstanding_balance !== null) {
-    overallDue = parseFloat(invoice.customer_outstanding_balance);
-  } else if (customer?.outstanding_balance !== undefined && customer?.outstanding_balance !== null) {
-    overallDue = parseFloat(customer.outstanding_balance);
-  }
+  let overallDue = resolveInvoiceOverallDue(invoice, customer);
 
   const isPaid = status === 'PAID';
   let receivedAmount = parseFloat(invoice?.received_amount ?? 0);
