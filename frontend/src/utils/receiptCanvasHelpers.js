@@ -1,6 +1,7 @@
 import QRCode from 'qrcode';
 
 export const DEPOT_ADDRESS_LINE = 'Beside Indel Money Bank, Reddies Colony, Sundupalli Road, Rayachoty - 516269';
+export const WEBSITE_DISPLAY_URL = 'dataengineer-irfan.github.io/RAIS-AGENCIES';
 export const CATALOGUE_QR_URL = 'https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products';
 export const WHATSAPP_ORDER_URL = 'https://wa.me/919347453135';
 
@@ -66,8 +67,8 @@ export const drawRaisBrandHeaderLeft = (
   ctx,
   {
     accentColor = '#f59e0b',
-    contactLine = 'Order Desk: +91 9347453135 | 9573261696',
-    extraLine = 'Email: Rais.frozenfoods@gmail.com',
+    contactLine = 'Order Desk: +91 9347453135 | 9573261696  •  Email: Rais.frozenfoods@gmail.com',
+    websiteUrl = WEBSITE_DISPLAY_URL,
   } = {}
 ) => {
   // Brand Emblem Badge ("R")
@@ -98,8 +99,16 @@ export const drawRaisBrandHeaderLeft = (
   ctx.font = '400 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.fillText(`📍 ${DEPOT_ADDRESS_LINE}`, 30, 96);
   ctx.fillText(contactLine, 30, 114);
-  if (extraLine) {
-    ctx.fillText(extraLine, 30, 132);
+
+  if (websiteUrl) {
+    const prefix = '🌐 Website: ';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
+    ctx.fillText(prefix, 30, 132);
+    const prefixWidth = ctx.measureText(prefix).width;
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = 'bold 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(websiteUrl, 30 + prefixWidth, 132);
   }
 };
 

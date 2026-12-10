@@ -1185,7 +1185,8 @@ export const InvoiceBuilderModal = ({
                       </div>
                     </div>
                     <p className="text-[11px] text-gray-600 mt-2">Beside Indel Money Bank, Reddies Colony, Sundupalli Road, Rayachoty - 516269</p>
-                    <p className="text-[11px] text-gray-600 font-semibold">Phone: 9347453135 | 9573261696</p>
+                    <p className="text-[11px] text-gray-600 font-semibold">Order Desk: 9347453135 | 9573261696 &nbsp;•&nbsp; Email: Rais.frozenfoods@gmail.com</p>
+                    <p className="text-[11px] font-bold text-emerald-700 mt-0.5">🌐 Website: dataengineer-irfan.github.io/RAIS-AGENCIES</p>
                   </div>
                   <div className="text-right">
                     <span className="inline-block px-2.5 py-0.5 bg-gray-900 text-white font-bold text-[10px] uppercase tracking-widest rounded mb-1.5">

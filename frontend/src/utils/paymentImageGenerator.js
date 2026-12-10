@@ -121,11 +121,10 @@ export const generatePaymentCanvas = ({
   ctx.fillStyle = '#10b981';
   ctx.fillRect(0, headerHeight - 4, width, 4);
 
-  // Brand Header Left (Logo Badge + Depot Address Beside Indel Money Bank)
+  // Brand Header Left (Logo Badge + Depot Address + Accounts Desk & Email + Website)
   drawRaisBrandHeaderLeft(ctx, {
     accentColor: '#10b981',
-    contactLine: 'Accounts Desk: +91 9347453135 | 9573261696',
-    extraLine: 'Operational Hours: 8:00 AM – 9:30 PM (All 7 Days)',
+    contactLine: 'Accounts Desk: +91 9347453135 | 9573261696  •  Email: Rais.frozenfoods@gmail.com',
   });
 
   // Right Side Header Badge

@@ -301,7 +301,8 @@ def get_printable_invoice(
                         </div>
                     </div>
                     <p class="text-xs text-gray-600 mt-2">{settings.COMPANY_ADDRESS}</p>
-                    <p class="text-xs text-gray-600 font-semibold">Phone: {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY}</p>
+                    <p class="text-xs text-gray-600 font-semibold">Order Desk: {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY} &nbsp;•&nbsp; Email: {settings.COMPANY_EMAIL}</p>
+                    <p class="text-xs font-bold text-emerald-700 mt-0.5">🌐 Website: <a href="{settings.PUBLIC_WEBSITE_URL}" target="_blank" rel="noopener noreferrer" class="underline hover:text-emerald-800">dataengineer-irfan.github.io/RAIS-AGENCIES</a></p>
                 </div>
                 <div class="text-right">
                     <span class="inline-block px-3 py-1 bg-gray-900 text-white font-bold text-xs uppercase tracking-widest rounded mb-2">{'TAX INVOICE' if (getattr(inv, 'tax_amount', 0) and Decimal(str(inv.tax_amount)) > Decimal('0.00')) else 'WHOLESALE BILL'}</span>
@@ -552,8 +553,9 @@ def get_invoice_image(
 
     draw.text((30, 18), settings.COMPANY_NAME, fill=(245, 158, 11), font=f_title)
     draw.text((30, 50), settings.COMPANY_TAGLINE, fill=(148, 163, 184), font=f_sub)
-    draw.text((30, 72), f"{settings.COMPANY_ADDRESS} • Phone: {settings.COMPANY_PHONE_PRIMARY}", fill=(203, 213, 225), font=f_small)
-    draw.text((30, 90), "Depot Hours: 8:00 AM - 9:30 PM (All 7 Days) • UPI: 9347453135@ybl", fill=(203, 213, 225), font=f_small)
+    draw.text((30, 72), f"{settings.COMPANY_ADDRESS}", fill=(203, 213, 225), font=f_small)
+    draw.text((30, 89), f"Order Desk: +91 {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY}  •  Email: {settings.COMPANY_EMAIL}", fill=(203, 213, 225), font=f_small)
+    draw.text((30, 106), "Website: dataengineer-irfan.github.io/RAIS-AGENCIES", fill=(125, 211, 252), font=f_bold)
 
     # Invoice Meta Box (Header Right)
     doc_badge = "TAX INVOICE" if (getattr(inv, "tax_amount", 0) and Decimal(str(inv.tax_amount)) > Decimal("0.00")) else "WHOLESALE BILL"
