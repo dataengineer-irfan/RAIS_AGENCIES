@@ -82,7 +82,7 @@ const KEYWORD_RULES = [
   { pattern: /TISSUE/i, file: 'tissue_papers_pack.jpg', te: 'టిష్యూ పేపర్స్ డిపోలో సిద్ధంగా ఉన్నాయి' },
   { pattern: /NUTRILITE|TABLE\s*BUTTER/i, file: 'nutrilite_butter.jpg', te: 'న్యూట్రిలైట్ బట్టర్ డిపో స్టాక్' },
   { pattern: /PORTION\s*CUP|DIP\s*CUP/i, file: 'mayo_portion_cups.jpg', te: 'మాయో మరియు డిప్ కప్పులు డిపోలో ఉన్నాయి' },
-  { pattern: /PERI\s*PERI/i, file: 'vkl_peri_peri_sprinkler.jpg', te: 'ఫ్రెంచ్ ఫ్రైస్‌కు పెరి పెరి బెస్ట్ కాంబినేషన్' },
+  { pattern: /PERI\s*PERI/i, file: 'vkl_peri_peri_sprinkler.jpg', te: 'ఫ్రెంచ్ ఫ్రైస్ పై పెరి పెరి బెస్ట్ కాంబినేషన్' },
   { pattern: /OREGANO/i, file: 'big_bell_oregano.jpg', te: 'పిజ్జా కోసం ఒరేగానో తాజా స్టాక్' },
   { pattern: /PIZZA\s*BOX/i, file: 'boxes_display_pizza_burger.jpg', te: 'పిజ్జా బాక్సులు డిపోలో సిద్ధంగా ఉన్నాయి' },
   { pattern: /BURGER\s*BOX/i, file: 'burger_box_printed.jpg', te: 'ప్రింటెడ్ బర్గర్ బాక్సులు డిపో స్టాక్' },

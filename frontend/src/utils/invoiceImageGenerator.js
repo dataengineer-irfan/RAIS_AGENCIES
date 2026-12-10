@@ -7,6 +7,16 @@
 import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
 import { saveOrShareBlob } from './mobileHelpers.js';
 import { resolveInvoiceOverallDue } from './creditAccountHelpers.js';
+import {
+  cleanDisplayText,
+  formatDisplayTitleCase,
+  getDynamicSkuLabel,
+  polishTeluguText,
+  drawRaisBrandHeaderLeft,
+  drawQuickLinksAndQrBanner,
+  drawThankYouFooter,
+  CATALOGUE_QR_URL
+} from './receiptCanvasHelpers.js';
 
 export const formatInvoiceDateTime = (invoiceDate, createdAt) => {
   let datePart = invoiceDate || '';
@@ -464,12 +474,13 @@ export const generateInvoiceCanvas = ({
   const invNumber = invoice?.invoice_number || 'INV-DRAFT';
   const bName = customer?.business_name || invoice?.customer_name || 'Valued Customer';
   const cPerson = customer?.contact_person || invoice?.customer_contact;
-  const custName = formatCustomerDisplayName(bName, cPerson);
-  const custPhone = customer?.phone || invoice?.customer_phone || '';
-  const custAddress = customer?.address || invoice?.customer_address || '';
+  const custName = formatDisplayTitleCase(formatCustomerDisplayName(bName, cPerson));
+  const custPhone = cleanDisplayText(customer?.phone || invoice?.customer_phone || '');
+  const custAddress = cleanDisplayText(customer?.address || invoice?.customer_address || '');
   const custCode = customer?.customer_code || invoice?.customer_code || '';
   const terms = invoice?.payment_terms || 'Cash on Delivery';
   const status = (invoice?.status || 'ISSUED').toUpperCase();
+  const docBadgeLabel = parseFloat(invoice?.tax_amount || 0) > 0 ? 'TAX INVOICE' : 'WHOLESALE BILL';
 
   const totalAmount = parseFloat(invoice?.total_amount || 0);
   const discountAmount = parseFloat(invoice?.discount_amount || 0);
@@ -546,8 +557,8 @@ export const generateInvoiceCanvas = ({
   const rowHeight = 36;
   const tableHeight = tableHeaderHeight + (processedItems.length * rowHeight) + 10;
   const totalsHeight = 190;
-  const linksHeight = 72;
-  const footerHeight = 120;
+  const linksHeight = 96;
+  const footerHeight = 104;
   const height = headerHeight + 110 + customerBoxExtra + tableHeight + restockStripHeight + totalsHeight + linksHeight + footerHeight;
 
   const canvas = document.createElement('canvas');
@@ -573,20 +584,12 @@ export const generateInvoiceCanvas = ({
   ctx.fillStyle = '#f59e0b';
   ctx.fillRect(0, headerHeight - 4, width, 4);
 
-  // Brand Name
-  ctx.fillStyle = '#f59e0b';
-  ctx.font = 'bold 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('RAIS AGENCIES', 30, 48);
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('❄️ FROZEN FOODS & 📦 RESTAURANT PACKAGING SOLUTIONS', 30, 72);
-
-  ctx.fillStyle = '#cbd5e1';
-  ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Reddies Colony, Sundupalli Road, Rayachoty - 516269, AP', 30, 92);
-  ctx.fillText('Order Desk: +91 9347453135 | 9573261696', 30, 110);
-  ctx.fillText('Email: Rais.frozenfoods@gmail.com', 30, 128);
+  // Brand Header Left (Logo Badge + Depot Address Beside Indel Money Bank)
+  drawRaisBrandHeaderLeft(ctx, {
+    accentColor: '#f59e0b',
+    contactLine: 'Order Desk: +91 9347453135 | 9573261696',
+    extraLine: 'Email: Rais.frozenfoods@gmail.com',
+  });
 
   // Right Side Header Badge
   ctx.fillStyle = '#1e293b';
@@ -602,7 +605,7 @@ export const generateInvoiceCanvas = ({
 
   ctx.fillStyle = '#f8fafc';
   ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('TAX INVOICE', width - 225, 46);
+  ctx.fillText(docBadgeLabel, width - 225, 46);
 
   ctx.fillStyle = '#f59e0b';
   ctx.font = 'bold 15px monospace';
@@ -654,10 +657,12 @@ export const generateInvoiceCanvas = ({
     ctx.fillText(`Party / Name: ${invNotes.slice(0, 68)}`, 46, curY + 88);
   }
 
-  // Payment terms
+  // Payment terms (right-aligned neatly inside box border)
   ctx.fillStyle = '#64748b';
   ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`Terms: ${terms}`, width - 260, curY + 44);
+  ctx.textAlign = 'right';
+  ctx.fillText(`Terms: ${terms}`, width - 46, curY + 44);
+  ctx.textAlign = 'left';
 
   // 3. Line Items Table
   curY += 105 + customerBoxExtra;
@@ -810,18 +815,20 @@ export const generateInvoiceCanvas = ({
     const ctxTag = (suggestion.context_note || 'In Stock at Depot').toUpperCase();
     const pName = suggestion.name || 'Packaging Solutions';
     const pUnit = suggestion.packaging_unit || 'PACKET';
-    const teNote = suggestion.telugu_note || 'రాయచోటి డిపోలో తాజా స్టాక్ సిద్ధంగా ఉంది';
+    const teNote = polishTeluguText(suggestion.telugu_note || 'రాయచోటి డిపోలో తాజా స్టాక్ సిద్ధంగా ఉంది');
 
     // Tag line
     ctx.fillStyle = '#b45309';
     ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.fillText(`🔥 POPULAR COMPANION • ${ctxTag}`, textX, curY + 18);
 
-    // Product title
+    // Product title (avoid duplicating unit if name already includes it)
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    const truncName = pName.length > 40 ? pName.substring(0, 38) + '...' : pName;
-    ctx.fillText(`${truncName} (${pUnit})`, textX, curY + 37);
+    const hasUnitInName = pUnit && pName.toUpperCase().includes(pUnit.toUpperCase());
+    const fullSuggTitle = hasUnitInName ? pName : `${pName} (${pUnit})`;
+    const truncSuggTitle = fullSuggTitle.length > 46 ? fullSuggTitle.substring(0, 44) + '...' : fullSuggTitle;
+    ctx.fillText(truncSuggTitle, textX, curY + 37);
 
     // Telugu / English reassurance
     ctx.fillStyle = '#047857';
@@ -1127,30 +1134,47 @@ export const generateInvoiceCanvas = ({
     ctx.lineTo(leftBoxRightX, curY + 34);
     ctx.stroke();
 
-    // Primary UPI ID / Official Settlement Channel
-    let lY = curY + 54;
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 14px monospace';
-    ctx.fillText('9347453135@ybl', leftBoxTextX, lY);
+    const isCleared = (closingBalance !== null && closingBalance <= 0.01) || (isPaid && (closingBalance === null || closingBalance <= 0.01));
 
-    // Payee Details
-    lY = curY + 76;
-    ctx.fillStyle = '#334155';
-    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('Payee: RAIS AGENCIES (Rayachoty Depot)', leftBoxTextX, lY);
+    if (isCleared) {
+      // Cash / Cleared Receipt: confirm paid amount clearly without looking like an active UPI demand
+      let lY = curY + 56;
+      ctx.fillStyle = '#065f46';
+      ctx.font = 'bold 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(`Paid ₹${receivedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} via ${modeBadgeText}`, leftBoxTextX, lY);
 
-    // Accepted Apps & Settlement Note
-    lY = curY + 96;
-    ctx.fillStyle = '#059669';
-    ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('GPay • PhonePe • Paytm • BHIM | Instant Receipt Credit', leftBoxTextX, lY);
+      lY = curY + 78;
+      ctx.fillStyle = '#334155';
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText('Received by: RAIS AGENCIES (Rayachoty Depot)', leftBoxTextX, lY);
+
+      lY = curY + 98;
+      ctx.fillStyle = '#64748b';
+      ctx.font = '500 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText('Save UPI 9347453135@ybl for future digital orders', leftBoxTextX, lY);
+    } else {
+      // Partial / Remaining Due: show active UPI details to clear remaining balance
+      let lY = curY + 54;
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 14px monospace';
+      ctx.fillText('9347453135@ybl', leftBoxTextX, lY);
+
+      lY = curY + 76;
+      ctx.fillStyle = '#334155';
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText('Payee: RAIS AGENCIES (Rayachoty Depot)', leftBoxTextX, lY);
+
+      lY = curY + 96;
+      ctx.fillStyle = '#059669';
+      ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText('GPay • PhonePe • Paytm • BHIM | Instant Receipt Credit', leftBoxTextX, lY);
+    }
 
     // Row 4: Account Status Pill (Bottom)
     const pillY = curY + 124;
     const pillH = 34;
     const pillX = leftBoxX + 14;
     const pillW = upiWidth - 28;
-    const isCleared = (closingBalance !== null && closingBalance <= 0.01) || (isPaid && (closingBalance === null || closingBalance <= 0.01));
 
     ctx.fillStyle = isCleared ? '#dcfce7' : '#fef3c7';
     if (ctx.roundRect) {
@@ -1248,54 +1272,33 @@ export const generateInvoiceCanvas = ({
     ctx.textAlign = 'left';
   }
 
-  // 4b. Bold Green Quick Links Banner
+  // 4b. Bold Green Quick Links Banner + Single Smart QR (UPI Pay if due > 0, else Live Photo Catalogue)
   curY += boxHeight + 12;
-  const linksBoxHeight = 58;
-  ctx.fillStyle = '#ecfdf5';
-  if (ctx.roundRect) {
-    ctx.beginPath();
-    ctx.roundRect(30, curY, width - 60, linksBoxHeight, 8);
-    ctx.fill();
-    ctx.strokeStyle = '#a7f3d0';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  } else {
-    ctx.fillRect(30, curY, width - 60, linksBoxHeight);
-  }
+  const dueForQr = isSettled
+    ? Math.max(0, closingBalance !== null ? closingBalance : 0)
+    : Math.max(0, (overallDue !== null && overallDue !== undefined) ? overallDue : outstandingAmount);
+  const qrPayload = dueForQr > 0.01
+    ? `upi://pay?pa=9347453135@ybl&pn=RAIS%20AGENCIES&am=${dueForQr.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Bill ' + invNumber)}`
+    : CATALOGUE_QR_URL;
 
-  // Row 1: WhatsApp Order Desk & Online Store
-  ctx.fillStyle = '#047857';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('🟢 WhatsApp Order Desk: 9347453135 (wa.me/919347453135)', 46, curY + 22);
+  const linksBannerH = drawQuickLinksAndQrBanner(ctx, {
+    curY,
+    width,
+    skuLabel: getDynamicSkuLabel(products),
+    qrData: qrPayload,
+    qrLabel: dueForQr > 0.01 ? 'SCAN TO PAY' : 'LIVE CATALOGUE',
+    qrLabelColor: dueForQr > 0.01 ? '#b45309' : '#047857',
+  });
 
-  ctx.fillStyle = '#065f46';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('🌐 Online Store: Live Products & Pricing', 420, curY + 22);
+  curY += linksBannerH + 12;
 
-  // Row 2: Photo Catalogue
-  ctx.fillStyle = '#047857';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('📖 Photo Catalogue: 66+ Frozen SKUs Available (Tap links in WhatsApp message to open)', 46, curY + 44);
-
-  curY += linksBoxHeight + 12;
-
-  // 5. Footer Notes & Signoff
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(0, curY, width, height - curY);
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.beginPath();
-  ctx.moveTo(0, curY);
-  ctx.lineTo(width, curY);
-  ctx.stroke();
-
-  ctx.fillStyle = '#64748b';
-  ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Thank you for partnering with RAIS AGENCIES — Rayachoty Central Cold-Chain Depot.', 30, curY + 26);
-  ctx.fillText('Certified -18°C Deep-Freeze Storage • Fresh Daily Delivery Batches (11 AM & 5 PM)', 30, curY + 44);
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '400 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`Generated electronically on ${invoiceDateTimeStr}. No physical signature required.`, 30, curY + 68);
+  // 5. Warm Thank You Strip + Cold-Chain Depot Footer
+  drawThankYouFooter(ctx, {
+    curY,
+    width,
+    footerHeight,
+    generatedLine: `Generated electronically on ${invoiceDateTimeStr}. Computer generated bill — no physical signature required.`,
+  });
 
   return canvas;
 };

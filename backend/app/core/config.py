@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     # Company Profile (Authoritative RAIS Agencies details)
     COMPANY_NAME: str = "RAIS AGENCIES"
     COMPANY_TAGLINE: str = "Wholesale Frozen Food Products & Packaging Solutions"
-    COMPANY_ADDRESS: str = "Near Reddies Colony, Rayachoty - 516269"
+    COMPANY_ADDRESS: str = "Beside Indel Money Bank, Reddies Colony, Sundupalli Road, Rayachoty - 516269"
     COMPANY_PHONE_PRIMARY: str = "9347453135"
     COMPANY_PHONE_SECONDARY: str = "9573261696"
     COMPANY_EMAIL: str = "Rais.frozenfoods@gmail.com"

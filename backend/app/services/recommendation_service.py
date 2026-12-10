@@ -499,7 +499,7 @@ class RecommendationService:
     def get_telugu_companion_note(name: str = "") -> str:
         uname = (name or "").upper()
         if "PERI PERI" in uname:
-            return "ఫ్రెంచ్ ఫ్రైస్‌కు పెరి పెరి బెస్ట్ కాంబినేషన్"
+            return "ఫ్రెంచ్ ఫ్రైస్ పై పెరి పెరి బెస్ట్ కాంబినేషన్"
         if "OREGANO" in uname:
             return "పిజ్జా కోసం ఒరేగానో తాజా స్టాక్"
         if "PIZZA BOX" in uname:

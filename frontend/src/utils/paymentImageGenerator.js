@@ -8,6 +8,15 @@ import { formatInvoiceDateTime, formatCustomerDisplayName, deriveRestockSuggesti
 import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
 import { saveOrShareBlob } from './mobileHelpers.js';
 import { resolvePaymentOverallDue } from './creditAccountHelpers.js';
+import {
+  formatDisplayTitleCase,
+  getDynamicSkuLabel,
+  polishTeluguText,
+  drawRaisBrandHeaderLeft,
+  drawQuickLinksAndQrBanner,
+  drawThankYouFooter,
+  CATALOGUE_QR_URL
+} from './receiptCanvasHelpers.js';
 
 export const generatePaymentCanvas = ({
   payment,
@@ -21,7 +30,7 @@ export const generatePaymentCanvas = ({
   const pNumber = payment?.payment_number || 'PAY-RECEIPT';
   const bName = customer?.business_name || payment?.customer_name || 'Valued Customer';
   const cPerson = customer?.contact_person || payment?.customer_contact;
-  const custName = formatCustomerDisplayName(bName, cPerson);
+  const custName = formatDisplayTitleCase(formatCustomerDisplayName(bName, cPerson));
   const custPhone = customer?.phone || payment?.customer_phone || '';
   const custCode = customer?.customer_code || payment?.customer_code || '';
   const method = (payment?.payment_method || 'CASH').toUpperCase();
@@ -85,8 +94,8 @@ export const generatePaymentCanvas = ({
   const rowHeight = 36;
   const tableHeight = tableHeaderHeight + (Math.max(allocations.length, 1) * rowHeight) + 15;
   const ledgerBoxHeight = 75;
-  const linksBoxHeight = 72;
-  const footerHeight = 100;
+  const linksBoxHeight = 96;
+  const footerHeight = 104;
   const height = headerHeight + 20 + custBoxHeight + 15 + heroBoxHeight + 15 + tableHeight + ledgerBoxHeight + restockStripHeight + linksBoxHeight + footerHeight;
 
   const canvas = document.createElement('canvas');
@@ -112,20 +121,12 @@ export const generatePaymentCanvas = ({
   ctx.fillStyle = '#10b981';
   ctx.fillRect(0, headerHeight - 4, width, 4);
 
-  // Brand Name
-  ctx.fillStyle = '#10b981';
-  ctx.font = 'bold 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('RAIS AGENCIES', 30, 48);
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('❄️ FROZEN FOODS & 📦 RESTAURANT PACKAGING SOLUTIONS', 30, 72);
-
-  ctx.fillStyle = '#cbd5e1';
-  ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Reddies Colony, Sundupalli Road, Rayachoty - 516269, AP', 30, 92);
-  ctx.fillText('Accounts Desk: +91 9347453135 | 9573261696', 30, 110);
-  ctx.fillText('Operational Hours: 8:00 AM – 9:30 PM (All 7 Days)', 30, 126);
+  // Brand Header Left (Logo Badge + Depot Address Beside Indel Money Bank)
+  drawRaisBrandHeaderLeft(ctx, {
+    accentColor: '#10b981',
+    contactLine: 'Accounts Desk: +91 9347453135 | 9573261696',
+    extraLine: 'Operational Hours: 8:00 AM – 9:30 PM (All 7 Days)',
+  });
 
   // Right Side Header Badge
   ctx.fillStyle = '#1e293b';
@@ -403,7 +404,7 @@ export const generatePaymentCanvas = ({
     const ctxTag = (suggestion.context_note || 'Ready for Next Order').toUpperCase();
     const pName = suggestion.name || 'Packaging & Food Solutions';
     const pUnit = suggestion.packaging_unit || 'PACKET';
-    const teNote = suggestion.telugu_note || getTeluguCompanionPhrase(pName);
+    const teNote = polishTeluguText(suggestion.telugu_note || getTeluguCompanionPhrase(pName));
 
     ctx.fillStyle = '#065f46';
     ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
@@ -411,8 +412,10 @@ export const generatePaymentCanvas = ({
 
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    const truncName = pName.length > 40 ? pName.substring(0, 38) + '...' : pName;
-    ctx.fillText(`${truncName} (${pUnit})`, textX, curY + 37);
+    const hasUnitInName = pUnit && pName.toUpperCase().includes(pUnit.toUpperCase());
+    const fullSuggTitle = hasUnitInName ? pName : `${pName} (${pUnit})`;
+    const truncSuggTitle = fullSuggTitle.length > 46 ? fullSuggTitle.substring(0, 44) + '...' : fullSuggTitle;
+    ctx.fillText(truncSuggTitle, textX, curY + 37);
 
     ctx.fillStyle = '#059669';
     ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
@@ -439,50 +442,29 @@ export const generatePaymentCanvas = ({
     curY += stripH + 12;
   }
 
-  // 5b. Bold Green Quick Links Banner
-  const linkBannerHeight = 58;
-  ctx.fillStyle = '#ecfdf5';
-  if (ctx.roundRect) {
-    ctx.beginPath();
-    ctx.roundRect(30, curY, width - 60, linkBannerHeight, 8);
-    ctx.fill();
-    ctx.strokeStyle = '#a7f3d0';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  } else {
-    ctx.fillRect(30, curY, width - 60, linkBannerHeight);
-  }
+  // 5b. Bold Green Quick Links Banner + Smart QR
+  const qrData = (overallDue !== null && overallDue > 0.01)
+    ? `upi://pay?pa=9347453135@ybl&pn=RAIS%20AGENCIES&am=${overallDue.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Balance ' + pNumber)}`
+    : CATALOGUE_QR_URL;
+  const linksBannerH = drawQuickLinksAndQrBanner(ctx, {
+    curY,
+    width,
+    skuLabel: getDynamicSkuLabel(effectiveProducts),
+    qrData,
+    qrLabel: (overallDue !== null && overallDue > 0.01) ? 'SCAN TO PAY' : 'LIVE CATALOGUE',
+    qrLabelColor: (overallDue !== null && overallDue > 0.01) ? '#b45309' : '#047857',
+  });
 
-  // Row 1: WhatsApp Order Desk & Online Store
-  ctx.fillStyle = '#047857';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('🟢 WhatsApp Order Desk: 9347453135 (wa.me/919347453135)', 46, curY + 22);
+  curY += linksBannerH + 12;
 
-  ctx.fillStyle = '#065f46';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('🌐 Online Store: Live Products & Pricing', 420, curY + 22);
-
-  // Row 2: Photo Catalogue
-  ctx.fillStyle = '#047857';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('📖 Photo Catalogue: 66+ Frozen SKUs Available (Tap links in WhatsApp message to open)', 46, curY + 44);
-
-  curY += linkBannerHeight + 15;
-
-  // 6. Footer Notes
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.beginPath();
-  ctx.moveTo(30, curY);
-  ctx.lineTo(width - 30, curY);
-  ctx.stroke();
-
-  ctx.fillStyle = '#64748b';
-  ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Official Computer Generated Settlement Receipt • RAIS AGENCIES Rayachoty (-18°C Cold-Chain Depot)', 30, curY + 22);
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '400 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`Generated electronically on ${paymentDateTimeStr}. No physical signature required.`, 30, curY + 40);
+  // 6. Warm Thank You Strip + Cold-Chain Depot Footer
+  drawThankYouFooter(ctx, {
+    curY,
+    width,
+    footerHeight,
+    generatedLine: `Generated electronically on ${paymentDateTimeStr}. Computer generated settlement receipt — no physical signature required.`,
+    thankYouText: '🙏 Thank you for your prompt payment & partnership! — RAIS AGENCIES',
+  });
 
   return canvas;
 };

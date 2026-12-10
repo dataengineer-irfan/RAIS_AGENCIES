@@ -1184,12 +1184,12 @@ export const InvoiceBuilderModal = ({
                         <p className="text-[10px] font-bold uppercase tracking-widest text-amber-600">Central Frozen Food Depot • Rayachoty</p>
                       </div>
                     </div>
-                    <p className="text-[11px] text-gray-600 mt-2">Reddies Colony, Rayachoty - 516269</p>
+                    <p className="text-[11px] text-gray-600 mt-2">Beside Indel Money Bank, Reddies Colony, Sundupalli Road, Rayachoty - 516269</p>
                     <p className="text-[11px] text-gray-600 font-semibold">Phone: 9347453135 | 9573261696</p>
                   </div>
                   <div className="text-right">
                     <span className="inline-block px-2.5 py-0.5 bg-gray-900 text-white font-bold text-[10px] uppercase tracking-widest rounded mb-1.5">
-                      WHOLESALE INVOICE
+                      WHOLESALE BILL
                     </span>
                     <h2 className="text-sm font-bold font-mono text-gray-700">INV-PREVIEW</h2>
                     <p className="text-[11px] text-gray-500 mt-0.5">Date: <strong className="text-gray-900">{invoiceDate}</strong></p>
@@ -1320,7 +1320,7 @@ export const InvoiceBuilderModal = ({
                             <strong className="font-mono text-xs text-rose-700">₹{(parseFloat(totals.total || 0) + custLedgerDue).toFixed(2)}</strong>
                           </div>
                         </div>
-                        <p className="mt-1.5 italic text-gray-500 text-[10px]">Thank you for partnering with RAIS Agencies!</p>
+                        <p className="mt-1.5 italic text-gray-500 text-[10px]">🙏 Thank you for partnering with RAIS Agencies!</p>
                       </div>
                     )}
                   </div>

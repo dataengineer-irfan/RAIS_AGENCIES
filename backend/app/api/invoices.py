@@ -258,7 +258,7 @@ def get_printable_invoice(
     <head>
         <meta charset="UTF-8">
         <title>Invoice {inv.invoice_number} - RAIS Agencies</title>
-        <meta property="og:title" content="RAIS AGENCIES — Tax Invoice #{inv.invoice_number}">
+        <meta property="og:title" content="RAIS AGENCIES — Wholesale Bill #{inv.invoice_number}">
         <meta property="og:description" content="Billed To: {inv.customer_name} • Total: ₹{inv.total_amount:.2f} • Date: {created_str}">
         <meta property="og:image" content="https://rais-backend.onrender.com/api/invoices/{inv.id}/image">
         <meta property="og:type" content="website">
@@ -304,7 +304,7 @@ def get_printable_invoice(
                     <p class="text-xs text-gray-600 font-semibold">Phone: {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY}</p>
                 </div>
                 <div class="text-right">
-                    <span class="inline-block px-3 py-1 bg-gray-900 text-white font-bold text-xs uppercase tracking-widest rounded mb-2">WHOLESALE INVOICE</span>
+                    <span class="inline-block px-3 py-1 bg-gray-900 text-white font-bold text-xs uppercase tracking-widest rounded mb-2">{'TAX INVOICE' if (getattr(inv, 'tax_amount', 0) and Decimal(str(inv.tax_amount)) > Decimal('0.00')) else 'WHOLESALE BILL'}</span>
                     <h2 class="text-xl font-bold font-mono text-gray-900">{inv.invoice_number}</h2>
                     <p class="text-xs text-gray-500 mt-1">Date & Time: <span class="font-medium text-gray-800">{created_str}</span></p>
                     <p class="text-xs text-gray-500">Due Date: <span class="font-medium text-gray-800">{getattr(inv, 'due_date', '-') or '-'}</span></p>
@@ -388,7 +388,7 @@ def get_printable_invoice(
                              <span class="font-mono text-sm font-black text-rose-700">₹{total_customer_due:.2f}</span>
                          </div>
                      </div>
-                     <p class="mt-2 italic text-gray-500">Thank you for partnering with RAIS Agencies! Quality frozen food products delivered fresh.</p>
+                     <p class="mt-2 italic text-gray-600 font-semibold">🙏 Thank you for partnering with RAIS Agencies! Quality frozen food products delivered fresh.</p>
                      </div>'''}
                 </div>
 
@@ -525,7 +525,7 @@ def get_invoice_image(
         suggestion = None
 
     rec_strip_h = 44 if suggestion else 0
-    height = 650 + (item_count * row_height) + rec_strip_h
+    height = 685 + (item_count * row_height) + rec_strip_h
     
     img = Image.new("RGB", (width, height), color=(255, 255, 255))
     draw = ImageDraw.Draw(img)
@@ -556,8 +556,9 @@ def get_invoice_image(
     draw.text((30, 90), "Depot Hours: 8:00 AM - 9:30 PM (All 7 Days) • UPI: 9347453135@ybl", fill=(203, 213, 225), font=f_small)
 
     # Invoice Meta Box (Header Right)
+    doc_badge = "TAX INVOICE" if (getattr(inv, "tax_amount", 0) and Decimal(str(inv.tax_amount)) > Decimal("0.00")) else "WHOLESALE BILL"
     draw.rectangle([(width - 240, 16), (width - 30, 115)], fill=(30, 41, 59), outline=(51, 65, 85))
-    draw.text((width - 225, 24), "TAX INVOICE", fill=(248, 250, 252), font=f_bold)
+    draw.text((width - 225, 24), doc_badge, fill=(248, 250, 252), font=f_bold)
     draw.text((width - 225, 44), f"#{inv.invoice_number}", fill=(245, 158, 11), font=f_mono)
     draw.text((width - 225, 64), f"Date: {created_str}", fill=(148, 163, 184), font=f_small)
     status_color = (16, 185, 129) if inv.status == "PAID" else (245, 158, 11)
@@ -671,17 +672,22 @@ def get_invoice_image(
         # Header
         draw.text((48, cur_y + 12), "✓ PAYMENT RECEIVED & VERIFIED", fill=(21, 128, 61), font=f_bold)
         mode_text = (inv.payment_method or "UPI").upper()
-        draw.rectangle([(352, cur_y + 10), (412, cur_y + 26)], fill=(220, 252, 231), outline=(134, 239, 172))
-        draw.text((362, cur_y + 12), mode_text, fill=(22, 101, 52), font=f_small)
+        draw.rectangle([(346, cur_y + 10), (412, cur_y + 26)], fill=(220, 252, 231), outline=(134, 239, 172))
+        draw.text((356, cur_y + 12), mode_text, fill=(22, 101, 52), font=f_small)
         draw.line([(44, cur_y + 34), (416, cur_y + 34)], fill=(187, 247, 208))
 
-        # Primary UPI ID & Official Settlement Channel
-        draw.text((48, cur_y + 54), "9347453135@ybl", fill=(15, 23, 42), font=f_title)
-        draw.text((48, cur_y + 80), "Payee: RAIS AGENCIES (Rayachoty Depot)", fill=(51, 65, 85), font=f_regular)
-        draw.text((48, cur_y + 98), "GPay • PhonePe • Paytm • BHIM | Instant Receipt Credit", fill=(5, 150, 105), font=f_regular)
+        is_cleared = cust_total_due <= Decimal("0.01")
+        if is_cleared:
+            draw.text((48, cur_y + 54), f"Paid ₹{received_amt:.2f} via {mode_text}", fill=(6, 95, 70), font=f_title)
+            draw.text((48, cur_y + 82), "Received by: RAIS AGENCIES (Rayachoty Depot)", fill=(51, 65, 85), font=f_regular)
+            draw.text((48, cur_y + 100), "Save UPI 9347453135@ybl for future digital orders", fill=(100, 116, 139), font=f_small)
+        else:
+            # Primary UPI ID & Official Settlement Channel
+            draw.text((48, cur_y + 54), "9347453135@ybl", fill=(15, 23, 42), font=f_title)
+            draw.text((48, cur_y + 80), "Payee: RAIS AGENCIES (Rayachoty Depot)", fill=(51, 65, 85), font=f_regular)
+            draw.text((48, cur_y + 98), "GPay • PhonePe • Paytm • BHIM | Instant Receipt Credit", fill=(5, 150, 105), font=f_regular)
 
         # Bottom Status Pill
-        is_cleared = cust_total_due <= Decimal("0.01")
         pill_fill = (220, 252, 231) if is_cleared else (254, 243, 199)
         pill_out = (134, 239, 172) if is_cleared else (253, 230, 138)
         draw.rectangle([(44, cur_y + 124), (416, cur_y + 158)], fill=pill_fill, outline=pill_out)
@@ -749,17 +755,37 @@ def get_invoice_image(
         draw.text((455, cur_y + 140), "TOTAL BALANCE DUE:", fill=due_color, font=f_bold)
         draw_right(sum_right, cur_y + 140, f"₹{cust_total_due:.2f}", fill=due_color, font=f_mono)
 
-    # 4b. Direct Quick Links Banner (Bold Emerald Card)
+    # 4b. Direct Quick Links Banner + Smart QR (Zero DB egress)
     cur_y += box_h + 10
-    draw.rectangle([(30, cur_y), (width - 30, cur_y + 48)], fill=(236, 253, 245), outline=(167, 243, 208))
-    draw.text((45, cur_y + 8), "🟢 WhatsApp Orders: 9347453135 (wa.me/919347453135)", fill=(4, 120, 87), font=f_bold)
-    draw.text((430, cur_y + 8), "🌐 Online Store: Live Products & Pricing", fill=(6, 95, 70), font=f_bold)
-    draw.text((45, cur_y + 26), "📖 Photo Catalogue: 66+ Frozen SKUs Available (Tap links in message to open)", fill=(4, 120, 87), font=f_bold)
+    links_h = 74
+    draw.rectangle([(30, cur_y), (width - 30, cur_y + links_h)], fill=(236, 253, 245), outline=(167, 243, 208))
+    draw.text((45, cur_y + 10), "🟢 WhatsApp Orders: 9347453135 (wa.me/919347453135)", fill=(4, 120, 87), font=f_bold)
+    draw.text((45, cur_y + 30), "🌐 Online Store: rais-frontend.onrender.com (Live Stock)", fill=(6, 95, 70), font=f_bold)
+    due_for_qr = Decimal("0.00") if (is_settled and cust_total_due <= Decimal("0.01")) else max(Decimal("0.00"), cust_total_due)
+    qr_target = (
+        f"upi://pay?pa=9347453135@ybl&pn=RAIS%20AGENCIES&am={due_for_qr:.2f}&cu=INR&tn=Bill%20{inv.invoice_number}"
+        if due_for_qr > Decimal("0.01")
+        else f"{settings.FRONTEND_URL}/catalogue.html"
+    )
+    qr_caption = "SCAN TO PAY" if due_for_qr > Decimal("0.01") else "CATALOGUE"
+    draw.text((45, cur_y + 50), f"📖 100+ Frozen & Packaging SKUs • Scan QR → ({qr_caption})", fill=(4, 120, 87), font=f_bold)
 
-    # 5. Footer
-    cur_y += 58
+    try:
+        import qrcode
+        qr = qrcode.QRCode(version=1, box_size=2, border=1)
+        qr.add_data(qr_target)
+        qr.make(fit=True)
+        qr_img = qr.make_image(fill_color="#0f172a", back_color="#ffffff").convert("RGB").resize((58, 58))
+        draw.rectangle([(width - 104, cur_y + 5), (width - 36, cur_y + 69)], fill=(255, 255, 255), outline=(110, 231, 183))
+        img.paste(qr_img, (width - 99, cur_y + 7))
+    except Exception:
+        pass
+
+    # 5. Thank You & Footer
+    cur_y += links_h + 10
     draw.line([(0, cur_y), (width, cur_y)], fill=(226, 232, 240))
-    draw.text((30, cur_y + 8), "Official Computer Generated Invoice • RAIS AGENCIES Rayachoty (-18°C Deep Cold-Chain Depot)", fill=(100, 116, 139), font=f_small)
+    draw.text((30, cur_y + 8), "Thank You for Your Business! • RAIS AGENCIES Rayachoty (-18°C Deep Cold-Chain Depot)", fill=(6, 95, 70), font=f_bold)
+    draw.text((30, cur_y + 26), "Official Computer Generated Bill • Beside Indel Money Bank, Sundupalli Road", fill=(100, 116, 139), font=f_small)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)

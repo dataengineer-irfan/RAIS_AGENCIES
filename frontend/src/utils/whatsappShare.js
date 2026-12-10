@@ -8,6 +8,7 @@ import {
 } from './invoiceImageGenerator.js';
 import { generatePaymentFile, downloadPaymentImage } from './paymentImageGenerator.js';
 import { resolveInvoiceOverallDue, resolvePaymentOverallDue } from './creditAccountHelpers.js';
+import { formatDisplayTitleCase } from './receiptCanvasHelpers.js';
 
 export { formatCustomerDisplayName };
 
@@ -73,7 +74,7 @@ export const getCompactQuickLinks = (billUrl, billLabel = 'Download Bill') => {
   return `━━━━━━━━━━━━━━━━━━━━
 ${downloadLine}📖 *Photo Catalogue:* ${PUBLIC_CATALOGUE_URL}
 📲 *1-Tap Order Desk:* ${PUBLIC_WA_ORDER_URL}
-❄️ _RAIS AGENCIES Rayachoty • 9347453135_`;
+🙏 _Thank you for your business!_ • ❄️ _RAIS AGENCIES Rayachoty (Beside Indel Money Bank)_`;
 };
 
 export const QUICK_LINKS_WHATSAPP_SECTION = getCompactQuickLinks('', 'Download Bill');
@@ -93,7 +94,7 @@ export const shareInvoiceOnWhatsApp = async ({
   const invNumber = invoice?.invoice_number || 'DRAFT';
   const bName = customer?.business_name || invoice?.customer_name || 'Customer';
   const cPerson = customer?.contact_person || invoice?.customer_contact;
-  const custName = formatCustomerDisplayName(bName, cPerson);
+  const custName = formatDisplayTitleCase(formatCustomerDisplayName(bName, cPerson));
   const custPhone = customer?.phone || invoice?.customer_phone || '';
   const terms = invoice?.payment_terms || 'Cash on Delivery';
   const billAmt = parseFloat(invoice?.total_amount || 0);
@@ -271,8 +272,9 @@ export const shareInvoiceOnWhatsApp = async ({
   }
 
   const invNotes = (invoice?.notes || '').trim();
+  const waDocTitle = parseFloat(invoice?.tax_amount || 0) > 0 ? 'TAX INVOICE' : 'WHOLESALE BILL';
   const message = 
-`🧾 *TAX INVOICE — RAIS AGENCIES*
+`🧾 *${waDocTitle} — RAIS AGENCIES*
 📄 *Bill #${invNumber}* • ${invoiceDateTimeStr}
 🏪 *Customer:* *${custName}*${invNotes ? `\n👤 *Party / Name:* ${invNotes}` : ''}
 ━━━━━━━━━━━━━━━━━━━━
@@ -421,7 +423,7 @@ export const shareOrderOnWhatsApp = ({
   const ordDate = order?.order_date || new Date().toISOString().split('T')[0];
   const bName = customer?.business_name || order?.customer_name || 'Customer';
   const cPerson = customer?.contact_person || order?.customer_contact;
-  const custName = formatCustomerDisplayName(bName, cPerson);
+  const custName = formatDisplayTitleCase(formatCustomerDisplayName(bName, cPerson));
   const custPhone = customer?.phone || order?.customer_phone || '';
   const deliveryDate = order?.expected_delivery_date || 'Same-Day / Next Morning';
   const totalAmt = parseFloat(order?.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 });
@@ -476,7 +478,7 @@ export const sharePaymentOnWhatsApp = async ({
   const pNumber = payment?.payment_number || 'RECEIPT';
   const bName = customer?.business_name || payment?.customer_name || 'Valued Customer';
   const cPerson = customer?.contact_person || payment?.customer_contact;
-  const custName = formatCustomerDisplayName(bName, cPerson);
+  const custName = formatDisplayTitleCase(formatCustomerDisplayName(bName, cPerson));
   const custPhone = customer?.phone || payment?.customer_phone || '';
   const payAmt = parseFloat(payment?.amount || 0);
   const payAmtFormatted = payAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 });
@@ -677,7 +679,7 @@ export const shareCustomerStatementOnWhatsApp = ({
 }) => {
   const bName = customer?.business_name || customer?.name || 'Valued Customer';
   const cPerson = customer?.contact_person;
-  const custName = formatCustomerDisplayName(bName, cPerson);
+  const custName = formatDisplayTitleCase(formatCustomerDisplayName(bName, cPerson));
   const custPhone = customer?.phone || '';
   const bal = parseFloat(customer?.outstanding_balance || 0);
   const balFormatted = bal.toLocaleString('en-IN', { minimumFractionDigits: 2 });
