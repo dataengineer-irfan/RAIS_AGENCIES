@@ -1468,29 +1468,29 @@ export const InvoiceBuilderModal = ({
                       <span>🟢 WhatsApp Orders</span>
                     </a>
                     <a
-                      href="https://rais-frontend.onrender.com/catalogue.html"
+                      href="https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-sm transition-colors"
-                      title="Open Visual Photo Catalogue"
+                      title="Open Live Product Catalogue"
                     >
                       <span>📖 Photo Catalogue</span>
                     </a>
                     <a
-                      href="https://rais-frontend.onrender.com/#/products"
+                      href="https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-sm transition-colors"
                       title="Open Website & Products"
                     >
-                      <span>🌐 Website</span>
+                      <span>🌐 Online Store</span>
                     </a>
                   </div>
                 </div>
 
                 {/* Print version of quick links */}
                 <div className="hidden print:block mt-4 pt-2 border-t border-gray-200 text-[9px] text-gray-500">
-                  <p><strong>WhatsApp:</strong> wa.me/919347453135 &nbsp;•&nbsp; <strong>Photo Catalogue:</strong> rais-frontend.onrender.com/catalogue.html &nbsp;•&nbsp; <strong>Website:</strong> rais-frontend.onrender.com/#/products</p>
+                  <p><strong>WhatsApp:</strong> wa.me/919347453135 &nbsp;•&nbsp; <strong>Live Catalogue & Store:</strong> dataengineer-irfan.github.io/RAIS-AGENCIES/#/products</p>
                 </div>
               </div>
             </div>

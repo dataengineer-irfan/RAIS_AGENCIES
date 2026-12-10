@@ -59,8 +59,8 @@ export const getPublicCustomerStatementPdfUrl = (customerId) => {
   return `${getPublicApiBaseUrl()}/customers/${customerId}/statement/print-html`;
 };
 
-export const PUBLIC_CATALOGUE_URL = 'https://rais-frontend.onrender.com/catalogue.html';
-export const PUBLIC_PRODUCTS_URL = 'https://rais-frontend.onrender.com/#/products';
+export const PUBLIC_CATALOGUE_URL = 'https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products';
+export const PUBLIC_PRODUCTS_URL = 'https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products';
 export const PUBLIC_WA_ORDER_URL = 'https://wa.me/919347453135';
 
 export const getCleanBillUrl = (id, type = 'invoice') => {

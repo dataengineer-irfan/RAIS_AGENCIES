@@ -453,20 +453,20 @@ def get_printable_invoice(
                        class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-sm transition-colors">
                         <span>🟢 WhatsApp Orders</span>
                     </a>
-                    <a href="https://rais-frontend.onrender.com/catalogue.html" target="_blank" rel="noopener noreferrer" 
+                    <a href="{settings.PUBLIC_STORE_URL}" target="_blank" rel="noopener noreferrer" 
                        class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-sm transition-colors">
                         <span>📖 Photo Catalogue</span>
                     </a>
-                    <a href="https://rais-frontend.onrender.com/#/products" target="_blank" rel="noopener noreferrer" 
+                    <a href="{settings.PUBLIC_STORE_URL}" target="_blank" rel="noopener noreferrer" 
                        class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-sm transition-colors">
-                        <span>🌐 Website & Products</span>
+                        <span>🌐 Online Store</span>
                     </a>
                 </div>
             </div>
 
             <!-- Printed Links (For paper print / PDF rendering) -->
             <div class="hidden print:block mt-6 pt-3 border-t border-gray-200 text-[10px] text-gray-600">
-                <p><strong>🟢 WhatsApp Orders:</strong> wa.me/919347453135 &nbsp;•&nbsp; <strong>📖 Photo Catalogue:</strong> rais-frontend.onrender.com/catalogue.html &nbsp;•&nbsp; <strong>🌐 Website:</strong> rais-frontend.onrender.com</p>
+                <p><strong>🟢 WhatsApp Orders:</strong> wa.me/919347453135 &nbsp;•&nbsp; <strong>📖 Live Catalogue & Store:</strong> dataengineer-irfan.github.io/RAIS-AGENCIES/#/products</p>
             </div>
 
             <!-- Footer Signatures -->
@@ -760,12 +760,12 @@ def get_invoice_image(
     links_h = 74
     draw.rectangle([(30, cur_y), (width - 30, cur_y + links_h)], fill=(236, 253, 245), outline=(167, 243, 208))
     draw.text((45, cur_y + 10), "🟢 WhatsApp Orders: 9347453135 (wa.me/919347453135)", fill=(4, 120, 87), font=f_bold)
-    draw.text((45, cur_y + 30), "🌐 Online Store: rais-frontend.onrender.com (Live Stock)", fill=(6, 95, 70), font=f_bold)
+    draw.text((45, cur_y + 30), "🌐 Store: dataengineer-irfan.github.io/RAIS-AGENCIES/#/products", fill=(6, 95, 70), font=f_bold)
     due_for_qr = Decimal("0.00") if (is_settled and cust_total_due <= Decimal("0.01")) else max(Decimal("0.00"), cust_total_due)
     qr_target = (
         f"upi://pay?pa=9347453135@ybl&pn=RAIS%20AGENCIES&am={due_for_qr:.2f}&cu=INR&tn=Bill%20{inv.invoice_number}"
         if due_for_qr > Decimal("0.01")
-        else f"{settings.FRONTEND_URL}/catalogue.html"
+        else settings.PUBLIC_STORE_URL
     )
     qr_caption = "SCAN TO PAY" if due_for_qr > Decimal("0.01") else "CATALOGUE"
     draw.text((45, cur_y + 50), f"📖 100+ Frozen & Packaging SKUs • Scan QR → ({qr_caption})", fill=(4, 120, 87), font=f_bold)
