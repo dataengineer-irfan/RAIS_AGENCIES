@@ -42,7 +42,7 @@
               OFFICIAL BILL
             </span>
           </h1>
-          <p class="text-[10px] text-amber-400 font-medium">Central Frozen Food Depot • Rayachoty</p>
+          <p class="text-[10px] text-amber-400 font-medium">Beside Indel Money Bank • Reddies Colony • Rayachoty</p>
         </div>
       </div>
 
@@ -55,7 +55,7 @@
           <span>Print / Save PDF</span>
         </button>
 
-        <a href="/catalogue.html" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-xs rounded-lg border border-slate-700 transition flex items-center gap-1">
+        <a href="https://rais-agencies-rct.github.io/#/products" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-xs rounded-lg border border-slate-700 transition flex items-center gap-1">
           <span>📖 Photo Catalogue</span>
         </a>
 
@@ -89,7 +89,7 @@
         <a href="https://wa.me/919347453135" class="px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 transition">
           Chat on WhatsApp (9347453135)
         </a>
-        <a href="/catalogue.html" class="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-200 transition">
+        <a href="https://rais-agencies-rct.github.io/#/products" target="_blank" rel="noopener noreferrer" class="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-200 transition">
           Browse Products
         </a>
       </div>
@@ -104,9 +104,11 @@
   <!-- Clean Bottom Branding Bar -->
   <footer class="no-print bg-slate-900 border-t border-slate-800 py-4 text-center text-xs text-slate-400">
     <div class="max-w-4xl mx-auto px-4 flex flex-wrap items-center justify-between gap-2">
-      <p>RAIS AGENCIES • Certified -18°C Cold-Chain Depot • Rayachoty (516269)</p>
+      <p>RAIS AGENCIES • Beside Indel Money Bank, Reddies Colony, Rayachoty (516269)</p>
       <div class="flex items-center gap-3 text-slate-300 font-semibold">
-        <a href="/catalogue.html" class="hover:text-amber-400 transition">Visual Catalogue</a>
+        <a href="https://rais-agencies-rct.github.io" target="_blank" rel="noopener noreferrer" class="hover:text-sky-400 transition">Website</a>
+        <span>•</span>
+        <a href="https://rais-agencies-rct.github.io/#/products" target="_blank" rel="noopener noreferrer" class="hover:text-amber-400 transition">Visual Catalogue</a>
         <span>•</span>
         <a href="https://wa.me/919347453135" class="hover:text-emerald-400 transition">Accounts: 9347453135</a>
       </div>
@@ -164,7 +166,7 @@
         document.title = `Account Statement — RAIS Agencies`;
       } else {
         targetEndpoint = `${backendBase}/invoices/${encodeURIComponent(id)}/print-html`;
-        document.title = `Tax Invoice #${id} — RAIS Agencies`;
+        document.title = `Wholesale Bill #${id} — RAIS Agencies`;
       }
 
       try {
@@ -173,6 +175,9 @@
           throw new Error(`Server returned HTTP ${response.status}`);
         }
         const html = await response.text();
+        if (type === 'invoice' && html.includes('TAX INVOICE')) {
+          document.title = `Tax Invoice #${id} — RAIS Agencies`;
+        }
 
         loading.classList.add('hidden');
         container.classList.remove('hidden');

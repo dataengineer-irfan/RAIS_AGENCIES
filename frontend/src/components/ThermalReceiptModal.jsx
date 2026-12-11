@@ -147,11 +147,21 @@ export const ThermalReceiptModal = ({ isOpen, onClose, invoiceId }) => {
             >
               {/* Header */}
               <div className="text-center space-y-0.5">
+                {receipt.header.doc_title && (
+                  <div className="text-[10px] font-black uppercase tracking-widest bg-black text-white inline-block px-2 py-0.5 mb-0.5">
+                    {receipt.header.doc_title}
+                  </div>
+                )}
                 <div className="text-sm font-black tracking-wider uppercase">{receipt.header.business_name}</div>
                 <div className="text-[10px] font-bold">{receipt.header.subtitle}</div>
                 <div className="text-[9px]">{receipt.header.address}</div>
                 <div className="text-[9px] font-bold">Ph: {receipt.header.hotline}</div>
-                <div className="text-[9px]">GSTIN: {receipt.header.gstin}</div>
+                {receipt.header.website && (
+                  <div className="text-[9px] font-semibold">Web: {receipt.header.website}</div>
+                )}
+                {receipt.header.show_gstin && receipt.header.gstin && (
+                  <div className="text-[9px]">GSTIN: {receipt.header.gstin}</div>
+                )}
               </div>
 
               <div className="my-2 border-t border-dashed border-black"></div>
@@ -200,16 +210,20 @@ export const ThermalReceiptModal = ({ isOpen, onClose, invoiceId }) => {
                     <span>-Rs. {parseFloat(receipt.financials.discount).toFixed(2)}</span>
                   </div>
                 )}
-                <div className="flex justify-between text-[11px] text-gray-700">
-                  <span>Taxable Value (ITC):</span>
-                  <span>Rs. {(parseFloat(receipt?.financials?.subtotal || 0) - parseFloat(receipt?.financials?.discount || 0)).toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between text-[10px] text-gray-600">
-                  <span>CGST (0%) + SGST (0%):</span>
-                  <span>Rs. 0.00</span>
-                </div>
+                {parseFloat(receipt?.financials?.tax_total || 0) > 0 && (
+                  <>
+                    <div className="flex justify-between text-[11px] text-gray-700">
+                      <span>Taxable Value (ITC):</span>
+                      <span>Rs. {(parseFloat(receipt?.financials?.subtotal || 0) - parseFloat(receipt?.financials?.discount || 0)).toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between text-[10px] text-gray-600">
+                      <span>CGST + SGST:</span>
+                      <span>Rs. {parseFloat(receipt?.financials?.tax_total || 0).toFixed(2)}</span>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between font-black text-xs border-t border-black pt-1 mt-1">
-                  <span>NET TOTAL:</span>
+                  <span>{parseFloat(receipt?.financials?.tax_total || 0) > 0 ? 'NET TOTAL:' : 'BILL TOTAL:'}</span>
                   <span>Rs. {parseFloat(receipt?.financials?.grand_total || 0).toFixed(2)}</span>
                 </div>
                 {parseFloat(receipt?.financials?.received_amount || receipt?.financials?.paid_amount || 0) > 0 && (

@@ -244,7 +244,8 @@ def get_printable_payment(
                         </div>
                     </div>
                     <p class="text-xs text-gray-600 mt-2">{settings.COMPANY_ADDRESS}</p>
-                    <p class="text-xs text-gray-600 font-semibold">Phone: {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY}</p>
+                    <p class="text-xs text-gray-600 font-semibold">Accounts Desk: {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY} &nbsp;•&nbsp; Email: {settings.COMPANY_EMAIL}</p>
+                    <p class="text-xs font-bold text-emerald-700 mt-0.5">🌐 Website: <a href="{settings.PUBLIC_WEBSITE_URL}" target="_blank" rel="noopener noreferrer" class="underline hover:text-emerald-800">rais-agencies-rct.github.io</a></p>
                 </div>
                 <div class="text-right">
                     <span class="inline-block px-3 py-1 bg-emerald-800 text-white font-bold text-xs uppercase tracking-widest rounded mb-2">OFFICIAL PAYMENT RECEIPT</span>
@@ -335,20 +336,20 @@ def get_printable_payment(
                        class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-sm transition-colors">
                         <span>🟢 WhatsApp Order Desk</span>
                     </a>
-                    <a href="https://rais-frontend.onrender.com/catalogue.html" target="_blank" rel="noopener noreferrer" 
+                    <a href="{settings.PUBLIC_STORE_URL}" target="_blank" rel="noopener noreferrer" 
                        class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-sm transition-colors">
                         <span>📖 Photo Catalogue</span>
                     </a>
-                    <a href="https://rais-frontend.onrender.com/#/products" target="_blank" rel="noopener noreferrer" 
+                    <a href="{settings.PUBLIC_WEBSITE_URL}" target="_blank" rel="noopener noreferrer" 
                        class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-sm transition-colors">
-                        <span>🌐 Website & Products</span>
+                        <span>🌐 Website</span>
                     </a>
                 </div>
             </div>
 
             <!-- Printed Links (For paper print / PDF rendering) -->
             <div class="hidden print:block mt-4 pt-2 border-t border-gray-200 text-[10px] text-gray-600">
-                <p><strong>🟢 WhatsApp Order Desk:</strong> wa.me/919347453135 &nbsp;•&nbsp; <strong>📖 Photo Catalogue:</strong> rais-frontend.onrender.com/catalogue.html &nbsp;•&nbsp; <strong>🌐 Website:</strong> rais-frontend.onrender.com</p>
+                <p><strong>🟢 WhatsApp Order Desk:</strong> wa.me/919347453135 &nbsp;•&nbsp; <strong>📖 Photo Catalogue:</strong> rais-agencies-rct.github.io/#/products &nbsp;•&nbsp; <strong>🌐 Website:</strong> rais-agencies-rct.github.io</p>
             </div>
 
             <!-- Footer Signatures -->
@@ -410,7 +411,9 @@ def get_payment_image(
     width = 800
     row_height = 34
     rec_strip_h = 52 if suggestion else 0
-    height = 620 + (alloc_count * row_height) + rec_strip_h
+    unalloc_extra = 42 if (p.unallocated_amount and float(p.unallocated_amount) > 0) else 0
+    bal_extra = 50 if getattr(p, "customer_outstanding_balance", None) is not None else 0
+    height = 515 + (alloc_count * row_height) + unalloc_extra + bal_extra + rec_strip_h
 
     img = Image.new("RGB", (width, height), color=(255, 255, 255))
     draw = ImageDraw.Draw(img)
@@ -433,13 +436,16 @@ def get_payment_image(
     f_small = load_font(10)
 
     # 1. Header Banner (Deep Navy + Emerald Accent)
-    draw.rectangle([(0, 0), (width, 130)], fill=(15, 23, 42))
-    draw.rectangle([(0, 126), (width, 130)], fill=(16, 185, 129))
+    draw.rectangle([(0, 0), (width, 134)], fill=(15, 23, 42))
+    draw.rectangle([(0, 130), (width, 134)], fill=(16, 185, 129))
 
-    draw.text((30, 18), settings.COMPANY_NAME, fill=(16, 185, 129), font=f_title)
-    draw.text((30, 50), settings.COMPANY_TAGLINE, fill=(148, 163, 184), font=f_sub)
-    draw.text((30, 72), f"{settings.COMPANY_ADDRESS} • Accounts: {settings.COMPANY_PHONE_PRIMARY}", fill=(203, 213, 225), font=f_small)
-    draw.text((30, 90), f"Depot Desk: {settings.COMPANY_PHONE_SECONDARY} • Timely Settlements Acknowledged", fill=(203, 213, 225), font=f_small)
+    draw.rectangle([(30, 18), (62, 50)], fill=(16, 185, 129))
+    draw.text((38, 22), "R", fill=(15, 23, 42), font=f_title)
+    draw.text((70, 19), settings.COMPANY_NAME, fill=(16, 185, 129), font=f_title)
+    draw.text((30, 54), settings.COMPANY_TAGLINE, fill=(148, 163, 184), font=f_sub)
+    draw.text((30, 74), settings.COMPANY_ADDRESS, fill=(203, 213, 225), font=f_small)
+    draw.text((30, 91), f"Accounts Desk: +91 {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY}  •  Email: {settings.COMPANY_EMAIL}", fill=(203, 213, 225), font=f_small)
+    draw.text((30, 108), "Website: rais-agencies-rct.github.io", fill=(110, 231, 183), font=f_bold)
 
     # Payment Meta Box (Header Right)
     draw.rectangle([(width - 250, 16), (width - 30, 115)], fill=(30, 41, 59), outline=(51, 65, 85))
@@ -471,11 +477,20 @@ def get_payment_image(
 
     # 4. Allocations Table
     tbl_y = cur_y + 75
+    def draw_right(rx, ry, rtext, rfill, rfont):
+        try:
+            bbox = draw.textbbox((0, 0), rtext, font=rfont)
+            w = bbox[2] - bbox[0]
+            draw.text((rx - w, ry), rtext, fill=rfill, font=rfont)
+        except Exception:
+            draw.text((rx - 90, ry), rtext, fill=rfill, font=rfont)
+
+    tbl_right = width - 48
     draw.rectangle([(30, tbl_y), (width - 30, tbl_y + 30)], fill=(15, 23, 42))
     draw.text((42, tbl_y + 8), "#", fill=(248, 250, 252), font=f_bold)
     draw.text((80, tbl_y + 8), "ALLOCATED INVOICE #", fill=(248, 250, 252), font=f_bold)
     draw.text((430, tbl_y + 8), "ALLOCATED DATE", fill=(248, 250, 252), font=f_bold)
-    draw.text((650, tbl_y + 8), "SETTLED AMOUNT (₹)", fill=(248, 250, 252), font=f_bold)
+    draw_right(tbl_right, tbl_y + 8, "SETTLED AMOUNT (₹)", (248, 250, 252), f_bold)
 
     cur_y = tbl_y + 30
     if allocations:
@@ -496,7 +511,7 @@ def get_payment_image(
                 except Exception:
                     pass
             draw.text((430, cur_y + 9), alloc_date_str, fill=(100, 116, 139), font=f_regular)
-            draw.text((650, cur_y + 9), f"₹{a.allocated_amount:,.2f}", fill=(4, 120, 87), font=f_bold)
+            draw_right(tbl_right, cur_y + 9, f"₹{a.allocated_amount:,.2f}", (4, 120, 87), f_bold)
             cur_y += row_height
     else:
         draw.rectangle([(30, cur_y), (width - 30, cur_y + row_height)], fill=(255, 255, 255))
@@ -521,32 +536,49 @@ def get_payment_image(
             draw.text((45, cur_y + 12), "CURRENT LEDGER STATUS: ALL DUES FULLY CLEARED (₹0.00)", fill=(4, 120, 87), font=f_bold)
         cur_y += 50
 
-    # 5a. Visual Promotional Restock Spotlight Card (strictly NO PRICES)
+    # 5a. Visual Promotional Restock Spotlight Card (strictly NO PRICES, DejaVu-safe)
     if suggestion:
-        draw.rectangle([(30, cur_y), (width - 30, cur_y + 40)], fill=(236, 253, 245), outline=(16, 185, 129))
+        draw.rectangle([(30, cur_y), (width - 30, cur_y + 42)], fill=(236, 253, 245), outline=(16, 185, 129))
         ctx_tag = (suggestion.get("context_note") or "Ready for Next Order").upper()
-        p_name = (suggestion.get("name") or "Product")[:38]
+        p_name = (suggestion.get("name") or "Product")[:34]
         p_unit = suggestion.get("packaging_unit") or "PACKET"
-        te_note = suggestion.get("telugu_note") or "రాయచోటి డిపోలో తాజా స్టాక్ సిద్ధంగా ఉంది"
 
-        draw.text((45, cur_y + 6), f"🔥 READY FOR YOUR NEXT ORDER • {ctx_tag}:", fill=(6, 95, 70), font=f_bold)
-        draw.text((45, cur_y + 22), f"📦 {p_name} ({p_unit})  •  100% In Depot Stock", fill=(15, 23, 42), font=f_bold)
+        draw.text((45, cur_y + 6), f"READY FOR NEXT ORDER • {ctx_tag}:", fill=(6, 95, 70), font=f_small)
+        draw.text((45, cur_y + 22), f"{p_name} ({p_unit})  •  In Depot Stock", fill=(15, 23, 42), font=f_bold)
 
         # Right badge: In Depot Stock
-        draw.rectangle([(width - 175, cur_y + 7), (width - 45, cur_y + 33)], fill=(5, 150, 105))
-        draw.text((width - 163, cur_y + 12), "READY TO DISPATCH", fill=(255, 255, 255), font=f_small)
-        cur_y += 50
+        draw.rectangle([(width - 175, cur_y + 8), (width - 45, cur_y + 34)], fill=(5, 150, 105))
+        draw.text((width - 163, cur_y + 14), "READY TO DISPATCH", fill=(255, 255, 255), font=f_small)
+        cur_y += 52
 
-    # 5b. Direct Quick Links Banner (Bold Emerald Card)
-    draw.rectangle([(30, cur_y), (width - 30, cur_y + 48)], fill=(236, 253, 245), outline=(167, 243, 208))
-    draw.text((45, cur_y + 8), "🟢 WhatsApp Orders: 9347453135 (wa.me/919347453135)", fill=(4, 120, 87), font=f_bold)
-    draw.text((430, cur_y + 8), "🌐 Online Store: Live Products & Pricing", fill=(6, 95, 70), font=f_bold)
-    draw.text((45, cur_y + 26), "📖 Photo Catalogue: 66+ Frozen SKUs Available (Tap links in message to open)", fill=(4, 120, 87), font=f_bold)
-    cur_y += 58
+    # 5b. Direct Quick Links Banner + Smart QR (Zero DB egress)
+    links_h = 74
+    draw.rectangle([(30, cur_y), (width - 30, cur_y + links_h)], fill=(236, 253, 245), outline=(167, 243, 208))
+    draw.text((45, cur_y + 10), "• WhatsApp Orders: 9347453135 (wa.me/919347453135)", fill=(4, 120, 87), font=f_bold)
+    draw.text((45, cur_y + 30), "• Store: rais-agencies-rct.github.io/#/products", fill=(6, 95, 70), font=f_bold)
+    qr_target_pay = (
+        f"upi://pay?pa=9347453135@ybl&pn=RAIS%20AGENCIES&am={bal:.2f}&cu=INR&tn=Balance%20{p.payment_number}"
+        if (bal is not None and bal > 0.01)
+        else settings.PUBLIC_STORE_URL
+    )
+    qr_caption_pay = "SCAN TO PAY" if (bal is not None and bal > 0.01) else "CATALOGUE"
+    draw.text((45, cur_y + 50), f"• 100+ Frozen & Packaging SKUs • Scan QR → ({qr_caption_pay})", fill=(4, 120, 87), font=f_bold)
+    try:
+        import qrcode
+        qr_p = qrcode.QRCode(version=1, box_size=2, border=1)
+        qr_p.add_data(qr_target_pay)
+        qr_p.make(fit=True)
+        qr_p_img = qr_p.make_image(fill_color="#0f172a", back_color="#ffffff").convert("RGB").resize((58, 58))
+        draw.rectangle([(width - 104, cur_y + 5), (width - 36, cur_y + 69)], fill=(255, 255, 255), outline=(110, 231, 183))
+        img.paste(qr_p_img, (width - 99, cur_y + 7))
+    except Exception:
+        pass
+    cur_y += links_h + 10
 
     # 6. Footer
     draw.line([(0, cur_y), (width, cur_y)], fill=(226, 232, 240))
-    draw.text((30, cur_y + 8), "Official Computer Generated Settlement Receipt • RAIS AGENCIES Rayachoty (-18°C Cold-Chain Depot)", fill=(100, 116, 139), font=f_small)
+    draw.text((30, cur_y + 8), "Thank You for Your Prompt Payment! • RAIS AGENCIES Rayachoty (-18°C Cold-Chain Depot)", fill=(6, 95, 70), font=f_bold)
+    draw.text((30, cur_y + 26), "Official Settlement Receipt • Beside Indel Money Bank, Sundupalli Road", fill=(100, 116, 139), font=f_small)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)

@@ -30,8 +30,8 @@ class Settings(BaseSettings):
     # Recommendations & Restock Upsell Feature Flag (Kill Switch)
     ENABLE_RESTOCK_SUGGESTIONS: bool = True
     FRONTEND_URL: str = "https://rais-frontend.onrender.com"
-    PUBLIC_WEBSITE_URL: str = "https://dataengineer-irfan.github.io/RAIS-AGENCIES"
-    PUBLIC_STORE_URL: str = "https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products"
+    PUBLIC_WEBSITE_URL: str = "https://rais-agencies-rct.github.io"
+    PUBLIC_STORE_URL: str = "https://rais-agencies-rct.github.io/#/products"
 
     # AI Engine
     AI_PROVIDER: str = "semantic_engine"

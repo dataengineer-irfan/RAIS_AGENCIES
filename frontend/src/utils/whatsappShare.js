@@ -59,20 +59,24 @@ export const getPublicCustomerStatementPdfUrl = (customerId) => {
   return `${getPublicApiBaseUrl()}/customers/${customerId}/statement/print-html`;
 };
 
-export const PUBLIC_CATALOGUE_URL = 'https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products';
-export const PUBLIC_PRODUCTS_URL = 'https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products';
+export const PUBLIC_WEBSITE_URL = 'https://rais-agencies-rct.github.io';
+export const PUBLIC_CATALOGUE_URL = 'https://rais-agencies-rct.github.io/#/products';
+export const PUBLIC_PRODUCTS_URL = 'https://rais-agencies-rct.github.io/#/products';
 export const PUBLIC_WA_ORDER_URL = 'https://wa.me/919347453135';
 
 export const getCleanBillUrl = (id, type = 'invoice') => {
   if (!id) return '';
-  const typeParam = type !== 'invoice' ? `&type=${encodeURIComponent(type)}` : '';
-  return `https://rais-frontend.onrender.com/bill.html?id=${encodeURIComponent(id)}${typeParam}`;
+  if (type === 'payment' || type === 'receipt') return getPublicPaymentPdfUrl(id);
+  if (type === 'order') return getPublicOrderPdfUrl(id);
+  if (type === 'statement') return getPublicCustomerStatementPdfUrl(id);
+  return getPublicInvoicePdfUrl(id);
 };
 
 export const getCompactQuickLinks = (billUrl, billLabel = 'Download Bill') => {
   const downloadLine = billUrl ? `📥 *${billLabel}:* ${billUrl}\n` : '';
   return `━━━━━━━━━━━━━━━━━━━━
-${downloadLine}📖 *Photo Catalogue:* ${PUBLIC_CATALOGUE_URL}
+${downloadLine}🌐 *Website:* ${PUBLIC_WEBSITE_URL}
+📖 *Photo Catalogue:* ${PUBLIC_CATALOGUE_URL}
 📲 *1-Tap Order Desk:* ${PUBLIC_WA_ORDER_URL}
 🙏 _Thank you for your business!_ • ❄️ _RAIS AGENCIES Rayachoty (Beside Indel Money Bank)_`;
 };
@@ -693,14 +697,17 @@ export const shareCustomerStatementOnWhatsApp = ({
 
   const cleanStmtUrl = getCleanBillUrl(customer?.id || '', 'statement');
 
+  const upiBlock = bal > 0.01
+    ? `📲 *Pay via UPI:* \`9347453135@ybl\` (RAIS AGENCIES)\n`
+    : '';
+
   const message =
 `📊 *CUSTOMER ACCOUNT STATEMENT — RAIS AGENCIES*
 🏪 *Customer:* *${custName}*
 ━━━━━━━━━━━━━━━━━━━━
 ${statusLine}
 ━━━━━━━━━━━━━━━━━━━━
-📲 *Pay via UPI:* \`9347453135@ybl\` (RAIS AGENCIES)
-${getCompactQuickLinks(cleanStmtUrl, 'Download Statement')}`;
+${upiBlock}${getCompactQuickLinks(cleanStmtUrl, 'Download Statement')}`;
 
   openWhatsApp(custPhone, message);
 };

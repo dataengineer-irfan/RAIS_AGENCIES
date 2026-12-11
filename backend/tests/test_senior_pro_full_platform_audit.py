@@ -319,10 +319,12 @@ def test_senior_pro_end_to_end_audit(db):
     assert "3440" not in html_content # total_cogs value must NEVER leak
     assert "860" not in html_content  # gross_profit value must NEVER leak
 
-    # Verify Taxable Amount and GST compliance in customer invoice
-    assert "Taxable Value" in html_content
-    assert "CGST" in html_content
-    assert "SGST" in html_content
+    # Verify clean Wholesale Bill copy on zero-tax bill (zero GST leakage/misleading ITC claims)
+    assert "WHOLESALE BILL" in html_content
+    assert "Taxable Value (ITC Eligible)" not in html_content
+    assert "CGST" not in html_content
+    assert "SGST" not in html_content
+    assert "rais-agencies-rct.github.io" in html_content
 
     # Render printable Payment Voucher
     pay_html_resp = get_printable_payment(payment_id=pay1.id, db=db)

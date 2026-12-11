@@ -588,7 +588,7 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                       onClick={() => handleConvertToInvoice(selectedOrder.id)}
                       disabled={convertingId === selectedOrder.id}
                       className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1 shadow-md shadow-amber-500/20 transition-all hover:scale-105 disabled:opacity-50"
-                      title="Convert Order to Official GST Tax Invoice"
+                      title="Convert Order to Wholesale Bill"
                     >
                       <FileText className="w-3.5 h-3.5" />
                       <span>{convertingId === selectedOrder.id ? 'Converting...' : 'Convert to Invoice'}</span>
@@ -846,6 +846,7 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                       business_name: convertedInvoiceModal.customer_name,
                       phone: convertedInvoiceModal.customer_phone,
                       contact_person: convertedInvoiceModal.customer_contact,
+                      address: convertedInvoiceModal.customer_address,
                       customer_code: convertedInvoiceModal.customer_code,
                       outstanding_balance: convertedInvoiceModal.customer_outstanding_balance
                     },
@@ -869,6 +870,7 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                       business_name: convertedInvoiceModal.customer_name,
                       phone: convertedInvoiceModal.customer_phone,
                       contact_person: convertedInvoiceModal.customer_contact,
+                      address: convertedInvoiceModal.customer_address,
                       customer_code: convertedInvoiceModal.customer_code,
                       outstanding_balance: convertedInvoiceModal.customer_outstanding_balance
                     },

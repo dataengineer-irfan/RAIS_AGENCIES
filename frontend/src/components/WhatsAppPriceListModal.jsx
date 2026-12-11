@@ -8,20 +8,20 @@ export const WhatsAppPriceListModal = ({ isOpen, onClose, products = [], categor
 
   if (!isOpen) return null;
 
-  const CATALOGUE_URL = 'https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products';
-  const PRODUCTS_PAGE_URL = 'https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products';
+  const WEBSITE_URL = 'https://rais-agencies-rct.github.io';
+  const CATALOGUE_URL = 'https://rais-agencies-rct.github.io/#/products';
+  const PRODUCTS_PAGE_URL = 'https://rais-agencies-rct.github.io/#/products';
   const WA_HOTLINE_URL = 'https://wa.me/919347453135';
 
   // Build formatted WhatsApp pricing message
   const generatePriceText = () => {
     let text = `📦 *RAIS AGENCIES — WHOLESALE PRICE LIST*\n`;
-    text += `📍 *Reddies Colony, Rayachoty (516269)*\n`;
-    text += `📞 *Order Hotline: 9347453135*\n`;
+    text += `📍 *Beside Indel Money Bank, Reddies Colony, Sundupalli Road, Rayachoty (516269)*\n`;
+    text += `📞 *Order Hotline: 9347453135* • *Email: Rais.frozenfoods@gmail.com*\n`;
+    text += `🌐 *Website:* ${WEBSITE_URL}\n`;
     text += `─────────────────────────\n`;
     text += `📖 *Direct Online Photo Catalogue (Photos & Pack Sizes):*\n`;
     text += `👉 ${CATALOGUE_URL}\n\n`;
-    text += `🌐 *Interactive Products Showcase:*\n`;
-    text += `👉 ${PRODUCTS_PAGE_URL}\n\n`;
     text += `📲 *Direct WhatsApp One-Tap Order Desk:*\n`;
     text += `👉 ${WA_HOTLINE_URL}\n`;
     text += `─────────────────────────\n\n`;

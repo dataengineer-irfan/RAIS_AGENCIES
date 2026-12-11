@@ -1129,7 +1129,7 @@ export const InvoiceBuilderModal = ({
                       target="_blank"
                       rel="noreferrer"
                       className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-3 bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 rounded-xl font-semibold text-xs uppercase tracking-wider transition-colors"
-                      title="Print or view formal tax invoice"
+                      title="Print or view printable Wholesale Bill"
                     >
                       <Printer className="w-4 h-4" />
                       <span>Print PDF</span>
@@ -1181,12 +1181,12 @@ export const InvoiceBuilderModal = ({
                       <div className="w-11 h-11 bg-emerald-600 rounded-xl flex items-center justify-center font-black text-xl text-white shadow-sm border border-emerald-500">R</div>
                       <div>
                         <h1 className="text-xl font-black tracking-wide text-gray-900">RAIS AGENCIES</h1>
-                        <p className="text-[10px] font-bold uppercase tracking-widest text-amber-600">Central Frozen Food Depot • Rayachoty</p>
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-amber-600">Wholesale Frozen Foods & Packaging Solutions • Rayachoty</p>
                       </div>
                     </div>
                     <p className="text-[11px] text-gray-600 mt-2">Beside Indel Money Bank, Reddies Colony, Sundupalli Road, Rayachoty - 516269</p>
                     <p className="text-[11px] text-gray-600 font-semibold">Order Desk: 9347453135 | 9573261696 &nbsp;•&nbsp; Email: Rais.frozenfoods@gmail.com</p>
-                    <p className="text-[11px] font-bold text-emerald-700 mt-0.5">🌐 Website: dataengineer-irfan.github.io/RAIS-AGENCIES</p>
+                    <p className="text-[11px] font-bold text-emerald-700 mt-0.5">🌐 Website: rais-agencies-rct.github.io</p>
                   </div>
                   <div className="text-right">
                     <span className="inline-block px-2.5 py-0.5 bg-gray-900 text-white font-bold text-[10px] uppercase tracking-widest rounded mb-1.5">
@@ -1292,7 +1292,7 @@ export const InvoiceBuilderModal = ({
                           </div>
                         )}
                         <div className="pt-1 text-[10px] text-emerald-800 font-medium">
-                          ✓ Wholesale GST: Intra-State AP (0.00% GST / Wholesale Price)
+                          ✓ Direct Wholesale Supply • Standard Depot Pricing
                         </div>
                       </div>
                     ) : (
@@ -1300,7 +1300,7 @@ export const InvoiceBuilderModal = ({
                         <h4 className="font-bold text-gray-800 uppercase tracking-wider text-[10px] mb-1">Bank & UPI Settlement:</h4>
                         <p>UPI ID: <strong className="font-mono text-gray-900">9347453135@ybl</strong> (RAIS Agencies)</p>
                         <p className="mt-0.5">Order Support Hotline: <strong className="text-gray-900">9347453135 / 9573261696</strong></p>
-                        <p className="mt-1 text-[10px] text-emerald-700 font-semibold">✓ Wholesale GST: Registered Intra-State AP (0.00% GST)</p>
+                        <p className="mt-1 text-[10px] text-emerald-700 font-semibold">✓ Direct Wholesale Supply • Standard Depot Pricing</p>
                         <div className="mt-2 p-2 bg-amber-50/90 border border-amber-300 rounded-lg text-xs space-y-1">
                           <div className="font-black text-amber-950 uppercase tracking-wider text-[10px] flex items-center justify-between border-b border-amber-200 pb-0.5">
                             <span>📋 Driver & Counter Collection Slip</span>
@@ -1337,20 +1337,8 @@ export const InvoiceBuilderModal = ({
                         <span>-₹{totals.discount}</span>
                       </div>
                     )}
-                    <div className="flex justify-between text-gray-800 font-semibold pt-1 border-t border-gray-200">
-                      <span>Taxable Value (ITC):</span>
-                      <strong className="font-mono">₹{(parseFloat(totals.subtotal || 0) - parseFloat(totals.discount || 0)).toFixed(2)}</strong>
-                    </div>
-                    <div className="flex justify-between text-[11px] text-gray-500 pl-1.5">
-                      <span>• CGST (0.00%):</span>
-                      <span>₹0.00</span>
-                    </div>
-                    <div className="flex justify-between text-[11px] text-gray-500 pl-1.5">
-                      <span>• SGST (0.00%):</span>
-                      <span>₹0.00</span>
-                    </div>
                     <div className="flex justify-between text-sm font-bold text-gray-900 border-t border-b-2 border-gray-900 py-1 font-sans">
-                      <span>Invoice Grand Total:</span>
+                      <span>BILL TOTAL:</span>
                       <span className="font-mono text-base text-gray-900 font-black">₹{totals.total}</span>
                     </div>
                     {effectivePaid > 0 && (
@@ -1469,7 +1457,7 @@ export const InvoiceBuilderModal = ({
                       <span>🟢 WhatsApp Orders</span>
                     </a>
                     <a
-                      href="https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products"
+                      href="https://rais-agencies-rct.github.io/#/products"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-sm transition-colors"
@@ -1478,20 +1466,20 @@ export const InvoiceBuilderModal = ({
                       <span>📖 Photo Catalogue</span>
                     </a>
                     <a
-                      href="https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products"
+                      href="https://rais-agencies-rct.github.io"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-sm transition-colors"
-                      title="Open Website & Products"
+                      title="Open Official Website"
                     >
-                      <span>🌐 Online Store</span>
+                      <span>🌐 Website</span>
                     </a>
                   </div>
                 </div>
 
                 {/* Print version of quick links */}
                 <div className="hidden print:block mt-4 pt-2 border-t border-gray-200 text-[9px] text-gray-500">
-                  <p><strong>WhatsApp:</strong> wa.me/919347453135 &nbsp;•&nbsp; <strong>Live Catalogue & Store:</strong> dataengineer-irfan.github.io/RAIS-AGENCIES/#/products</p>
+                  <p><strong>WhatsApp:</strong> wa.me/919347453135 &nbsp;•&nbsp; <strong>Website:</strong> rais-agencies-rct.github.io &nbsp;•&nbsp; <strong>Catalogue:</strong> rais-agencies-rct.github.io/#/products</p>
                 </div>
               </div>
             </div>

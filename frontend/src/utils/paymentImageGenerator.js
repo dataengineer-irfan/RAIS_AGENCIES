@@ -87,7 +87,7 @@ export const generatePaymentCanvas = ({
   // Canvas Sizing
   const scale = 2; // 2x Retina / Mobile High-DPI
   const width = 800;
-  const headerHeight = 140;
+  const headerHeight = 155;
   const custBoxHeight = 80;
   const heroBoxHeight = 85;
   const tableHeaderHeight = 36;

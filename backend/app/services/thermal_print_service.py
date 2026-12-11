@@ -2,13 +2,16 @@ import urllib.parse
 from typing import Dict, Any, List
 from decimal import Decimal
 from app.models.invoice import Invoice
+from app.core.config import settings
 
 class ThermalPrintService:
-    HOTLINE = "9347453135"
-    GSTIN = "37ABCDE1234F1Z5"
+    HOTLINE = settings.COMPANY_PHONE_PRIMARY
+    GSTIN = settings.COMPANY_GSTIN
     UPI_ID = "9347453135@ybl" # Official Rayachoty UPI Handle
-    BUSINESS_NAME = "RAIS AGENCIES"
-    ADDRESS = "Reddies Colony, Rayachoty - 516269"
+    BUSINESS_NAME = settings.COMPANY_NAME
+    ADDRESS = settings.COMPANY_ADDRESS
+    EMAIL = settings.COMPANY_EMAIL
+    WEBSITE_DISPLAY = "rais-agencies-rct.github.io"
 
     @staticmethod
     def generate_upi_qr_string(invoice_number: str, amount: float) -> str:
@@ -91,13 +94,19 @@ class ThermalPrintService:
         if invoice.customer and invoice.customer.contact_person and invoice.customer.contact_person.strip() and invoice.customer.contact_person.strip().lower() != cust_name.strip().lower():
             cust_name = f"{cust_name} ({invoice.customer.contact_person.strip()})"
 
+        is_gst_invoice = bool(getattr(invoice, "tax_amount", 0) and Decimal(str(invoice.tax_amount)) > Decimal("0.00"))
+
         return {
             "header": {
                 "business_name": ThermalPrintService.BUSINESS_NAME,
-                "subtitle": "FROZEN FOODS & BEVERAGE WHOLESALE",
+                "subtitle": "FROZEN FOODS & PACKAGING SOLUTIONS",
                 "address": ThermalPrintService.ADDRESS,
-                "hotline": ThermalPrintService.HOTLINE,
-                "gstin": ThermalPrintService.GSTIN
+                "hotline": f"{settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY}",
+                "email": ThermalPrintService.EMAIL,
+                "website": ThermalPrintService.WEBSITE_DISPLAY,
+                "doc_title": "TAX INVOICE" if is_gst_invoice else "WHOLESALE BILL",
+                "show_gstin": is_gst_invoice,
+                "gstin": ThermalPrintService.GSTIN if is_gst_invoice else None
             },
             "invoice_meta": {
                 "invoice_number": invoice.invoice_number,

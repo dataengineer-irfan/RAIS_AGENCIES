@@ -1,8 +1,8 @@
 import QRCode from 'qrcode';
 
 export const DEPOT_ADDRESS_LINE = 'Beside Indel Money Bank, Reddies Colony, Sundupalli Road, Rayachoty - 516269';
-export const WEBSITE_DISPLAY_URL = 'dataengineer-irfan.github.io/RAIS-AGENCIES';
-export const CATALOGUE_QR_URL = 'https://dataengineer-irfan.github.io/RAIS-AGENCIES/#/products';
+export const WEBSITE_DISPLAY_URL = 'rais-agencies-rct.github.io';
+export const CATALOGUE_QR_URL = 'https://rais-agencies-rct.github.io/#/products';
 export const WHATSAPP_ORDER_URL = 'https://wa.me/919347453135';
 
 /**
@@ -197,7 +197,7 @@ export const drawQuickLinksAndQrBanner = (
 
   ctx.fillStyle = '#065f46';
   ctx.font = 'bold 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('🌐 Store: dataengineer-irfan.github.io/RAIS-AGENCIES/#/products', 46, curY + 44);
+  ctx.fillText(`🌐 Store: ${WEBSITE_DISPLAY_URL}/#/products`, 46, curY + 44);
 
   ctx.fillStyle = '#047857';
   ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';

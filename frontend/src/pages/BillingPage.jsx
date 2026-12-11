@@ -260,6 +260,7 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
       invoice: fullInvoice,
       customer: {
         business_name: fullInvoice.customer_name,
+        contact_person: fullInvoice.customer_contact,
         phone: fullInvoice.customer_phone,
         address: fullInvoice.customer_address,
         customer_code: fullInvoice.customer_code,
@@ -285,6 +286,7 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
       invoice: fullInvoice,
       customer: {
         business_name: fullInvoice.customer_name,
+        contact_person: fullInvoice.customer_contact,
         phone: fullInvoice.customer_phone,
         address: fullInvoice.customer_address,
         customer_code: fullInvoice.customer_code,
@@ -768,7 +770,7 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
             <button
               onClick={onOpenInvoiceBuilder}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-xs shrink-0 shadow-sm active:scale-95 transition"
-              title="Create Tax Invoice"
+              title="Create Wholesale Bill"
             >
               <PlusCircle className="w-3.5 h-3.5" />
               <span>+ Bill</span>
@@ -859,7 +861,7 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
         <div className={`${mobileView === 'detail' ? 'hidden lg:flex' : 'flex'} lg:col-span-5 bg-slate-900 rounded-2xl border border-slate-800 p-3 shadow-lg flex-col lg:h-full lg:overflow-hidden`}>
           <div className="pb-2 mb-2 border-b border-slate-800/80 shrink-0 space-y-1.5">
             <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-              <span>{loading && invoices.length === 0 ? 'Tax Invoices' : invoices.length > 0 ? `Tax Invoices (${filteredInvoices.length})` : 'Tax Invoices'}</span>
+              <span>{loading && invoices.length === 0 ? 'Wholesale Bills' : invoices.length > 0 ? `Wholesale Bills (${filteredInvoices.length})` : 'Wholesale Bills'}</span>
               <span>Total / Due</span>
             </div>
             {selectedCustomerId !== 'ALL' && activeCustomer && (
@@ -1169,7 +1171,7 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
                       type="button"
                       onClick={() => openExternalUrl(billingApi.getPrintHtmlUrl(selectedInvoice.id))}
                       className="h-8 px-2.5 flex items-center justify-center text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-300 dark:text-slate-300 dark:hover:text-white dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-700 rounded-lg text-xs font-bold transition-colors"
-                      title="Standard A4 Tax Invoice PDF"
+                      title="Printable A4 Wholesale Bill"
                     >
                       <Eye className="w-3.5 h-3.5" />
                     </button>

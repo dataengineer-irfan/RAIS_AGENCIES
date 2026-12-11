@@ -157,6 +157,9 @@ def get_printable_invoice(
     inv_out = Decimal(str(inv.outstanding_amount or "0.00"))
     inv_total = Decimal(str(inv.total_amount or "0.00"))
     inv_status = str(inv.status or "").upper()
+    is_gst_invoice = bool(getattr(inv, "tax_amount", 0) and Decimal(str(inv.tax_amount)) > Decimal("0.00"))
+    doc_badge = "TAX INVOICE" if is_gst_invoice else "WHOLESALE BILL"
+    doc_title_label = "Tax Invoice" if is_gst_invoice else "Wholesale Bill"
     received_amt = Decimal(str(getattr(inv, "received_amount", None) or inv.paid_amount or "0.00"))
     is_settled = (inv_status == 'PAID') or (received_amt > Decimal("0.00")) or (inv.paid_amount and inv.paid_amount > Decimal("0.00"))
 
@@ -228,6 +231,50 @@ def get_printable_invoice(
     except Exception:
         restock_banner = ""
 
+    # Build single smart QR code cleanly offline (UPI pay if balance due > 0, else Live Store)
+    import base64
+    due_for_qr = Decimal("0.00") if (is_settled and total_customer_due <= Decimal("0.01")) else max(Decimal("0.00"), total_customer_due)
+    qr_target_url = (
+        f"upi://pay?pa=9347453135@ybl&pn=RAIS%20AGENCIES&am={due_for_qr:.2f}&cu=INR&tn=Bill%20{inv.invoice_number}"
+        if due_for_qr > Decimal("0.01")
+        else settings.PUBLIC_STORE_URL
+    )
+    qr_badge_label = "SCAN TO PAY (UPI)" if due_for_qr > Decimal("0.01") else "LIVE PHOTO CATALOGUE"
+    qr_data_uri = ""
+    try:
+        import qrcode
+        qr_obj = qrcode.QRCode(version=1, box_size=3, border=1)
+        qr_obj.add_data(qr_target_url)
+        qr_obj.make(fit=True)
+        qr_pil = qr_obj.make_image(fill_color="#0f172a", back_color="#ffffff")
+        q_buf = io.BytesIO()
+        qr_pil.save(q_buf, format="PNG")
+        qr_data_uri = f"data:image/png;base64,{base64.b64encode(q_buf.getvalue()).decode('utf-8')}"
+    except Exception:
+        qr_data_uri = ""
+
+    qr_box_html = f"""
+    <div class="shrink-0 bg-white border border-emerald-300 rounded-xl p-2 text-center shadow-xs">
+        <img src="{qr_data_uri}" alt="{qr_badge_label}" class="w-20 h-20 mx-auto object-contain" />
+        <div class="text-[8px] font-black uppercase tracking-wider mt-1 {'text-amber-700' if due_for_qr > Decimal('0.01') else 'text-emerald-700'}">{qr_badge_label}</div>
+    </div>
+    """ if qr_data_uri else ""
+
+    gst_breakdown_html = f"""
+                    <div class="flex justify-between text-gray-800 font-semibold pt-1 border-t border-gray-200 text-xs">
+                        <span>Taxable Value (ITC Eligible):</span>
+                        <span class="font-bold text-sm">₹{inv.taxable_amount:.2f}</span>
+                    </div>
+                    <div class="flex justify-between text-xs text-gray-500 pl-1.5">
+                        <span>• CGST:</span>
+                        <span>₹{(Decimal(str(inv.tax_amount)) / Decimal('2')):.2f}</span>
+                    </div>
+                    <div class="flex justify-between text-xs text-gray-500 pl-1.5">
+                        <span>• SGST:</span>
+                        <span>₹{(Decimal(str(inv.tax_amount)) / Decimal('2')):.2f}</span>
+                    </div>
+    """ if is_gst_invoice else ""
+
     items_rows = ""
     for idx, itm in enumerate(inv.items, 1):
         desc = getattr(itm, 'item_description', 'Product')
@@ -257,8 +304,8 @@ def get_printable_invoice(
     <html lang="en">
     <head>
         <meta charset="UTF-8">
-        <title>Invoice {inv.invoice_number} - RAIS Agencies</title>
-        <meta property="og:title" content="RAIS AGENCIES — Wholesale Bill #{inv.invoice_number}">
+        <title>{doc_title_label} {inv.invoice_number} - RAIS Agencies</title>
+        <meta property="og:title" content="RAIS AGENCIES — {doc_title_label} #{inv.invoice_number}">
         <meta property="og:description" content="Billed To: {inv.customer_name} • Total: ₹{inv.total_amount:.2f} • Date: {created_str}">
         <meta property="og:image" content="https://rais-backend.onrender.com/api/invoices/{inv.id}/image">
         <meta property="og:type" content="website">
@@ -302,10 +349,10 @@ def get_printable_invoice(
                     </div>
                     <p class="text-xs text-gray-600 mt-2">{settings.COMPANY_ADDRESS}</p>
                     <p class="text-xs text-gray-600 font-semibold">Order Desk: {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY} &nbsp;•&nbsp; Email: {settings.COMPANY_EMAIL}</p>
-                    <p class="text-xs font-bold text-emerald-700 mt-0.5">🌐 Website: <a href="{settings.PUBLIC_WEBSITE_URL}" target="_blank" rel="noopener noreferrer" class="underline hover:text-emerald-800">dataengineer-irfan.github.io/RAIS-AGENCIES</a></p>
+                    <p class="text-xs font-bold text-emerald-700 mt-0.5">🌐 Website: <a href="{settings.PUBLIC_WEBSITE_URL}" target="_blank" rel="noopener noreferrer" class="underline hover:text-emerald-800">rais-agencies-rct.github.io</a></p>
                 </div>
                 <div class="text-right">
-                    <span class="inline-block px-3 py-1 bg-gray-900 text-white font-bold text-xs uppercase tracking-widest rounded mb-2">{'TAX INVOICE' if (getattr(inv, 'tax_amount', 0) and Decimal(str(inv.tax_amount)) > Decimal('0.00')) else 'WHOLESALE BILL'}</span>
+                    <span class="inline-block px-3 py-1 bg-gray-900 text-white font-bold text-xs uppercase tracking-widest rounded mb-2">{doc_badge}</span>
                     <h2 class="text-xl font-bold font-mono text-gray-900">{inv.invoice_number}</h2>
                     <p class="text-xs text-gray-500 mt-1">Date & Time: <span class="font-medium text-gray-800">{created_str}</span></p>
                     <p class="text-xs text-gray-500">Due Date: <span class="font-medium text-gray-800">{getattr(inv, 'due_date', '-') or '-'}</span></p>
@@ -370,7 +417,7 @@ def get_printable_invoice(
                      <h4 class="font-bold text-gray-800 uppercase tracking-wider mb-1">Bank & UPI Settlement:</h4>
                      <p>UPI ID: <span class="font-mono font-bold text-gray-900">9347453135@ybl</span> (RAIS Agencies)</p>
                      <p class="mt-1">For direct orders & accounts support: <span class="font-bold">9347453135 / 9573261696</span></p>
-                     <p class="mt-2 text-[11px] font-semibold text-emerald-700">✓ Wholesale GST Status: Intra-State AP Registered • Direct Wholesale Pricing (0.00% GST)</p>
+                     <p class="mt-2 text-[11px] font-semibold text-emerald-700">{'✓ Wholesale GST Status: Intra-State AP Registered' if is_gst_invoice else '✓ Direct Wholesale Supply Rate • Standard Wholesale Pricing'}</p>
                      <div class="mt-2.5 p-2.5 bg-amber-50/90 border border-amber-300 rounded-lg text-xs space-y-1">
                          <div class="font-black text-amber-950 uppercase tracking-wider text-[10px] flex items-center justify-between border-b border-amber-200 pb-1">
                              <span>📋 Driver & Counter Collection Slip</span>
@@ -399,20 +446,9 @@ def get_printable_invoice(
                         <span>₹{inv.subtotal:.2f}</span>
                     </div>
                     {f'<div class="flex justify-between text-emerald-600"><span>Discount:</span><span>-₹{inv.discount_amount:.2f}</span></div>' if inv.discount_amount > 0 else ''}
-                    <div class="flex justify-between text-gray-800 font-semibold pt-1 border-t border-gray-200 text-xs">
-                        <span>Taxable Value (ITC Eligible):</span>
-                        <span class="font-bold text-sm">₹{inv.taxable_amount:.2f}</span>
-                    </div>
-                    <div class="flex justify-between text-xs text-gray-500 pl-1.5">
-                        <span>• CGST (0.00%):</span>
-                        <span>₹0.00</span>
-                    </div>
-                    <div class="flex justify-between text-xs text-gray-500 pl-1.5">
-                        <span>• SGST (0.00%):</span>
-                        <span>₹0.00</span>
-                    </div>
+                    {gst_breakdown_html}
                     <div class="flex justify-between text-base font-bold text-gray-900 border-t border-b-2 border-gray-900 py-1.5 font-sans">
-                        <span>Invoice Grand Total:</span>
+                        <span>{'Invoice Grand Total:' if is_gst_invoice else 'BILL TOTAL:'}</span>
                         <span class="font-mono font-black">₹{inv.total_amount:.2f}</span>
                     </div>
                     {f'<div class="flex justify-between text-xs text-emerald-700 pt-1 font-semibold"><span>Amount Received on Bill:</span><span>₹{inv.received_amount:.2f}</span></div>' if getattr(inv, 'received_amount', None) and inv.received_amount > 0 else f'<div class="flex justify-between text-xs text-emerald-700 pt-1 font-semibold"><span>Paid on this Bill:</span><span>₹{inv.paid_amount:.2f}</span></div>' if inv.paid_amount > 0 else ''}
@@ -444,30 +480,28 @@ def get_printable_invoice(
 
             {restock_banner}
 
-            <!-- Direct Quick Links (Bold Green Badges) -->
-            <div class="mt-8 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 print:hidden flex flex-wrap items-center justify-between gap-3">
-                <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
-                    ⚡ Quick Online Links:
-                </span>
-                <div class="flex flex-wrap items-center gap-2">
-                    <a href="https://wa.me/919347453135" target="_blank" rel="noopener noreferrer" 
-                       class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-sm transition-colors">
-                        <span>🟢 WhatsApp Orders</span>
-                    </a>
-                    <a href="{settings.PUBLIC_STORE_URL}" target="_blank" rel="noopener noreferrer" 
-                       class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-sm transition-colors">
-                        <span>📖 Photo Catalogue</span>
-                    </a>
-                    <a href="{settings.PUBLIC_STORE_URL}" target="_blank" rel="noopener noreferrer" 
-                       class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs shadow-sm transition-colors">
-                        <span>🌐 Online Store</span>
-                    </a>
+            <!-- Direct Quick Links & Single Smart QR Code -->
+            <div class="mt-8 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-4">
+                <div class="space-y-1.5">
+                    <div class="text-xs font-bold text-emerald-900">🙏 Thank you for partnering with RAIS AGENCIES — We value your business!</div>
+                    <div class="text-[11px] font-semibold text-emerald-800">
+                        🟢 <strong>WhatsApp Orders:</strong> 9347453135 &nbsp;•&nbsp; 🌐 <strong>Website:</strong> <a href="{settings.PUBLIC_WEBSITE_URL}" target="_blank" rel="noopener noreferrer" class="underline">rais-agencies-rct.github.io</a>
+                    </div>
+                    <div class="text-[11px] font-semibold text-emerald-800">
+                        📖 <strong>100+ Frozen & Packaging SKUs:</strong> <a href="{settings.PUBLIC_STORE_URL}" target="_blank" rel="noopener noreferrer" class="underline">rais-agencies-rct.github.io/#/products</a>
+                    </div>
+                    <div class="no-print flex flex-wrap items-center gap-2 pt-1">
+                        <a href="https://wa.me/919347453135" target="_blank" rel="noopener noreferrer" 
+                           class="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors">
+                            <span>🟢 WhatsApp Orders</span>
+                        </a>
+                        <a href="{settings.PUBLIC_STORE_URL}" target="_blank" rel="noopener noreferrer" 
+                           class="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors">
+                            <span>📖 Photo Catalogue</span>
+                        </a>
+                    </div>
                 </div>
-            </div>
-
-            <!-- Printed Links (For paper print / PDF rendering) -->
-            <div class="hidden print:block mt-6 pt-3 border-t border-gray-200 text-[10px] text-gray-600">
-                <p><strong>🟢 WhatsApp Orders:</strong> wa.me/919347453135 &nbsp;•&nbsp; <strong>📖 Live Catalogue & Store:</strong> dataengineer-irfan.github.io/RAIS-AGENCIES/#/products</p>
+                {qr_box_html}
             </div>
 
             <!-- Footer Signatures -->
@@ -525,8 +559,9 @@ def get_invoice_image(
     except Exception:
         suggestion = None
 
-    rec_strip_h = 44 if suggestion else 0
-    height = 685 + (item_count * row_height) + rec_strip_h
+    rec_strip_h = 50 if suggestion else 0
+    notes_extra_h = 18 if (getattr(inv, 'notes', None) and str(inv.notes).strip()) else 0
+    height = 612 + (item_count * row_height) + rec_strip_h + notes_extra_h
     
     img = Image.new("RGB", (width, height), color=(255, 255, 255))
     draw = ImageDraw.Draw(img)
@@ -548,18 +583,21 @@ def get_invoice_image(
     f_small = load_font(10)
 
     # 1. Header Banner (Navy + Gold Accent)
-    draw.rectangle([(0, 0), (width, 130)], fill=(15, 23, 42))
-    draw.rectangle([(0, 126), (width, 130)], fill=(245, 158, 11))
+    draw.rectangle([(0, 0), (width, 134)], fill=(15, 23, 42))
+    draw.rectangle([(0, 130), (width, 134)], fill=(245, 158, 11))
 
-    draw.text((30, 18), settings.COMPANY_NAME, fill=(245, 158, 11), font=f_title)
-    draw.text((30, 50), settings.COMPANY_TAGLINE, fill=(148, 163, 184), font=f_sub)
-    draw.text((30, 72), f"{settings.COMPANY_ADDRESS}", fill=(203, 213, 225), font=f_small)
-    draw.text((30, 89), f"Order Desk: +91 {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY}  •  Email: {settings.COMPANY_EMAIL}", fill=(203, 213, 225), font=f_small)
-    draw.text((30, 106), "Website: dataengineer-irfan.github.io/RAIS-AGENCIES", fill=(125, 211, 252), font=f_bold)
+    # Emblem [R]
+    draw.rectangle([(30, 18), (62, 50)], fill=(245, 158, 11))
+    draw.text((38, 22), "R", fill=(15, 23, 42), font=f_title)
+    draw.text((70, 19), settings.COMPANY_NAME, fill=(245, 158, 11), font=f_title)
+    draw.text((30, 54), settings.COMPANY_TAGLINE, fill=(148, 163, 184), font=f_sub)
+    draw.text((30, 74), settings.COMPANY_ADDRESS, fill=(203, 213, 225), font=f_small)
+    draw.text((30, 91), f"Order Desk: +91 {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY}  •  Email: {settings.COMPANY_EMAIL}", fill=(203, 213, 225), font=f_small)
+    draw.text((30, 108), "Website: rais-agencies-rct.github.io", fill=(125, 211, 252), font=f_bold)
 
     # Invoice Meta Box (Header Right)
     doc_badge = "TAX INVOICE" if (getattr(inv, "tax_amount", 0) and Decimal(str(inv.tax_amount)) > Decimal("0.00")) else "WHOLESALE BILL"
-    draw.rectangle([(width - 240, 16), (width - 30, 115)], fill=(30, 41, 59), outline=(51, 65, 85))
+    draw.rectangle([(width - 240, 16), (width - 30, 118)], fill=(30, 41, 59), outline=(51, 65, 85))
     draw.text((width - 225, 24), doc_badge, fill=(248, 250, 252), font=f_bold)
     draw.text((width - 225, 44), f"#{inv.invoice_number}", fill=(245, 158, 11), font=f_mono)
     draw.text((width - 225, 64), f"Date: {created_str}", fill=(148, 163, 184), font=f_small)
@@ -567,15 +605,25 @@ def get_invoice_image(
     draw.text((width - 225, 86), f"STATUS: {inv.status}", fill=status_color, font=f_bold)
 
     # 2. Customer Info Card
-    draw.rectangle([(30, 145), (width - 30, 225)], fill=(248, 250, 252), outline=(226, 232, 240))
-    draw.text((45, 155), "BILLED TO (CUSTOMER):", fill=(100, 116, 139), font=f_small)
-    draw.text((45, 172), inv.customer_name, fill=(15, 23, 42), font=f_bold)
-    draw.text((45, 192), f"Phone: {inv.customer_phone or '-'}  •  Code: {inv.customer_code or '-'}  •  Terms: {inv.payment_terms or 'Standard'}", fill=(71, 85, 105), font=f_regular)
-    if getattr(inv, 'notes', None) and str(inv.notes).strip():
-        draw.text((45, 209), f"Party / Name: {str(inv.notes).strip()[:65]}", fill=(180, 83, 9), font=f_bold)
+    cust_box_h = 80 + notes_extra_h
+    draw.rectangle([(30, 146), (width - 30, 146 + cust_box_h)], fill=(248, 250, 252), outline=(226, 232, 240))
+    draw.text((45, 156), "BILLED TO (CUSTOMER):", fill=(100, 116, 139), font=f_small)
+    c_biz = (inv.customer_name or "Customer").strip()
+    c_person = (getattr(inv, "customer_contact", None) or "").strip()
+    c_display = f"{c_biz} ({c_person})" if (c_person and c_person.lower() not in c_biz.lower()) else c_biz
+    draw.text((45, 173), c_display[:58], fill=(15, 23, 42), font=f_bold)
+    c_addr = (getattr(inv, "customer_address", None) or "").strip()
+    meta_parts = [f"Phone: {inv.customer_phone or '-'}", f"Code: {inv.customer_code or '-'}"]
+    if c_addr:
+        meta_parts.append(c_addr[:36].rstrip(", "))
+    else:
+        meta_parts.append(f"Terms: {inv.payment_terms or 'Standard'}")
+    draw.text((45, 193), "  •  ".join(meta_parts), fill=(71, 85, 105), font=f_regular)
+    if notes_extra_h:
+        draw.text((45, 212), f"Party / Name: {str(inv.notes).strip()[:65]}", fill=(180, 83, 9), font=f_bold)
 
     # 3. Items Table
-    tbl_y = 240
+    tbl_y = 146 + cust_box_h + 14
     tbl_right = width - 48  # 752px (18px clean padding inside 770px table boundary)
 
     def draw_right(x, y, text, fill, font):
@@ -588,10 +636,10 @@ def get_invoice_image(
 
     draw.rectangle([(30, tbl_y), (width - 30, tbl_y + 30)], fill=(15, 23, 42))
     draw.text((42, tbl_y + 8), "#", fill=(248, 250, 252), font=f_bold)
-    draw.text((80, tbl_y + 8), "ITEM DESCRIPTION", fill=(248, 250, 252), font=f_bold)
-    draw.text((430, tbl_y + 8), "UNIT", fill=(248, 250, 252), font=f_bold)
-    draw.text((510, tbl_y + 8), "QTY", fill=(248, 250, 252), font=f_bold)
-    draw.text((600, tbl_y + 8), "RATE (₹)", fill=(248, 250, 252), font=f_bold)
+    draw.text((76, tbl_y + 8), "ITEM DESCRIPTION", fill=(248, 250, 252), font=f_bold)
+    draw.text((385, tbl_y + 8), "UNIT", fill=(248, 250, 252), font=f_bold)
+    draw_right(535, tbl_y + 8, "QTY", fill=(248, 250, 252), font=f_bold)
+    draw_right(635, tbl_y + 8, "RATE (₹)", fill=(248, 250, 252), font=f_bold)
     draw_right(tbl_right, tbl_y + 8, "TOTAL (₹)", fill=(248, 250, 252), font=f_bold)
 
     cur_y = tbl_y + 30
@@ -602,31 +650,33 @@ def get_invoice_image(
             draw.line([(30, cur_y + row_height), (width - 30, cur_y + row_height)], fill=(241, 245, 249))
 
             draw.text((42, cur_y + 9), str(idx), fill=(100, 116, 139), font=f_regular)
-            desc = itm.item_description[:38] + ("..." if len(itm.item_description) > 38 else "")
-            draw.text((80, cur_y + 9), desc, fill=(30, 41, 59), font=f_bold)
-            draw.text((430, cur_y + 9), str(itm.packaging_unit or "PKT"), fill=(100, 116, 139), font=f_regular)
-            draw.text((510, cur_y + 9), str(itm.quantity), fill=(15, 23, 42), font=f_bold)
-            draw.text((600, cur_y + 9), f"₹{itm.unit_price:.2f}", fill=(71, 85, 105), font=f_regular)
+            desc = itm.item_description[:36] + ("..." if len(itm.item_description) > 36 else "")
+            draw.text((76, cur_y + 9), desc, fill=(30, 41, 59), font=f_bold)
+            pkg = str(itm.packaging_unit or "PKT")[:13]
+            draw.text((385, cur_y + 9), pkg, fill=(100, 116, 139), font=f_regular)
+            draw_right(535, cur_y + 9, str(itm.quantity), fill=(15, 23, 42), font=f_bold)
+            draw_right(635, cur_y + 9, f"₹{itm.unit_price:.2f}", fill=(71, 85, 105), font=f_regular)
             draw_right(tbl_right, cur_y + 9, f"₹{itm.line_total:.2f}", fill=(15, 23, 42), font=f_bold)
             cur_y += row_height
     else:
         draw.rectangle([(30, cur_y), (width - 30, cur_y + row_height)], fill=(255, 255, 255))
-        draw.text((80, cur_y + 9), "Wholesale frozen foods & supplies", fill=(30, 41, 59), font=f_bold)
-        draw.text((510, cur_y + 9), "1", fill=(15, 23, 42), font=f_bold)
+        draw.text((76, cur_y + 9), "Wholesale frozen foods & supplies", fill=(30, 41, 59), font=f_bold)
+        draw_right(535, cur_y + 9, "1", fill=(15, 23, 42), font=f_bold)
         draw_right(tbl_right, cur_y + 9, f"₹{inv.total_amount:.2f}", fill=(15, 23, 42), font=f_bold)
         cur_y += row_height
 
-    # 3b. In-Stock Restock Strip on Image Card (strictly NO PRICES)
+    # 3b. In-Stock Restock Strip on Image Card (strictly NO PRICES & DejaVu-safe glyphs)
     if suggestion:
         cur_y += 10
-        strip_h = 32
+        strip_h = 40
         draw.rectangle([(30, cur_y), (width - 30, cur_y + strip_h)], fill=(254, 243, 199), outline=(251, 191, 36))
         ctx_tag = (suggestion.get("context_note") or "In Stock at Depot").upper()
-        p_name = (suggestion.get("name") or "Product")[:42]
+        p_name = (suggestion.get("name") or "Product")[:34]
         p_unit = suggestion.get("packaging_unit") or "PACKET"
-        draw.text((45, cur_y + 8), f"📦 {ctx_tag}: {p_name} ({p_unit})", fill=(146, 64, 14), font=f_bold)
-        draw.rectangle([(width - 170, cur_y + 5), (width - 45, cur_y + strip_h - 5)], fill=(5, 150, 105))
-        draw.text((width - 158, cur_y + 8), "IN STOCK AT DEPOT", fill=(255, 255, 255), font=f_small)
+        draw.text((44, cur_y + 5), f"POPULAR COMPANION • {ctx_tag}", fill=(180, 83, 9), font=f_small)
+        draw.text((44, cur_y + 20), f"{p_name} ({p_unit})", fill=(15, 23, 42), font=f_bold)
+        draw.rectangle([(width - 172, cur_y + 8), (width - 42, cur_y + strip_h - 8)], fill=(5, 150, 105))
+        draw.text((width - 160, cur_y + 13), "IN DEPOT STOCK", fill=(255, 255, 255), font=f_small)
         cur_y += strip_h
 
     # 4. Summary & Settlement / UPI Cards
@@ -672,7 +722,7 @@ def get_invoice_image(
     draw.rectangle([(30, cur_y), (430, cur_y + box_h)], fill=(240, 253, 244), outline=(134, 239, 172))
     if is_settled:
         # Header
-        draw.text((48, cur_y + 12), "✓ PAYMENT RECEIVED & VERIFIED", fill=(21, 128, 61), font=f_bold)
+        draw.text((48, cur_y + 12), "PAYMENT RECEIVED & VERIFIED", fill=(21, 128, 61), font=f_bold)
         mode_text = (inv.payment_method or "UPI").upper()
         draw.rectangle([(346, cur_y + 10), (412, cur_y + 26)], fill=(220, 252, 231), outline=(134, 239, 172))
         draw.text((356, cur_y + 12), mode_text, fill=(22, 101, 52), font=f_small)
@@ -694,12 +744,12 @@ def get_invoice_image(
         pill_out = (134, 239, 172) if is_cleared else (253, 230, 138)
         draw.rectangle([(44, cur_y + 124), (416, cur_y + 158)], fill=pill_fill, outline=pill_out)
         if is_cleared:
-            draw.text((54, cur_y + 135), "✓ ALL DUES FULLY CLEARED (Current Balance: ₹0.00)", fill=(21, 128, 61), font=f_bold)
+            draw.text((54, cur_y + 135), "ALL DUES FULLY CLEARED (Current Balance: ₹0.00)", fill=(21, 128, 61), font=f_bold)
         else:
             draw.text((54, cur_y + 135), "Remaining Due for Next Settlement:", fill=(146, 64, 14), font=f_bold)
             draw_right(406, cur_y + 135, f"₹{cust_total_due:.2f}", fill=(146, 64, 14), font=f_mono)
     else:
-        draw.text((48, cur_y + 12), "💳 OFFICIAL UPI SETTLEMENT", fill=(21, 128, 61), font=f_bold)
+        draw.text((48, cur_y + 12), "OFFICIAL UPI SETTLEMENT", fill=(21, 128, 61), font=f_bold)
         draw.line([(44, cur_y + 34), (416, cur_y + 34)], fill=(187, 247, 208))
         draw.text((48, cur_y + 54), "9347453135@ybl", fill=(15, 23, 42), font=f_title)
         draw.text((48, cur_y + 80), "Payee: RAIS AGENCIES", fill=(51, 65, 85), font=f_regular)
@@ -757,12 +807,12 @@ def get_invoice_image(
         draw.text((455, cur_y + 140), "TOTAL BALANCE DUE:", fill=due_color, font=f_bold)
         draw_right(sum_right, cur_y + 140, f"₹{cust_total_due:.2f}", fill=due_color, font=f_mono)
 
-    # 4b. Direct Quick Links Banner + Smart QR (Zero DB egress)
+    # 4b. Direct Quick Links Banner + Smart QR (Zero DB egress, DejaVu-safe glyphs)
     cur_y += box_h + 10
     links_h = 74
     draw.rectangle([(30, cur_y), (width - 30, cur_y + links_h)], fill=(236, 253, 245), outline=(167, 243, 208))
-    draw.text((45, cur_y + 10), "🟢 WhatsApp Orders: 9347453135 (wa.me/919347453135)", fill=(4, 120, 87), font=f_bold)
-    draw.text((45, cur_y + 30), "🌐 Store: dataengineer-irfan.github.io/RAIS-AGENCIES/#/products", fill=(6, 95, 70), font=f_bold)
+    draw.text((45, cur_y + 10), "• WhatsApp Orders: 9347453135 (wa.me/919347453135)", fill=(4, 120, 87), font=f_bold)
+    draw.text((45, cur_y + 30), "• Store: rais-agencies-rct.github.io/#/products", fill=(6, 95, 70), font=f_bold)
     due_for_qr = Decimal("0.00") if (is_settled and cust_total_due <= Decimal("0.01")) else max(Decimal("0.00"), cust_total_due)
     qr_target = (
         f"upi://pay?pa=9347453135@ybl&pn=RAIS%20AGENCIES&am={due_for_qr:.2f}&cu=INR&tn=Bill%20{inv.invoice_number}"
@@ -770,7 +820,7 @@ def get_invoice_image(
         else settings.PUBLIC_STORE_URL
     )
     qr_caption = "SCAN TO PAY" if due_for_qr > Decimal("0.01") else "CATALOGUE"
-    draw.text((45, cur_y + 50), f"📖 100+ Frozen & Packaging SKUs • Scan QR → ({qr_caption})", fill=(4, 120, 87), font=f_bold)
+    draw.text((45, cur_y + 50), f"• 100+ Frozen & Packaging SKUs • Scan QR → ({qr_caption})", fill=(4, 120, 87), font=f_bold)
 
     try:
         import qrcode

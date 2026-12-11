@@ -13,6 +13,7 @@ import {
   History,
   ShoppingBag,
   MessageSquare,
+  Share2,
   ShieldCheck,
   AlertTriangle,
   Copy,
@@ -38,7 +39,7 @@ import {
 } from 'lucide-react';
 import { customerApi, billingApi, getLocalCachedSnapshot } from '../services/api';
 import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileHelpers';
-import { shareCustomerStatementOnWhatsApp } from '../utils/whatsappShare';
+import { shareCustomerStatementOnWhatsApp, shareInvoiceOnWhatsApp, shareInvoiceImageFile } from '../utils/whatsappShare';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { CustomerModal } from '../components/CustomerModal';
@@ -292,7 +293,84 @@ export const CustomersPage = ({
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
+  const handleSendInvoiceWhatsApp = async (inv, cust = selectedCustomer) => {
+    if (!inv) return;
+    let fullInvoice = inv;
+    if (!Array.isArray(inv.items) || inv.items.length === 0) {
+      try {
+        const freshInv = await billingApi.getInvoice(inv.id);
+        if (freshInv) fullInvoice = freshInv;
+      } catch (e) {
+        console.warn('Could not fetch fresh invoice details, sharing available data:', e);
+      }
+    }
+    const custId = fullInvoice.customer_id || cust?.id;
+    const cutoffDate = new Date();
+    cutoffDate.setDate(cutoffDate.getDate() - 7);
+    const cutoff = cutoffDate.toISOString().split('T')[0];
+    const recentPurchases = [];
+    (customerInvoices || []).forEach(other => {
+      if (other && other.id !== fullInvoice.id && (!custId || other.customer_id === custId)) {
+        const dStr = String(other.invoice_date || other.created_at || '').substring(0, 10);
+        if (dStr >= cutoff) {
+          (other.items || []).forEach(itm => recentPurchases.push(itm));
+        }
+      }
+    });
+    const balanceToUse = fullInvoice.customer_outstanding_balance ?? fullInvoice.closing_balance ?? cust?.outstanding_balance ?? null;
+    await shareInvoiceOnWhatsApp({
+      invoice: fullInvoice,
+      customer: {
+        business_name: cust?.business_name || fullInvoice.customer_name,
+        contact_person: cust?.contact_person || fullInvoice.customer_contact,
+        phone: cust?.phone || fullInvoice.customer_phone,
+        address: cust?.address_line1 || fullInvoice.customer_address,
+        customer_code: cust?.customer_code || fullInvoice.customer_code,
+        outstanding_balance: balanceToUse
+      },
+      items: fullInvoice.items || [],
+      recentPurchases
+    });
+  };
+
+  const handleShareInvoiceImageCard = async (inv, cust = selectedCustomer) => {
+    if (!inv) return;
+    let fullInvoice = inv;
+    if (!Array.isArray(inv.items) || inv.items.length === 0) {
+      try {
+        const freshInv = await billingApi.getInvoice(inv.id);
+        if (freshInv) fullInvoice = freshInv;
+      } catch (e) {
+        console.warn('Could not fetch fresh invoice details for image:', e);
+      }
+    }
+    const balanceToUse = fullInvoice.customer_outstanding_balance ?? fullInvoice.closing_balance ?? cust?.outstanding_balance ?? null;
+    await shareInvoiceImageFile({
+      invoice: fullInvoice,
+      customer: {
+        business_name: cust?.business_name || fullInvoice.customer_name,
+        contact_person: cust?.contact_person || fullInvoice.customer_contact,
+        phone: cust?.phone || fullInvoice.customer_phone,
+        address: cust?.address_line1 || fullInvoice.customer_address,
+        customer_code: cust?.customer_code || fullInvoice.customer_code,
+        outstanding_balance: balanceToUse
+      },
+      items: fullInvoice.items || []
+    });
+  };
+
   const handleSendWhatsApp = (cust) => {
+    if (!cust) return;
+    if (Array.isArray(customerInvoices) && customerInvoices.length > 0 && cust.id === selectedCustomerId) {
+      const sorted = [...customerInvoices].sort((a, b) => new Date(b.invoice_date || b.created_at || 0) - new Date(a.invoice_date || a.created_at || 0));
+      return handleSendInvoiceWhatsApp(sorted[0], cust);
+    }
+    return shareCustomerStatementOnWhatsApp({
+      customer: cust
+    });
+  };
+
+  const handleSendWhatsAppStatement = (cust) => {
     if (!cust) return;
     shareCustomerStatementOnWhatsApp({
       customer: cust
@@ -1057,7 +1135,7 @@ export const CustomersPage = ({
                   <button
                     onClick={() => handleSendWhatsApp(selectedCustomer)}
                     className="p-2 bg-slate-100 hover:bg-slate-200 text-emerald-700 border border-slate-300 dark:bg-emerald-600/20 dark:hover:bg-emerald-600/30 dark:text-emerald-300 dark:border-emerald-500/30 rounded-xl text-xs font-bold transition-all"
-                    title="Send Statement via WhatsApp"
+                    title={customerInvoices.length > 0 ? "Send Latest Bill via WhatsApp" : "Send Statement via WhatsApp"}
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
                   </button>
@@ -1580,14 +1658,30 @@ export const CustomersPage = ({
                                 )}
                               </div>
 
-                              <button
-                                onClick={() => setThermalModal({ isOpen: true, invoiceId: inv.id })}
-                                className="p-1.5 bg-blue-600/20 text-blue-300 hover:bg-blue-600/30 border border-blue-500/30 rounded-lg text-[10px] font-bold flex items-center gap-1"
-                                title="Print Thermal Slip"
-                              >
-                                <Printer className="w-3 h-3" />
-                                <span className="hidden sm:inline">Slip</span>
-                              </button>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  onClick={() => handleSendInvoiceWhatsApp(inv)}
+                                  className="p-1.5 bg-emerald-600/20 text-emerald-300 hover:bg-emerald-600/30 border border-emerald-500/30 rounded-lg text-[10px] font-bold flex items-center gap-1"
+                                  title="Send Bill on WhatsApp"
+                                >
+                                  <MessageSquare className="w-3 h-3" />
+                                </button>
+                                <button
+                                  onClick={() => handleShareInvoiceImageCard(inv)}
+                                  className="p-1.5 bg-teal-600/20 text-teal-300 hover:bg-teal-600/30 border border-teal-500/30 rounded-lg text-[10px] font-bold flex items-center gap-1"
+                                  title="Share Bill Image Card"
+                                >
+                                  <Share2 className="w-3 h-3" />
+                                </button>
+                                <button
+                                  onClick={() => setThermalModal({ isOpen: true, invoiceId: inv.id })}
+                                  className="p-1.5 bg-blue-600/20 text-blue-300 hover:bg-blue-600/30 border border-blue-500/30 rounded-lg text-[10px] font-bold flex items-center gap-1"
+                                  title="Print Thermal Slip"
+                                >
+                                  <Printer className="w-3 h-3" />
+                                  <span className="hidden sm:inline">Slip</span>
+                                </button>
+                              </div>
                             </div>
                           </div>
                         ))}
@@ -1808,13 +1902,26 @@ export const CustomersPage = ({
                         </div>
                       </button>
 
+                      {customerInvoices.length > 0 && (
+                        <button
+                          onClick={() => handleSendWhatsApp(selectedCustomer)}
+                          className="p-3 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 rounded-xl flex items-center gap-2.5 text-left text-emerald-400 transition-all hover:scale-[1.02]"
+                        >
+                          <MessageSquare className="w-5 h-5 shrink-0" />
+                          <div>
+                            <div className="font-bold text-xs text-white">Send Latest Bill (WhatsApp)</div>
+                            <span className="text-[10px] text-slate-400">Current wholesale bill & QR</span>
+                          </div>
+                        </button>
+                      )}
+
                       <button
-                        onClick={() => handleSendWhatsApp(selectedCustomer)}
+                        onClick={() => handleSendWhatsAppStatement(selectedCustomer)}
                         className="p-3 bg-emerald-600/10 hover:bg-emerald-600/20 border border-emerald-600/30 rounded-xl flex items-center gap-2.5 text-left text-emerald-400 transition-all hover:scale-[1.02]"
                       >
                         <MessageSquare className="w-5 h-5 shrink-0" />
                         <div>
-                          <div className="font-bold text-xs text-white">Send WhatsApp Statement</div>
+                          <div className="font-bold text-xs text-white">Send Full Account Statement</div>
                           <span className="text-[10px] text-slate-400">Itemized ledger & balance summary</span>
                         </div>
                       </button>

@@ -41,7 +41,7 @@ export const LoginPage = () => {
           </p>
           <p className="text-[11px] text-slate-400 flex items-center justify-center gap-1">
             <MapPin className="w-3.5 h-3.5 text-amber-500" />
-            Near Reddies Colony, Rayachoty - 516269
+            Beside Indel Money Bank, Reddies Colony, Rayachoty - 516269
           </p>
         </div>
 
@@ -146,7 +146,7 @@ export const LoginPage = () => {
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 text-xs pt-1">
             <a
-              href="/catalogue.html"
+              href="https://rais-agencies-rct.github.io/#/products"
               target="_blank"
               rel="noopener noreferrer"
               className="text-amber-400 hover:text-amber-300 font-bold underline inline-flex items-center gap-1"
