@@ -1295,6 +1295,9 @@ class BillingService:
         settled_payment_number = None
 
         if not is_list and inv.allocations:
+            seen_payment_ids = set()
+            total_received_sum = Decimal("0.00")
+            total_past_due_cleared = Decimal("0.00")
             for alloc in inv.allocations:
                 if alloc.payment and getattr(alloc.payment, "status", "COMPLETED") not in ("CANCELLED", "VOID"):
                     if not is_list:
@@ -1308,14 +1311,25 @@ class BillingService:
                                 reference_number=alloc.payment.reference_number
                             )
                         )
-                    p_amt = alloc.payment.amount
-                    this_alloc = alloc.allocated_amount
-                    surplus = max(Decimal("0.00"), p_amt - this_alloc)
-                    if settled_received_amount is None or p_amt > settled_received_amount:
-                        settled_received_amount = p_amt
-                        settled_applied_to_previous = surplus
-                        settled_payment_method = alloc.payment.payment_method
-                        settled_payment_number = alloc.payment.payment_number
+                    pay = alloc.payment
+                    p_amt = Decimal(str(pay.amount or "0.00"))
+                    p_alloc_total = Decimal(str(pay.allocated_amount or "0.00"))
+                    this_alloc = Decimal(str(alloc.allocated_amount or "0.00"))
+                    is_prior_advance = bool(
+                        pay.payment_date and inv.invoice_date and pay.payment_date < inv.invoice_date and p_alloc_total > this_alloc
+                    )
+                    if is_prior_advance:
+                        total_received_sum += this_alloc
+                    elif pay.id not in seen_payment_ids:
+                        seen_payment_ids.add(pay.id)
+                        total_received_sum += p_amt
+                        total_past_due_cleared += max(Decimal("0.00"), p_alloc_total - this_alloc)
+                    settled_payment_method = pay.payment_method
+                    settled_payment_number = pay.payment_number
+
+            if total_received_sum > Decimal("0.00"):
+                settled_received_amount = total_received_sum
+                settled_applied_to_previous = total_past_due_cleared
 
         if not settled_payment_method:
             terms_up = (inv.payment_terms or "").upper()

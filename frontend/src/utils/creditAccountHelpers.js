@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Shared helpers for identifying walk-in Cash vs shared Cash-Credit buckets
  * (e.g. CUST-0044 'Cash account' vs CUST-0051 'CASH Account - Credit')
  * and preventing cross-party due mixing on shared walk-in credit accounts.
@@ -38,6 +38,101 @@ export const resolveInvoiceOverallDue = (invoice, customer) => {
     return parseFloat(customer.outstanding_balance);
   }
   return null;
+};
+
+/**
+ * Unified invoice settlement & ledger-math resolver used by both PNG card and WhatsApp share.
+ * Prevents multi-allocation inflation (e.g. old advance payment + today's payment) and
+ * preserves negative customer advance credits instead of turning them into fake prior dues.
+ */
+export const summarizeInvoiceSettlement = (invoice, customer) => {
+  const totalAmount = parseFloat(invoice?.total_amount || 0);
+  const discountAmount = parseFloat(invoice?.discount_amount || 0);
+  const subtotal = parseFloat(invoice?.subtotal || (totalAmount + discountAmount));
+  const outstandingAmount = parseFloat(invoice?.outstanding_amount !== undefined ? invoice.outstanding_amount : totalAmount);
+  const terms = invoice?.payment_terms || 'Cash on Delivery';
+  const status = (invoice?.status || 'ISSUED').toUpperCase();
+  const isPaid = status === 'PAID';
+
+  const overallDue = resolveInvoiceOverallDue(invoice, customer);
+  let closingBalance = (invoice?.closing_balance !== undefined && invoice?.closing_balance !== null)
+    ? parseFloat(invoice.closing_balance)
+    : overallDue;
+
+  let receivedAmount = parseFloat(invoice?.received_amount ?? 0);
+  let appliedToPrev = parseFloat(invoice?.applied_to_previous ?? 0);
+  let paymentMethod = (invoice?.payment_method || '').toUpperCase();
+
+  if (invoice?.allocations && invoice.allocations.length > 0 && !receivedAmount) {
+    let totalAlloc = 0;
+    const seenPayIds = new Set();
+    let recSum = 0;
+    invoice.allocations.forEach(a => {
+      const allocAmt = parseFloat(a.allocated_amount || 0);
+      totalAlloc += allocAmt;
+      if (!paymentMethod && a.payment_method) paymentMethod = a.payment_method.toUpperCase();
+      if (!paymentMethod && a.reference_number) {
+        paymentMethod = a.reference_number.toUpperCase().includes('UPI') ? 'UPI' : 'CASH';
+      }
+      if (a.payment?.amount) {
+        const pId = a.payment.id || a.payment_id || a.payment_number;
+        const pDate = a.payment.payment_date || a.payment_date;
+        const invDate = invoice?.invoice_date;
+        const isPriorAdvance = Boolean(pDate && invDate && pDate < invDate && parseFloat(a.payment.amount) > allocAmt);
+        if (isPriorAdvance) {
+          recSum += allocAmt;
+        } else if (!pId || !seenPayIds.has(pId)) {
+          if (pId) seenPayIds.add(pId);
+          recSum += parseFloat(a.payment.amount);
+        }
+      }
+    });
+    receivedAmount = recSum > 0 ? recSum : totalAlloc;
+  }
+
+  if (isPaid && !receivedAmount) {
+    receivedAmount = parseFloat(invoice?.paid_amount || totalAmount);
+  }
+  if (!paymentMethod) {
+    paymentMethod = (terms.toUpperCase().includes('UPI') || (invoice?.notes || '').toUpperCase().includes('UPI')) ? 'UPI' : 'CASH';
+  }
+
+  const isSettled = isPaid || receivedAmount > 0;
+  const appliedToCurrent = Math.min(totalAmount, receivedAmount > 0 ? receivedAmount : (isPaid ? totalAmount : 0));
+
+  let priorBalance = 0;
+  if (isSettled) {
+    const finalBal = (closingBalance !== null && closingBalance !== undefined) ? closingBalance : overallDue;
+    if (finalBal !== null && finalBal !== undefined) {
+      priorBalance = Math.max(0, finalBal + receivedAmount - totalAmount);
+    } else if (appliedToPrev > 0) {
+      priorBalance = appliedToPrev;
+    }
+  } else {
+    const effectiveDue = (overallDue !== null && overallDue !== undefined) ? overallDue : outstandingAmount;
+    priorBalance = Math.max(0, effectiveDue - outstandingAmount);
+  }
+
+  const advanceCredit = (closingBalance !== null && closingBalance !== undefined && closingBalance < -0.01)
+    ? Math.abs(closingBalance)
+    : 0;
+
+  return {
+    totalAmount,
+    discountAmount,
+    subtotal,
+    outstandingAmount,
+    overallDue,
+    closingBalance,
+    receivedAmount,
+    appliedToPrev,
+    paymentMethod,
+    isPaid,
+    isSettled,
+    appliedToCurrent,
+    priorBalance,
+    advanceCredit
+  };
 };
 
 /**

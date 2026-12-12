@@ -164,7 +164,10 @@ def get_printable_invoice(
     is_settled = (inv_status == 'PAID') or (received_amt > Decimal("0.00")) or (inv.paid_amount and inv.paid_amount > Decimal("0.00"))
 
     # Determine Previous Balance and Total Customer Outstanding Balance
-    if inv_status in ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE', 'PAID']:
+    if is_settled:
+        prev_balance = max(Decimal("0.00"), cust_total_due + received_amt - inv_total)
+        total_customer_due = cust_total_due
+    elif inv_status in ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE']:
         prev_balance = max(Decimal("0.00"), cust_total_due - inv_out)
         total_customer_due = cust_total_due
     else:
@@ -410,7 +413,7 @@ def get_printable_invoice(
                      f'<div class="flex justify-between pt-1"><span class="text-gray-700">Total Received / Settled:</span><span class="font-bold font-mono text-gray-900">₹{getattr(inv, "received_amount", None) or inv.paid_amount:.2f}</span></div>'
                      f'<div class="flex justify-between"><span class="text-gray-700">Applied to This Bill:</span><span class="font-bold font-mono text-emerald-700">₹{inv.paid_amount:.2f}</span></div>'
                      + (f'<div class="flex justify-between text-amber-800 font-semibold"><span>Adjusted to Past Dues / Bills:</span><span class="font-bold font-mono">₹{inv.applied_to_previous:.2f}</span></div>' if getattr(inv, 'applied_to_previous', None) and inv.applied_to_previous > 0 else '')
-                     + (f'<div class="mt-1 pt-1 border-t border-emerald-200 text-[11px] font-bold text-emerald-800">✓ ALL DUES FULLY CLEARED (Current Ledger: ₹0.00)</div>' if total_customer_due <= Decimal("0.01") else f'<div class="mt-1 pt-1 border-t border-amber-200 text-[11px] font-bold text-amber-800">Remaining Ledger Balance: ₹{total_customer_due:.2f}</div>')
+                     + (f'<div class="mt-1 pt-1 border-t border-emerald-200 text-[11px] font-bold text-emerald-800">✓ ALL DUES FULLY CLEARED (Advance Credit: ₹{abs(total_customer_due):.2f})</div>' if total_customer_due < Decimal("-0.01") else (f'<div class="mt-1 pt-1 border-t border-emerald-200 text-[11px] font-bold text-emerald-800">✓ ALL DUES FULLY CLEARED (Current Ledger: ₹0.00)</div>' if total_customer_due <= Decimal("0.01") else f'<div class="mt-1 pt-1 border-t border-amber-200 text-[11px] font-bold text-amber-800">Remaining Ledger Balance: ₹{total_customer_due:.2f}</div>'))
                      + '</div>'
                      if (inv.status == 'PAID' or (getattr(inv, 'received_amount', None) and inv.received_amount > 0)) else
                      f'''<div>
@@ -744,7 +747,8 @@ def get_invoice_image(
         pill_out = (134, 239, 172) if is_cleared else (253, 230, 138)
         draw.rectangle([(44, cur_y + 124), (416, cur_y + 158)], fill=pill_fill, outline=pill_out)
         if is_cleared:
-            draw.text((54, cur_y + 135), "ALL DUES FULLY CLEARED (Current Balance: ₹0.00)", fill=(21, 128, 61), font=f_bold)
+            adv_txt = f" (Advance Credit: ₹{abs(cust_total_due):.2f})" if cust_total_due < Decimal("-0.01") else " (Current Balance: ₹0.00)"
+            draw.text((54, cur_y + 135), f"ALL DUES FULLY CLEARED{adv_txt}", fill=(21, 128, 61), font=f_bold)
         else:
             draw.text((54, cur_y + 135), "Remaining Due for Next Settlement:", fill=(146, 64, 14), font=f_bold)
             draw_right(406, cur_y + 135, f"₹{cust_total_due:.2f}", fill=(146, 64, 14), font=f_mono)

@@ -7,7 +7,7 @@ import {
   deriveRestockSuggestion
 } from './invoiceImageGenerator.js';
 import { generatePaymentFile, downloadPaymentImage } from './paymentImageGenerator.js';
-import { resolveInvoiceOverallDue, resolvePaymentOverallDue } from './creditAccountHelpers.js';
+import { resolvePaymentOverallDue, summarizeInvoiceSettlement } from './creditAccountHelpers.js';
 import { formatDisplayTitleCase } from './receiptCanvasHelpers.js';
 
 export { formatCustomerDisplayName };
@@ -121,49 +121,19 @@ export const shareInvoiceOnWhatsApp = async ({
     customer?.customerPricingHistory || 
     invoice?.recent_purchases;
 
-  // Overall customer ledger due balance (isolated per party for shared credit buckets like CUST-0051)
-  let overallDue = resolveInvoiceOverallDue(invoice, customer);
-
+  const {
+    overallDue,
+    closingBalance,
+    receivedAmount,
+    appliedToPrev,
+    paymentMethod,
+    isPaid,
+    isSettled,
+    appliedToCurrent,
+    priorBalance: priorBal,
+    advanceCredit
+  } = summarizeInvoiceSettlement(invoice, customer);
   const status = (invoice?.status || 'ISSUED').toUpperCase();
-  const isPaid = status === 'PAID';
-
-  let receivedAmount = parseFloat(invoice?.received_amount ?? 0);
-  let appliedToPrev = parseFloat(invoice?.applied_to_previous ?? 0);
-  let paymentMethod = (invoice?.payment_method || '').toUpperCase();
-  let closingBalance = (invoice?.closing_balance !== undefined && invoice?.closing_balance !== null)
-    ? parseFloat(invoice.closing_balance)
-    : (overallDue !== null ? overallDue : null);
-
-  // Check allocations if present
-  if (invoice?.allocations && invoice.allocations.length > 0) {
-    let totalAlloc = 0;
-    invoice.allocations.forEach(a => {
-      totalAlloc += parseFloat(a.allocated_amount || 0);
-      if (!paymentMethod && a.payment_method) paymentMethod = a.payment_method.toUpperCase();
-      if (!paymentMethod && a.reference_number) {
-        paymentMethod = a.reference_number.toUpperCase().includes('UPI') ? 'UPI' : 'CASH';
-      }
-      if (a.payment?.amount && (!receivedAmount || parseFloat(a.payment.amount) > receivedAmount)) {
-        receivedAmount = parseFloat(a.payment.amount);
-      }
-    });
-    if (receivedAmount > totalAlloc && !appliedToPrev) {
-      appliedToPrev = receivedAmount - totalAlloc;
-    }
-    if (!receivedAmount) {
-      receivedAmount = totalAlloc;
-    }
-  }
-
-  if (isPaid && !receivedAmount) {
-    receivedAmount = parseFloat(invoice?.paid_amount || billAmt);
-  }
-  if (!paymentMethod) {
-    paymentMethod = (terms.toUpperCase().includes('UPI') || (invoice?.notes || '').toUpperCase().includes('UPI')) ? 'UPI' : 'CASH';
-  }
-
-  const isSettled = isPaid || receivedAmount > 0;
-  const appliedToCurrent = Math.min(billAmt, receivedAmount > 0 ? receivedAmount : (isPaid ? billAmt : 0));
 
   // Date + Short Time format (e.g., "29 Oct 2026 • 03:55 PM")
   const { fullText: invoiceDateTimeStr } = formatInvoiceDateTime(invoice?.invoice_date, invoice?.created_at);
@@ -195,12 +165,6 @@ export const shareInvoiceOnWhatsApp = async ({
   let settlementSection = '';
   if (isSettled) {
     const finalBalance = (closingBalance !== null && closingBalance !== undefined) ? closingBalance : overallDue;
-    let priorBal = 0;
-    if (finalBalance !== null && finalBalance !== undefined) {
-      priorBal = Math.max(0, finalBalance + receivedAmount - billAmt);
-    } else if (appliedToPrev > 0) {
-      priorBal = appliedToPrev;
-    }
     const totalObligation = billAmt + priorBal;
 
     const appliedToOld = Math.min(priorBal, receivedAmount);
@@ -237,7 +201,9 @@ export const shareInvoiceOnWhatsApp = async ({
       }
     }
     if (closingBalance !== null && closingBalance <= 0.01) {
-      settlementSection += `🎉 *Ledger Status:* *ALL DUES FULLY CLEARED (₹0.00)*\n`;
+      settlementSection += advanceCredit > 0.01
+        ? `🎉 *Ledger Status:* *ALL DUES CLEARED (Advance Credit: ₹${advanceCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })})*\n`
+        : `🎉 *Ledger Status:* *ALL DUES FULLY CLEARED (₹0.00)*\n`;
     } else if (closingBalance !== null && closingBalance > 0.01) {
       settlementSection += `⚠️ *Remaining Account Balance:* *₹${closingBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}*\n`;
     }

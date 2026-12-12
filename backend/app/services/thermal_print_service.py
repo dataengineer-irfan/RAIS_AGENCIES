@@ -64,15 +64,26 @@ class ThermalPrintService:
         applied_to_previous = None
         payment_method = None
         if invoice.allocations:
+            seen_pids = set()
+            total_rec = 0.0
+            total_past = 0.0
             for alloc in invoice.allocations:
-                if alloc.payment:
-                    p_amt = float(alloc.payment.amount)
-                    this_alloc = float(alloc.allocated_amount)
-                    surplus = max(0.0, p_amt - this_alloc)
-                    if received_amount is None or p_amt > received_amount:
-                        received_amount = p_amt
-                        applied_to_previous = surplus
-                        payment_method = alloc.payment.payment_method
+                if alloc.payment and getattr(alloc.payment, "status", "COMPLETED") not in ("CANCELLED", "VOID"):
+                    pay = alloc.payment
+                    p_amt = float(pay.amount or 0)
+                    p_alloc_tot = float(pay.allocated_amount or 0)
+                    this_alloc = float(alloc.allocated_amount or 0)
+                    is_prior_adv = bool(pay.payment_date and invoice.invoice_date and pay.payment_date < invoice.invoice_date and p_alloc_tot > this_alloc)
+                    if is_prior_adv:
+                        total_rec += this_alloc
+                    elif pay.id not in seen_pids:
+                        seen_pids.add(pay.id)
+                        total_rec += p_amt
+                        total_past += max(0.0, p_alloc_tot - this_alloc)
+                    payment_method = pay.payment_method
+            if total_rec > 0:
+                received_amount = total_rec
+                applied_to_previous = total_past
         if not payment_method:
             payment_method = "UPI" if "UPI" in (invoice.payment_terms or "").upper() else "CASH"
 

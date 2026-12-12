@@ -6,7 +6,7 @@
 
 import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
 import { saveOrShareBlob } from './mobileHelpers.js';
-import { resolveInvoiceOverallDue } from './creditAccountHelpers.js';
+import { summarizeInvoiceSettlement } from './creditAccountHelpers.js';
 import {
   cleanDisplayText,
   formatDisplayTitleCase,
@@ -482,51 +482,20 @@ export const generateInvoiceCanvas = ({
   const status = (invoice?.status || 'ISSUED').toUpperCase();
   const docBadgeLabel = parseFloat(invoice?.tax_amount || 0) > 0 ? 'TAX INVOICE' : 'WHOLESALE BILL';
 
-  const totalAmount = parseFloat(invoice?.total_amount || 0);
-  const discountAmount = parseFloat(invoice?.discount_amount || 0);
-  const subtotal = parseFloat(invoice?.subtotal || (totalAmount + discountAmount));
-  const outstandingAmount = parseFloat(invoice?.outstanding_amount !== undefined ? invoice.outstanding_amount : totalAmount);
-
-  let overallDue = resolveInvoiceOverallDue(invoice, customer);
-
-  const isPaid = status === 'PAID';
-  let receivedAmount = parseFloat(invoice?.received_amount ?? 0);
-  let appliedToPrev = parseFloat(invoice?.applied_to_previous ?? 0);
-  let paymentMethod = (invoice?.payment_method || '').toUpperCase();
-  let closingBalance = (invoice?.closing_balance !== undefined && invoice?.closing_balance !== null)
-    ? parseFloat(invoice.closing_balance)
-    : (overallDue !== null ? overallDue : null);
-
-  // If allocations array exists, inspect it for rich settlement data
-  if (invoice?.allocations && invoice.allocations.length > 0) {
-    let totalAlloc = 0;
-    invoice.allocations.forEach(a => {
-      totalAlloc += parseFloat(a.allocated_amount || 0);
-      if (!paymentMethod && a.payment_method) paymentMethod = a.payment_method.toUpperCase();
-      if (!paymentMethod && a.reference_number) {
-        paymentMethod = a.reference_number.toUpperCase().includes('UPI') ? 'UPI' : 'CASH';
-      }
-      if (a.payment?.amount && (!receivedAmount || parseFloat(a.payment.amount) > receivedAmount)) {
-        receivedAmount = parseFloat(a.payment.amount);
-      }
-    });
-    if (receivedAmount > totalAlloc && !appliedToPrev) {
-      appliedToPrev = receivedAmount - totalAlloc;
-    }
-    if (!receivedAmount) {
-      receivedAmount = totalAlloc;
-    }
-  }
-
-  if (isPaid && !receivedAmount) {
-    receivedAmount = parseFloat(invoice?.paid_amount || totalAmount);
-  }
-  if (!paymentMethod) {
-    paymentMethod = (terms.toUpperCase().includes('UPI') || (invoice?.notes || '').toUpperCase().includes('UPI')) ? 'UPI' : 'CASH';
-  }
-
-  const isSettled = isPaid || receivedAmount > 0;
-  const appliedToCurrent = Math.min(totalAmount, receivedAmount > 0 ? receivedAmount : (isPaid ? totalAmount : 0));
+  const {
+    totalAmount,
+    discountAmount,
+    subtotal,
+    outstandingAmount,
+    overallDue,
+    closingBalance,
+    receivedAmount,
+    paymentMethod,
+    isPaid,
+    isSettled,
+    priorBalance,
+    advanceCredit
+  } = summarizeInvoiceSettlement(invoice, customer);
 
   const { fullText: invoiceDateTimeStr } = formatInvoiceDateTime(invoice?.invoice_date, invoice?.created_at);
 
@@ -869,19 +838,7 @@ export const generateInvoiceCanvas = ({
   const leftBoxRightX = leftBoxX + upiWidth - 18; // 412px (18px clean right padding)
   const leftBoxTextX = leftBoxX + 18; // 48px (18px clean left padding)
 
-  // Derive Ledger & Settlement Waterfall figures (Option 1)
-  let priorBalance = 0;
-  if (isSettled) {
-    const finalBalance = (closingBalance !== null && closingBalance !== undefined) ? closingBalance : overallDue;
-    if (finalBalance !== null && finalBalance !== undefined) {
-      priorBalance = Math.max(0, finalBalance + receivedAmount - totalAmount);
-    } else if (appliedToPrev > 0) {
-      priorBalance = appliedToPrev;
-    }
-  } else {
-    const effectiveDue = (overallDue !== null && overallDue !== undefined) ? overallDue : outstandingAmount;
-    priorBalance = Math.max(0, effectiveDue - outstandingAmount);
-  }
+  // Derive Ledger & Settlement Waterfall figures (Option 1 — computed cleanly by summarizeInvoiceSettlement)
   const totalObligation = totalAmount + priorBalance;
 
   // Right Box: Financial Summary Card (Option 1 Unified Waterfall)
@@ -1191,7 +1148,10 @@ export const generateInvoiceCanvas = ({
       ctx.fillStyle = '#15803d';
       ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('✓ ALL DUES FULLY CLEARED (Current Balance: ₹0.00)', pillX + pillW / 2, pillY + 21);
+      const clearedMsg = advanceCredit > 0.01
+        ? `✓ ALL DUES CLEARED (Advance Credit: ₹${advanceCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })})`
+        : '✓ ALL DUES FULLY CLEARED (Current Balance: ₹0.00)';
+      ctx.fillText(clearedMsg, pillX + pillW / 2, pillY + 21);
       ctx.textAlign = 'left';
     } else {
       ctx.fillStyle = '#92400e';

@@ -56,6 +56,7 @@ export const InvoiceBuilderModal = ({
   const [dueDate, setDueDate] = useState(todayStr);
   const [invoiceDiscount, setInvoiceDiscount] = useState('0');
   const [collectedAmount, setCollectedAmount] = useState('');
+  const [collectionLockMode, setCollectionLockMode] = useState('none'); // 'none' | 'exact' | 'full_clear' | 'manual'
   const [paymentTerms, setPaymentTerms] = useState('Cash on Delivery / Immediate Settlement');
   const [notes, setNotes] = useState('');
   const [showNotes, setShowNotes] = useState(false);
@@ -122,6 +123,7 @@ export const InvoiceBuilderModal = ({
         setDueDate(invoiceToEdit.due_date || invoiceToEdit.invoice_date || getLocalDateString());
         setInvoiceDiscount(String(parseFloat(invoiceToEdit.discount_amount || 0)));
         setCollectedAmount('');
+        setCollectionLockMode('none');
         setPaymentTerms(invoiceToEdit.payment_terms || 'Cash on Delivery / Immediate Settlement');
         setNotes(invoiceToEdit.notes || '');
         if (invoiceToEdit.notes) setShowNotes(true);
@@ -147,6 +149,7 @@ export const InvoiceBuilderModal = ({
       // ─── CREATE MODE: Normal initialization ───
       // Reset financial inputs to prevent bleeding from previous invoice
       setCollectedAmount('');
+      setCollectionLockMode('none');
       setInvoiceDiscount('0');
       setMarkAsPaid(false);
       setIsSplitPayment(false);
@@ -319,6 +322,7 @@ export const InvoiceBuilderModal = ({
     setShowPreview(false);
     setInvoiceDiscount('0');
     setCollectedAmount('');
+    setCollectionLockMode('none');
     setMarkAsPaid(false);
     setNotes('');
     setShowNotes(false);
@@ -571,13 +575,26 @@ export const InvoiceBuilderModal = ({
   const billTotal = parseFloat(totals.total) || 0;
   const numCollected = parseFloat(collectedAmount) || 0;
   const isSharedCreditBucket = isCreditCashAccount(selectedCustomerObj);
-  const custLedgerDue = isSharedCreditBucket ? 0 : Math.max(0, parseFloat(selectedCustomerObj?.outstanding_balance || 0));
+  const rawCustLedgerBal = isSharedCreditBucket ? 0 : parseFloat(selectedCustomerObj?.outstanding_balance || 0);
+  const custLedgerDue = Math.max(0, rawCustLedgerBal);
   const effectivePaid = numCollected > 0 ? numCollected : (markAsPaid ? billTotal : 0);
   const billSettledAmount = Math.min(billTotal, effectivePaid);
   const surplusAmount = Math.max(0, effectivePaid - billTotal);
   const appliedToPastDues = Math.min(surplusAmount, custLedgerDue);
   const remainingBillDue = Math.max(0, billTotal - billSettledAmount);
-  const projectedLedgerDue = Math.max(0, custLedgerDue + remainingBillDue - surplusAmount);
+  const projectedLedgerDue = rawCustLedgerBal + billTotal - effectivePaid;
+
+  // Keep locked Exact / Full-Clear collectedAmount synced if user edits discount or items afterwards
+  useEffect(() => {
+    if (isEditMode || isSplitPayment) return;
+    if (collectionLockMode === 'exact') {
+      const nextVal = billTotal > 0 ? String(billTotal) : '';
+      if (collectedAmount !== nextVal) setCollectedAmount(nextVal);
+    } else if (collectionLockMode === 'full_clear') {
+      const nextVal = Math.max(0, billTotal + rawCustLedgerBal).toFixed(2);
+      if (collectedAmount !== nextVal) setCollectedAmount(nextVal);
+    }
+  }, [billTotal, rawCustLedgerBal, collectionLockMode, isSplitPayment, isEditMode]);
 
   const validateForm = () => {
     if (!customerId) {
@@ -782,8 +799,8 @@ export const InvoiceBuilderModal = ({
         const billTotalVal = parseFloat(totals.total) || 0;
         const surplusAmt = Math.max(0, effectiveAmountPaid - billTotalVal);
         const isSharedCreditCust = isCreditCashAccount(selectedCustomerObj);
-        const custLedgerDueVal = isSharedCreditCust ? 0 : Math.max(0, parseFloat(selectedCustomerObj?.outstanding_balance || 0));
-        const closingLedgerVal = Math.max(0, custLedgerDueVal + billTotalVal - effectiveAmountPaid);
+        const rawCustBalVal = isSharedCreditCust ? 0 : parseFloat(selectedCustomerObj?.outstanding_balance || 0);
+        const closingLedgerVal = rawCustBalVal + billTotalVal - effectiveAmountPaid;
         const methodVal = isSplit ? 'CASH & UPI' : ((paymentTerms || '').toUpperCase().includes('UPI') ? 'UPI' : 'CASH');
 
         const payload = {
@@ -806,13 +823,13 @@ export const InvoiceBuilderModal = ({
         if (res && (effectiveAmountPaid > 0 || willMarkAsPaid)) {
           res.received_amount = effectiveAmountPaid > 0 ? effectiveAmountPaid : billTotalVal;
           res.applied_to_invoice = Math.min(parseFloat(res.total_amount), res.received_amount);
-          res.applied_to_previous = isSharedCreditCust ? 0 : surplusAmt;
+          res.applied_to_previous = isSharedCreditCust ? 0 : Math.min(surplusAmt, Math.max(0, rawCustBalVal));
           res.payment_method = methodVal;
           const serverIsoBal = (res.customer_outstanding_balance !== undefined && res.customer_outstanding_balance !== null)
             ? parseFloat(res.customer_outstanding_balance)
             : closingLedgerVal;
-          res.closing_balance = isSharedCreditCust ? serverIsoBal : closingLedgerVal;
-          res.customer_outstanding_balance = res.closing_balance;
+          res.closing_balance = serverIsoBal;
+          res.customer_outstanding_balance = serverIsoBal;
         } else if (res) {
           // Unpaid credit invoice: ensure closing balance respects party-isolated balance for shared credit buckets
           const prevDue = isSharedCreditCust ? 0 : parseFloat(selectedCustomerObj?.outstanding_balance || 0);
@@ -2346,6 +2363,7 @@ export const InvoiceBuilderModal = ({
                           type="button"
                           onClick={() => {
                             setCollectedAmount('');
+                            setCollectionLockMode('none');
                             setMarkAsPaid(false);
                             setIsSplitPayment(false);
                             setUpiSplitAmount('');
@@ -2364,6 +2382,7 @@ export const InvoiceBuilderModal = ({
                           type="button"
                           onClick={() => {
                             setCollectedAmount(String(parseFloat(totals.total)));
+                            setCollectionLockMode('exact');
                             setMarkAsPaid(true);
                             setIsSplitPayment(false);
                             setUpiSplitAmount('');
@@ -2399,8 +2418,9 @@ export const InvoiceBuilderModal = ({
                           <button
                             type="button"
                             onClick={() => {
-                              const fullClear = (parseFloat(totals.total) + custLedgerDue).toFixed(2);
+                              const fullClear = Math.max(0, parseFloat(totals.total) + rawCustLedgerBal).toFixed(2);
                               setCollectedAmount(String(fullClear));
+                              setCollectionLockMode('full_clear');
                               setMarkAsPaid(true);
                               setIsSplitPayment(false);
                               setUpiSplitAmount('');
@@ -2509,6 +2529,7 @@ export const InvoiceBuilderModal = ({
                           onChange={(e) => {
                             const val = e.target.value;
                             setCollectedAmount(val);
+                            setCollectionLockMode(val ? 'manual' : 'none');
                             const num = parseFloat(val) || 0;
                             if (num >= parseFloat(totals.total) && parseFloat(totals.total) > 0) {
                               setMarkAsPaid(true);
@@ -2549,10 +2570,12 @@ export const InvoiceBuilderModal = ({
                         setMarkAsPaid(chk);
                         if (chk && (!collectedAmount || parseFloat(collectedAmount) < parseFloat(totals.total))) {
                           setCollectedAmount(String(parseFloat(totals.total)));
+                          setCollectionLockMode('exact');
                           setAutoCreditSwitchNotice('');
                         } else if (!chk) {
                           if (!collectedAmount || parseFloat(collectedAmount) === parseFloat(totals.total) || parseFloat(collectedAmount) === 0) {
                             setCollectedAmount('');
+                            setCollectionLockMode('none');
                             switchToCreditBucketIfWalkInCash();
                           }
                         }
