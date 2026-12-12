@@ -1233,20 +1233,15 @@ export const generateInvoiceCanvas = ({
 
   // 4b. Bold Green Quick Links Banner + Single Smart QR (UPI Pay if due > 0, else Live Photo Catalogue)
   curY += boxHeight + 12;
-  const dueForQr = isSettled
-    ? Math.max(0, closingBalance !== null ? closingBalance : 0)
-    : Math.max(0, (overallDue !== null && overallDue !== undefined) ? overallDue : outstandingAmount);
-  const qrPayload = dueForQr > 0.01
-    ? `upi://pay?pa=9347453135@ybl&pn=RAIS%20AGENCIES&am=${dueForQr.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Bill ' + invNumber)}`
-    : CATALOGUE_QR_URL;
+  const qrPayload = CATALOGUE_QR_URL;
 
   const linksBannerH = drawQuickLinksAndQrBanner(ctx, {
     curY,
     width,
     skuLabel: getDynamicSkuLabel(products),
     qrData: qrPayload,
-    qrLabel: dueForQr > 0.01 ? 'SCAN TO PAY' : 'LIVE CATALOGUE',
-    qrLabelColor: dueForQr > 0.01 ? '#b45309' : '#047857',
+    qrLabel: '1 QR • ALL-IN-1',
+    qrLabelColor: '#047857',
   });
 
   curY += linksBannerH + 12;

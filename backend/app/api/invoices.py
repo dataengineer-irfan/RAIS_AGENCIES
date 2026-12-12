@@ -234,19 +234,14 @@ def get_printable_invoice(
     except Exception:
         restock_banner = ""
 
-    # Build single smart QR code cleanly offline (UPI pay if balance due > 0, else Live Store)
+    # Build single smart All-in-1 Store QR code cleanly offline
     import base64
-    due_for_qr = Decimal("0.00") if (is_settled and total_customer_due <= Decimal("0.01")) else max(Decimal("0.00"), total_customer_due)
-    qr_target_url = (
-        f"upi://pay?pa=9347453135@ybl&pn=RAIS%20AGENCIES&am={due_for_qr:.2f}&cu=INR&tn=Bill%20{inv.invoice_number}"
-        if due_for_qr > Decimal("0.01")
-        else settings.PUBLIC_STORE_URL
-    )
-    qr_badge_label = "SCAN TO PAY (UPI)" if due_for_qr > Decimal("0.01") else "LIVE PHOTO CATALOGUE"
+    qr_target_url = settings.PUBLIC_STORE_URL
+    qr_badge_label = "1 QR • ALL-IN-1"
     qr_data_uri = ""
     try:
         import qrcode
-        qr_obj = qrcode.QRCode(version=1, box_size=3, border=1)
+        qr_obj = qrcode.QRCode(version=1, box_size=4, border=1)
         qr_obj.add_data(qr_target_url)
         qr_obj.make(fit=True)
         qr_pil = qr_obj.make_image(fill_color="#0f172a", back_color="#ffffff")
@@ -258,8 +253,8 @@ def get_printable_invoice(
 
     qr_box_html = f"""
     <div class="shrink-0 bg-white border border-emerald-300 rounded-xl p-2 text-center shadow-xs">
-        <img src="{qr_data_uri}" alt="{qr_badge_label}" class="w-20 h-20 mx-auto object-contain" />
-        <div class="text-[8px] font-black uppercase tracking-wider mt-1 {'text-amber-700' if due_for_qr > Decimal('0.01') else 'text-emerald-700'}">{qr_badge_label}</div>
+        <img src="{qr_data_uri}" alt="{qr_badge_label}" class="w-24 h-24 mx-auto object-contain" />
+        <div class="text-[8px] font-black uppercase tracking-wider mt-1 text-emerald-700">{qr_badge_label}</div>
     </div>
     """ if qr_data_uri else ""
 
@@ -817,23 +812,18 @@ def get_invoice_image(
     draw.rectangle([(30, cur_y), (width - 30, cur_y + links_h)], fill=(236, 253, 245), outline=(167, 243, 208))
     draw.text((45, cur_y + 10), "• WhatsApp Orders: 9347453135 (wa.me/919347453135)", fill=(4, 120, 87), font=f_bold)
     draw.text((45, cur_y + 30), "• Store: rais-agencies-rct.github.io/#/products", fill=(6, 95, 70), font=f_bold)
-    due_for_qr = Decimal("0.00") if (is_settled and cust_total_due <= Decimal("0.01")) else max(Decimal("0.00"), cust_total_due)
-    qr_target = (
-        f"upi://pay?pa=9347453135@ybl&pn=RAIS%20AGENCIES&am={due_for_qr:.2f}&cu=INR&tn=Bill%20{inv.invoice_number}"
-        if due_for_qr > Decimal("0.01")
-        else settings.PUBLIC_STORE_URL
-    )
-    qr_caption = "SCAN TO PAY" if due_for_qr > Decimal("0.01") else "CATALOGUE"
+    qr_target = settings.PUBLIC_STORE_URL
+    qr_caption = "1 QR • ALL-IN-1"
     draw.text((45, cur_y + 50), f"• 100+ Frozen & Packaging SKUs • Scan QR → ({qr_caption})", fill=(4, 120, 87), font=f_bold)
 
     try:
         import qrcode
-        qr = qrcode.QRCode(version=1, box_size=2, border=1)
+        qr = qrcode.QRCode(version=1, box_size=3, border=1)
         qr.add_data(qr_target)
         qr.make(fit=True)
-        qr_img = qr.make_image(fill_color="#0f172a", back_color="#ffffff").convert("RGB").resize((58, 58))
-        draw.rectangle([(width - 104, cur_y + 5), (width - 36, cur_y + 69)], fill=(255, 255, 255), outline=(110, 231, 183))
-        img.paste(qr_img, (width - 99, cur_y + 7))
+        qr_img = qr.make_image(fill_color="#0f172a", back_color="#ffffff").convert("RGB").resize((64, 64))
+        draw.rectangle([(width - 108, cur_y + 3), (width - 34, cur_y + 71)], fill=(255, 255, 255), outline=(110, 231, 183))
+        img.paste(qr_img, (width - 103, cur_y + 5))
     except Exception:
         pass
 
