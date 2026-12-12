@@ -543,7 +543,7 @@ class PaymentService:
         payment = db.query(Payment).options(
             joinedload(Payment.customer),
             joinedload(Payment.allocations).joinedload(PaymentAllocation.invoice)
-        ).filter(Payment.id == payment_id).with_for_update().first()
+        ).filter(Payment.id == payment_id).with_for_update(of=Payment).first()
         if not payment:
             raise EntityNotFoundException("Payment", payment_id)
 
