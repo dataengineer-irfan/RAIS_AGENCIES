@@ -5,7 +5,7 @@ from fastapi.encoders import jsonable_encoder
 from app.core.config import settings
 from app.core.database import engine, Base
 import app.models  # Ensures all models are registered in Base
-from app.api import auth, customers, catalogue, quotations, orders, invoices, payments, inventory, reports, audit, ai, analytics, backup, executive
+from app.api import auth, customers, catalogue, quotations, orders, invoices, payments, inventory, reports, audit, ai, analytics, backup, executive, vendors, purchases, price_intelligence, vendor_accounting
 from app.core.exceptions import RaisAppException
 
 # Safe schema initialization & migrations on startup
@@ -96,6 +96,10 @@ app.include_router(ai.router, prefix="/api")
 app.include_router(analytics.router, prefix="/api")
 app.include_router(backup.router, prefix="/api")
 app.include_router(executive.router, prefix="/api")
+app.include_router(vendors.router, prefix="/api/vendors", tags=["Vendors"])
+app.include_router(purchases.router, prefix="/api/purchases", tags=["Purchases"])
+app.include_router(price_intelligence.router, prefix="/api/price-intelligence", tags=["Price Intelligence"])
+app.include_router(vendor_accounting.router, prefix="/api/vendor-accounting", tags=["Vendor Accounting"])
 
 @app.get("/")
 def root():

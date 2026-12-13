@@ -1,0 +1,113 @@
+from decimal import Decimal
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session, joinedload
+
+from app.core.database import get_db
+from app.api.deps import get_current_user
+from app.models.catalogue import Product
+from app.models.purchase import Purchase, PurchaseItem
+from app.models.purchase_price_history import PurchasePriceHistory
+from app.models.user import User
+
+router = APIRouter()
+
+
+@router.get("/product/{product_id}")
+def get_product_price_intelligence(
+    product_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    product = db.query(Product).filter(Product.id == product_id).first()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    rows = (
+        db.query(PurchasePriceHistory)
+        .options(joinedload(PurchasePriceHistory.vendor))
+        .filter(PurchasePriceHistory.product_id == product_id)
+        .order_by(PurchasePriceHistory.effective_date.desc(), PurchasePriceHistory.created_at.desc())
+        .limit(100)
+        .all()
+    )
+
+    if not rows:
+        return {
+            "product_id": product.id,
+            "product_name": product.name,
+            "selling_price": float(product.base_price),
+            "history_count": 0,
+            "latest_rate": None,
+            "previous_rate": None,
+            "lowest_rate": None,
+            "highest_rate": None,
+            "average_rate": None,
+            "supplier_comparison": [],
+        }
+
+    rates = [Decimal(str(r.base_unit_price)) for r in rows]
+    latest = rates[0]
+    previous = rates[1] if len(rates) > 1 else None
+    lowest = min(rates)
+    highest = max(rates)
+    avg = (sum(rates) / Decimal(len(rates))).quantize(Decimal("0.01"))
+
+    by_vendor = {}
+    for r in rows:
+        if r.vendor_id not in by_vendor:
+            by_vendor[r.vendor_id] = {
+                "vendor_id": r.vendor_id,
+                "vendor_name": r.vendor.business_name if r.vendor else r.vendor_id,
+                "latest_rate": float(r.base_unit_price),
+                "effective_date": str(r.effective_date),
+            }
+
+    selling_price = Decimal(str(product.base_price or 0))
+    margin = selling_price - latest
+    margin_pct = ((margin / selling_price) * Decimal("100")).quantize(Decimal("0.01")) if selling_price > 0 else Decimal("0.00")
+
+    return {
+        "product_id": product.id,
+        "product_name": product.name,
+        "selling_price": float(selling_price),
+        "history_count": len(rows),
+        "latest_rate": float(latest),
+        "previous_rate": float(previous) if previous is not None else None,
+        "lowest_rate": float(lowest),
+        "highest_rate": float(highest),
+        "average_rate": float(avg),
+        "estimated_margin": float(margin),
+        "estimated_margin_pct": float(margin_pct),
+        "supplier_comparison": sorted(by_vendor.values(), key=lambda x: x["latest_rate"]),
+    }
+
+
+@router.get("/anomalies")
+def list_price_anomalies(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    items = (
+        db.query(PurchaseItem)
+        .options(joinedload(PurchaseItem.purchase))
+        .filter(PurchaseItem.price_anomaly_flag.is_(True))
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": it.id,
+            "purchase_id": it.purchase_id,
+            "purchase_number": it.purchase.purchase_number if it.purchase else None,
+            "product_id": it.product_id,
+            "raw_description": it.raw_description,
+            "unit_price": float(it.unit_price),
+            "override_reason": it.override_reason,
+            "status": it.purchase.status if it.purchase else None,
+        }
+        for it in items
+    ]

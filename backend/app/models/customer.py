@@ -27,9 +27,13 @@ class Customer(Base):
     pincode = Column(String(20), default="516269", nullable=False)
     
     # Commercial attributes
+    party_type = Column(String(20), default="CUSTOMER", nullable=False, index=True)  # CUSTOMER, SUPPLIER, BOTH
     gstin = Column(String(20), nullable=True, index=True)
+    payment_terms = Column(String(100), nullable=True)
+    preferred_payment_method = Column(String(50), nullable=True)
     credit_limit = Column(Numeric(12, 2), default=0.00, nullable=False)
-    opening_balance = Column(Numeric(12, 2), default=0.00, nullable=False)  # Pre-system outstanding balance
+    opening_balance = Column(Numeric(12, 2), default=0.00, nullable=False)  # Pre-system receivable balance
+    opening_payable_balance = Column(Numeric(12, 2), default=0.00, nullable=False)  # Pre-system payable balance
     status = Column(String(20), default=CustomerStatus.ACTIVE.value, nullable=False)
     notes = Column(Text, nullable=True)
     

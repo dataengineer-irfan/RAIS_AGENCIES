@@ -42,6 +42,7 @@ export const Sidebar = ({
   const menuItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'customers', label: 'Customers', icon: Users },
+    { id: 'vendors', label: 'Vendors & Purchases', icon: Users },
     { id: 'catalogue', label: 'Catalogue', icon: Package },
     { id: 'inventory', label: 'Inventory', icon: Boxes, highlight: true },
     { id: 'orders', label: 'Orders & Bookings', icon: ShoppingBag },

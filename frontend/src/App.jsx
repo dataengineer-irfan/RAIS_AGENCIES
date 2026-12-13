@@ -6,6 +6,7 @@ import { Header } from './components/Header';
 import { HomePage } from './pages/HomePage';
 import { DashboardPage } from './pages/DashboardPage';
 import { CustomersPage } from './pages/CustomersPage';
+import { VendorsPage } from './pages/VendorsPage';
 import { CataloguePage } from './pages/CataloguePage';
 import { InventoryPage } from './pages/InventoryPage';
 import { OrdersPage } from './pages/OrdersPage';
@@ -322,6 +323,8 @@ export const App = () => {
               onOpenOrderForCustomer={(cust) => handleOpenOrder(cust)}
             />
           )}
+
+          {activeTab === 'vendors' && <VendorsPage user={user} />}
 
           {activeTab === 'catalogue' && <CataloguePage key={dataRefreshKey} />}
 
