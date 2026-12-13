@@ -526,7 +526,7 @@ export const generateInvoiceCanvas = ({
   const rowHeight = 36;
   const tableHeight = tableHeaderHeight + (processedItems.length * rowHeight) + 10;
   const totalsHeight = 190;
-  const linksHeight = 96;
+  const linksHeight = 140;
   const footerHeight = 104;
   const height = headerHeight + 110 + customerBoxExtra + tableHeight + restockStripHeight + totalsHeight + linksHeight + footerHeight;
 

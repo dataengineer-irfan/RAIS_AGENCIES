@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 
 export const DEPOT_ADDRESS_LINE = 'Beside Indel Money Bank, Reddies Colony, Sundupalli Road, Rayachoty - 516269';
 export const WEBSITE_DISPLAY_URL = 'rais-agencies-rct.github.io';
-export const CATALOGUE_QR_URL = 'https://rais-agencies-rct.github.io/#/products';
+export const CATALOGUE_QR_URL = 'https://rais-agencies-rct.github.io';
 export const WHATSAPP_ORDER_URL = 'https://wa.me/919347453135';
 
 /**
@@ -129,22 +129,23 @@ export const drawCanvasQrBox = (ctx, { data, x, y, boxWidth = 74, boxHeight = 74
   }
 
   try {
-    const qr = QRCode.create(String(data || CATALOGUE_QR_URL), { errorCorrectionLevel: 'M' });
+    const qr = QRCode.create(String(data || CATALOGUE_QR_URL), { errorCorrectionLevel: 'L' });
     const modules = qr.modules;
     const count = modules.size;
-    const cell = qrSize / count;
-    const startX = x + (boxWidth - qrSize) / 2;
-    const startY = y + 4;
+    const modulePx = Math.max(1, Math.floor(qrSize / count));
+    const renderedSize = modulePx * count;
+    const startX = Math.floor(x + (boxWidth - renderedSize) / 2);
+    const startY = Math.floor(y + 5);
 
     ctx.fillStyle = '#0f172a';
     for (let r = 0; r < count; r++) {
       for (let c = 0; c < count; c++) {
         if (modules.get(r, c)) {
           ctx.fillRect(
-            Math.floor(startX + c * cell),
-            Math.floor(startY + r * cell),
-            Math.ceil(cell),
-            Math.ceil(cell)
+            startX + c * modulePx,
+            startY + r * modulePx,
+            modulePx,
+            modulePx
           );
         }
       }
@@ -157,7 +158,7 @@ export const drawCanvasQrBox = (ctx, { data, x, y, boxWidth = 74, boxHeight = 74
   }
 
   ctx.fillStyle = labelColor;
-  ctx.font = 'bold 7.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.font = 'bold 8.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(label, x + boxWidth / 2, y + boxHeight - 4);
   ctx.textAlign = 'left';
@@ -173,11 +174,11 @@ export const drawQuickLinksAndQrBanner = (
     width = 800,
     skuLabel,
     qrData,
-    qrLabel = 'LIVE CATALOGUE',
+    qrLabel = '1 QR • ALL-IN-1',
     qrLabelColor = '#047857',
   }
 ) => {
-  const bannerHeight = 84;
+  const bannerHeight = 128;
   ctx.fillStyle = '#ecfdf5';
   if (ctx.roundRect) {
     ctx.beginPath();
@@ -192,28 +193,28 @@ export const drawQuickLinksAndQrBanner = (
 
   // Left text links
   ctx.fillStyle = '#047857';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('🟢 WhatsApp Order Desk: 9347453135 (wa.me/919347453135)', 46, curY + 23);
+  ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('🟢 WhatsApp Order Desk: 9347453135 (wa.me/919347453135)', 46, curY + 34);
 
   ctx.fillStyle = '#065f46';
-  ctx.font = 'bold 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`🌐 Store: ${WEBSITE_DISPLAY_URL}/#/products`, 46, curY + 44);
+  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText(`🌐 Store: ${WEBSITE_DISPLAY_URL}/#/products`, 46, curY + 66);
 
   ctx.fillStyle = '#047857';
-  ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   const hint = qrLabel === 'SCAN TO PAY'
     ? 'Scan QR on right for instant UPI payment →'
     : 'Scan QR on right for Photo Catalogue →';
-  ctx.fillText(`📖 ${skuLabel} • ${hint}`, 46, curY + 66);
+  ctx.fillText(`📖 ${skuLabel} • ${hint}`, 46, curY + 98);
 
-  // Right single smart QR box
+  // Right single smart QR box (large integer-aligned modules for instant scan without zoom)
   drawCanvasQrBox(ctx, {
     data: qrData,
-    x: width - 30 - 82,
+    x: width - 30 - 124,
     y: curY + 5,
-    boxWidth: 74,
-    boxHeight: 74,
-    qrSize: 54,
+    boxWidth: 116,
+    boxHeight: 118,
+    qrSize: 100,
     label: qrLabel,
     labelColor: qrLabelColor,
   });

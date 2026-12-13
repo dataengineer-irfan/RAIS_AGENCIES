@@ -236,12 +236,17 @@ def get_printable_invoice(
 
     # Build single smart All-in-1 Store QR code cleanly offline
     import base64
-    qr_target_url = settings.PUBLIC_STORE_URL
+    qr_target_url = settings.PUBLIC_WEBSITE_URL
     qr_badge_label = "1 QR • ALL-IN-1"
     qr_data_uri = ""
     try:
         import qrcode
-        qr_obj = qrcode.QRCode(version=1, box_size=4, border=1)
+        qr_obj = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_L,
+            box_size=5,
+            border=2,
+        )
         qr_obj.add_data(qr_target_url)
         qr_obj.make(fit=True)
         qr_pil = qr_obj.make_image(fill_color="#0f172a", back_color="#ffffff")
@@ -253,8 +258,8 @@ def get_printable_invoice(
 
     qr_box_html = f"""
     <div class="shrink-0 bg-white border border-emerald-300 rounded-xl p-2 text-center shadow-xs">
-        <img src="{qr_data_uri}" alt="{qr_badge_label}" class="w-24 h-24 mx-auto object-contain" />
-        <div class="text-[8px] font-black uppercase tracking-wider mt-1 text-emerald-700">{qr_badge_label}</div>
+        <img src="{qr_data_uri}" alt="{qr_badge_label}" class="w-28 h-28 mx-auto object-contain" />
+        <div class="text-[9px] font-black uppercase tracking-wider mt-1 text-emerald-700">{qr_badge_label}</div>
     </div>
     """ if qr_data_uri else ""
 
@@ -812,18 +817,23 @@ def get_invoice_image(
     draw.rectangle([(30, cur_y), (width - 30, cur_y + links_h)], fill=(236, 253, 245), outline=(167, 243, 208))
     draw.text((45, cur_y + 10), "• WhatsApp Orders: 9347453135 (wa.me/919347453135)", fill=(4, 120, 87), font=f_bold)
     draw.text((45, cur_y + 30), "• Store: rais-agencies-rct.github.io/#/products", fill=(6, 95, 70), font=f_bold)
-    qr_target = settings.PUBLIC_STORE_URL
+    qr_target = settings.PUBLIC_WEBSITE_URL
     qr_caption = "1 QR • ALL-IN-1"
     draw.text((45, cur_y + 50), f"• 100+ Frozen & Packaging SKUs • Scan QR → ({qr_caption})", fill=(4, 120, 87), font=f_bold)
 
     try:
         import qrcode
-        qr = qrcode.QRCode(version=1, box_size=3, border=1)
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_L,
+            box_size=4,
+            border=2,
+        )
         qr.add_data(qr_target)
         qr.make(fit=True)
-        qr_img = qr.make_image(fill_color="#0f172a", back_color="#ffffff").convert("RGB").resize((64, 64))
-        draw.rectangle([(width - 108, cur_y + 3), (width - 34, cur_y + 71)], fill=(255, 255, 255), outline=(110, 231, 183))
-        img.paste(qr_img, (width - 103, cur_y + 5))
+        qr_img = qr.make_image(fill_color="#0f172a", back_color="#ffffff").convert("RGB").resize((66, 66))
+        draw.rectangle([(width - 108, cur_y + 2), (width - 34, cur_y + 72)], fill=(255, 255, 255), outline=(110, 231, 183))
+        img.paste(qr_img, (width - 104, cur_y + 4))
     except Exception:
         pass
 
