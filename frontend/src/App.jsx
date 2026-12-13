@@ -29,7 +29,7 @@ import { customerApi, API_BASE_URL } from './services/api';
 import { emitDataUpdated } from './utils/eventBus';
 
 export const App = () => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const [activeTab, setActiveTab] = useState('billing');
   const [dashboardSubPage, setDashboardSubPage] = useState('overview');
   const [globalSearchTerm, setGlobalSearchTerm] = useState('');
