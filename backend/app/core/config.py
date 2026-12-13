@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "https://rais-frontend.onrender.com"
     PUBLIC_WEBSITE_URL: str = "https://rais-agencies-rct.github.io"
     PUBLIC_STORE_URL: str = "https://rais-agencies-rct.github.io/#/products"
+    PUBLIC_CONNECT_URL: str = "https://rais-agencies-rct.github.io/connect.html"
 
     # AI Engine
     AI_PROVIDER: str = "semantic_engine"

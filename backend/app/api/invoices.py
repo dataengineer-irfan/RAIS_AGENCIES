@@ -236,7 +236,7 @@ def get_printable_invoice(
 
     # Build single smart All-in-1 Store QR code cleanly offline
     import base64
-    qr_target_url = settings.PUBLIC_WEBSITE_URL
+    qr_target_url = settings.PUBLIC_CONNECT_URL
     qr_badge_label = "1 QR • ALL-IN-1"
     qr_data_uri = ""
     try:
@@ -817,7 +817,7 @@ def get_invoice_image(
     draw.rectangle([(30, cur_y), (width - 30, cur_y + links_h)], fill=(236, 253, 245), outline=(167, 243, 208))
     draw.text((45, cur_y + 10), "• WhatsApp Orders: 9347453135 (wa.me/919347453135)", fill=(4, 120, 87), font=f_bold)
     draw.text((45, cur_y + 30), "• Store: rais-agencies-rct.github.io/#/products", fill=(6, 95, 70), font=f_bold)
-    qr_target = settings.PUBLIC_WEBSITE_URL
+    qr_target = settings.PUBLIC_CONNECT_URL
     qr_caption = "1 QR • ALL-IN-1"
     draw.text((45, cur_y + 50), f"• 100+ Frozen & Packaging SKUs • Scan QR → ({qr_caption})", fill=(4, 120, 87), font=f_bold)
 

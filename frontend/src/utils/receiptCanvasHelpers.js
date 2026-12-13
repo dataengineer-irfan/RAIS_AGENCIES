@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 
 export const DEPOT_ADDRESS_LINE = 'Beside Indel Money Bank, Reddies Colony, Sundupalli Road, Rayachoty - 516269';
 export const WEBSITE_DISPLAY_URL = 'rais-agencies-rct.github.io';
-export const CATALOGUE_QR_URL = 'https://rais-agencies-rct.github.io';
+export const CATALOGUE_QR_URL = 'https://rais-agencies-rct.github.io/connect.html';
 export const WHATSAPP_ORDER_URL = 'https://wa.me/919347453135';
 
 /**
