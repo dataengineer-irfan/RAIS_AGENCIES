@@ -16,6 +16,10 @@ try:
         _conn.execute(_text("ALTER TABLE products ADD COLUMN IF NOT EXISTS purchase_cost NUMERIC(12,2) NULL"))
         _conn.execute(_text("ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100) NULL"))
         _conn.execute(_text("ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS supplier_invoice_number VARCHAR(100) NULL"))
+        _conn.execute(_text("ALTER TABLE customers ADD COLUMN IF NOT EXISTS party_type VARCHAR(20) NOT NULL DEFAULT 'CUSTOMER'"))
+        _conn.execute(_text("ALTER TABLE customers ADD COLUMN IF NOT EXISTS payment_terms VARCHAR(100) NULL"))
+        _conn.execute(_text("ALTER TABLE customers ADD COLUMN IF NOT EXISTS preferred_payment_method VARCHAR(50) NULL"))
+        _conn.execute(_text("ALTER TABLE customers ADD COLUMN IF NOT EXISTS opening_payable_balance NUMERIC(12,2) NOT NULL DEFAULT 0.00"))
         _conn.commit()
 except Exception as _init_err:
     import logging
