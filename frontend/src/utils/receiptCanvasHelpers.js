@@ -71,25 +71,45 @@ export const drawRaisBrandHeaderLeft = (
     websiteUrl = WEBSITE_DISPLAY_URL,
   } = {}
 ) => {
-  // Brand Emblem Badge ("R")
-  ctx.fillStyle = accentColor;
-  if (ctx.roundRect) {
-    ctx.beginPath();
-    ctx.roundRect(30, 22, 34, 34, 7);
-    ctx.fill();
-  } else {
-    ctx.fillRect(30, 22, 34, 34);
-  }
-  ctx.fillStyle = '#0f172a';
-  ctx.font = '900 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  // Circular Navy + Gold-Crown "R RAIS" Crest Emblem
+  const cx = 50;
+  const cy = 36;
+  const r = 20;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#0b1222';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#e5b84b';
+  ctx.stroke();
+
+  // Mini Gold Crown above R
+  ctx.fillStyle = '#e5b84b';
+  ctx.beginPath();
+  ctx.moveTo(cx - 7, cy - 9);
+  ctx.lineTo(cx - 5, cy - 14);
+  ctx.lineTo(cx - 2, cy - 11);
+  ctx.lineTo(cx, cy - 15.5);
+  ctx.lineTo(cx + 2, cy - 11);
+  ctx.lineTo(cx + 5, cy - 14);
+  ctx.lineTo(cx + 7, cy - 9);
+  ctx.closePath();
+  ctx.fill();
+
+  // Serif Gold "R" and "RAIS"
   ctx.textAlign = 'center';
-  ctx.fillText('R', 47, 46);
+  ctx.font = 'bold 16px Georgia, "Times New Roman", serif';
+  ctx.fillText('R', cx, cy + 5);
+  ctx.font = 'bold 6.5px Georgia, "Times New Roman", serif';
+  ctx.fillText('RAIS', cx, cy + 14);
+  ctx.restore();
   ctx.textAlign = 'left';
 
-  // Brand Name next to emblem
+  // Brand Name next to crest
   ctx.fillStyle = accentColor;
   ctx.font = 'bold 27px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('RAIS AGENCIES', 74, 48);
+  ctx.fillText('RAIS AGENCIES', 80, 46);
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';

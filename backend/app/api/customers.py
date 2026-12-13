@@ -5,6 +5,7 @@ from typing import List, Optional
 from datetime import date
 from app.core.database import get_db
 from app.core.config import settings
+from app.core.brand import RAIS_CREST_SVG
 from app.models.user import User
 from app.schemas.customer import CustomerCreate, CustomerUpdate, CustomerResponse
 from app.schemas.reports import CustomerLedgerEntry
@@ -187,7 +188,7 @@ def get_printable_statement(
             <div class="flex justify-between items-start border-b-2 border-gray-900 pb-6">
                 <div>
                     <div class="flex items-center gap-3">
-                        <div class="w-12 h-12 bg-amber-500 rounded flex items-center justify-center font-black text-2xl text-white">R</div>
+                        {RAIS_CREST_SVG}
                         <div>
                             <h1 class="text-2xl font-black tracking-wide text-gray-900">{settings.COMPANY_NAME}</h1>
                             <p class="text-xs font-semibold uppercase tracking-widest text-amber-600">{settings.COMPANY_TAGLINE}</p>

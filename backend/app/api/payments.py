@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from app.core.database import get_db
 from app.core.config import settings
+from app.core.brand import RAIS_CREST_SVG, draw_rais_crest
 from app.models.user import User
 from app.schemas.payment import (
     PaymentCreate, PaymentUpdate, PaymentAllocationCreate, PaymentResponse, PaymentAllocationResponse
@@ -237,7 +238,7 @@ def get_printable_payment(
             <div class="flex justify-between items-start border-b-2 border-gray-900 pb-6">
                 <div>
                     <div class="flex items-center gap-3">
-                        <div class="w-12 h-12 bg-emerald-600 rounded flex items-center justify-center font-black text-2xl text-white">R</div>
+                        {RAIS_CREST_SVG}
                         <div>
                             <h1 class="text-2xl font-black tracking-wide text-gray-900">{settings.COMPANY_NAME}</h1>
                             <p class="text-xs font-semibold uppercase tracking-widest text-emerald-700">{settings.COMPANY_TAGLINE}</p>
@@ -439,9 +440,8 @@ def get_payment_image(
     draw.rectangle([(0, 0), (width, 134)], fill=(15, 23, 42))
     draw.rectangle([(0, 130), (width, 134)], fill=(16, 185, 129))
 
-    draw.rectangle([(30, 18), (62, 50)], fill=(16, 185, 129))
-    draw.text((38, 22), "R", fill=(15, 23, 42), font=f_title)
-    draw.text((70, 19), settings.COMPANY_NAME, fill=(16, 185, 129), font=f_title)
+    draw_rais_crest(draw, cx=48, cy=34, r=18, font=f_bold)
+    draw.text((74, 19), settings.COMPANY_NAME, fill=(16, 185, 129), font=f_title)
     draw.text((30, 54), settings.COMPANY_TAGLINE, fill=(148, 163, 184), font=f_sub)
     draw.text((30, 74), settings.COMPANY_ADDRESS, fill=(203, 213, 225), font=f_small)
     draw.text((30, 91), f"Accounts Desk: +91 {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY}  •  Email: {settings.COMPANY_EMAIL}", fill=(203, 213, 225), font=f_small)

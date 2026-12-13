@@ -15,6 +15,7 @@ from app.schemas.invoice import (
 from app.services.billing_service import BillingService
 from app.api.deps import get_current_user, require_operator_or_admin, require_any_authenticated, require_admin
 from app.core.config import settings
+from app.core.brand import RAIS_CREST_SVG, draw_rais_crest
 
 router = APIRouter(prefix="/invoices", tags=["Invoices / Billing"])
 
@@ -344,7 +345,7 @@ def get_printable_invoice(
             <div class="flex justify-between items-start border-b-2 border-gray-900 pb-6">
                 <div>
                     <div class="flex items-center gap-3">
-                        <div class="w-12 h-12 bg-emerald-600 rounded-xl flex items-center justify-center font-black text-2xl text-white shadow-sm border border-emerald-500">R</div>
+                        {RAIS_CREST_SVG}
                         <div>
                             <h1 class="text-2xl font-black tracking-wide text-gray-900">{settings.COMPANY_NAME}</h1>
                             <p class="text-xs font-bold uppercase tracking-widest text-amber-600">Central Frozen Food Depot • Rayachoty</p>
@@ -589,10 +590,9 @@ def get_invoice_image(
     draw.rectangle([(0, 0), (width, 134)], fill=(15, 23, 42))
     draw.rectangle([(0, 130), (width, 134)], fill=(245, 158, 11))
 
-    # Emblem [R]
-    draw.rectangle([(30, 18), (62, 50)], fill=(245, 158, 11))
-    draw.text((38, 22), "R", fill=(15, 23, 42), font=f_title)
-    draw.text((70, 19), settings.COMPANY_NAME, fill=(245, 158, 11), font=f_title)
+    # Circular Navy + Gold-Crown Crest
+    draw_rais_crest(draw, cx=48, cy=34, r=18, font=f_bold)
+    draw.text((74, 19), settings.COMPANY_NAME, fill=(245, 158, 11), font=f_title)
     draw.text((30, 54), settings.COMPANY_TAGLINE, fill=(148, 163, 184), font=f_sub)
     draw.text((30, 74), settings.COMPANY_ADDRESS, fill=(203, 213, 225), font=f_small)
     draw.text((30, 91), f"Order Desk: +91 {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY}  •  Email: {settings.COMPANY_EMAIL}", fill=(203, 213, 225), font=f_small)

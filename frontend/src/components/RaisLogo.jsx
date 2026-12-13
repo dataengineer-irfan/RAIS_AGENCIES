@@ -15,12 +15,17 @@ export const RaisLogo = ({
 
   if (hasError && showMonogramFallback) {
     return (
-      <div 
-        className={`${className} flex items-center justify-center bg-gradient-to-br from-amber-500 via-amber-600 to-amber-700 text-slate-950 font-black rounded-lg select-none shadow-inner`}
-        title={alt}
+      <svg
+        viewBox="0 0 100 100"
+        className={`${className} select-none`}
+        role="img"
+        aria-label={alt}
       >
-        <span className="text-xs sm:text-sm font-black tracking-tighter">R</span>
-      </div>
+        <circle cx="50" cy="50" r="46" fill="#0b1222" stroke="#d4a238" strokeWidth="3.5" />
+        <path d="M35 30 L39 18 L46 25 L50 15 L54 25 L61 18 L65 30 Z" fill="#e5b84b" />
+        <text x="50" y="61" textAnchor="middle" fill="#e5b84b" fontFamily="Georgia, serif" fontWeight="bold" fontSize="36">R</text>
+        <text x="50" y="81" textAnchor="middle" fill="#e5b84b" fontFamily="Georgia, serif" fontWeight="bold" fontSize="15" letterSpacing="1.5">RAIS</text>
+      </svg>
     );
   }
 
@@ -29,7 +34,7 @@ export const RaisLogo = ({
       src="/rais_logo.png"
       alt={alt}
       onError={() => setHasError(true)}
-      className={`${className} object-contain transition-opacity duration-200`}
+      className={`${className} rounded-full object-contain transition-opacity duration-200`}
       loading="eager"
     />
   );
