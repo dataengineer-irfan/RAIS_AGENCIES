@@ -84,6 +84,8 @@ class InvoiceParserService:
             raw_key = re.sub(r'\s+', ' ', (it.get("supplier_item") or "").strip().lower())
             saved_alias = alias_map.get(raw_key)
             units_per_pack = 1.0
+            pack_divisor = 1.0
+            alias_unit = None
             if saved_alias and saved_alias.product_id in prod_by_id:
                 ap = prod_by_id[saved_alias.product_id]
                 c_code = cat_map.get(ap.category_id, "VEG")
@@ -96,11 +98,18 @@ class InvoiceParserService:
                     "suggested_category_code": c_code,
                     "suggested_sku": ap.sku,
                 }
+                alias_unit = saved_alias.unit
                 if saved_alias.pack_size:
+                    m_div = re.search(r"\[(?:÷|/)(\d+(?:\.\d+)?)\]", saved_alias.pack_size)
+                    if m_div:
+                        try:
+                            pack_divisor = max(0.01, float(m_div.group(1)))
+                        except Exception:
+                            pass
                     m_up = re.search(r"\[x(\d+(?:\.\d+)?)\]", saved_alias.pack_size)
                     if m_up:
                         try:
-                            units_per_pack = max(1.0, float(m_up.group(1)))
+                            units_per_pack = max(0.01, float(m_up.group(1)))
                         except Exception:
                             pass
             else:
@@ -113,6 +122,8 @@ class InvoiceParserService:
                 "unit_description": it["unit_description"],
                 "pack_ratio": it["pack_ratio"],
                 "units_per_pack": units_per_pack,
+                "pack_divisor": pack_divisor,
+                "unit": alias_unit or ("KG" if "KG" in (it.get("unit_description") or "").upper() and it["pack_ratio"] == 1.0 else "PACKET"),
                 "packets": it["packets"],
                 "purchase_cost": it["purchase_cost"],
                 "line_total": it["line_total"],

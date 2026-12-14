@@ -14,6 +14,7 @@ class PurchaseItemCreate(BaseModel):
     pack_size: Optional[str] = None
     qty: Decimal = Field(..., gt=0)
     units_per_pack: Decimal = Field(default=Decimal("1"), gt=0)
+    pack_divisor: Optional[Decimal] = Field(default=None, gt=0)
     unit: str = "PACKET"
     unit_price: Decimal = Field(..., ge=0)
     discount: Decimal = Decimal("0.00")
@@ -75,6 +76,7 @@ class PurchaseItemResponse(BaseModel):
     pack_size: Optional[str] = None
     qty: Decimal
     units_per_pack: Decimal = Decimal("1")
+    pack_divisor: Decimal = Decimal("1")
     stock_qty: Optional[Decimal] = None
     unit: str
     unit_price: Decimal

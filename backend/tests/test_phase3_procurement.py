@@ -172,7 +172,39 @@ def test_purchase_edit_delete_stock_sync_case_conversion_and_bulk_audit(db):
         assert product.current_stock == Decimal("10.00")
         assert db.query(StockMovement).filter(StockMovement.reference_number == pur["purchase_number"]).count() == 0
 
-        # 4. Bulk Physical Stock Audit sets real shelf count cleanly in 1 transaction
+        # 4. KG-billed item converts kg -> packets cleanly using pack_divisor (62.5 kg / 2.5 kg per pkt = +25 pkts)
+        r_kg = adm_client.post(
+            "/api/purchases",
+            json={
+                "vendor_id": vendor.id,
+                "entry_mode": "STRUCTURED",
+                "supplier_invoice_no": "JE/21953/26-27",
+                "invoice_date": "2026-12-14",
+                "auto_approve": True,
+                "sync_stock": True,
+                "update_cost": True,
+                "items": [
+                    {
+                        "product_id": product.id,
+                        "raw_description": "AMUL FRENCH FRIES 6MM",
+                        "qty": "62.50",
+                        "unit": "KG",
+                        "pack_divisor": "2.5",
+                        "unit_price": "78.09",
+                        "tax_rate": "5.00",
+                    }
+                ],
+            },
+        )
+        assert r_kg.status_code == 200, r_kg.text
+        kg_body = r_kg.json()
+        assert Decimal(str(kg_body["items"][0]["stock_qty"])) == Decimal("25.00")
+        assert Decimal(str(kg_body["items"][0]["pack_divisor"])) == Decimal("2.5")
+        db.refresh(product)
+        assert product.current_stock == Decimal("35.00")
+        assert product.purchase_cost == Decimal("204.99")
+
+        # 5. Bulk Physical Stock Audit sets real shelf count cleanly in 1 transaction
         r_aud = adm_client.post(
             "/api/inventory/bulk-audit",
             json={

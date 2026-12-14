@@ -35,29 +35,49 @@ def _require_admin(user: User):
         raise HTTPException(status_code=403, detail="Admin approval required")
 
 
-def _encode_pack_size(pack_size: Optional[str], units_per_pack: Decimal) -> Optional[str]:
-    cleaned = re.sub(r"\s*\[x\d+(?:\.\d+)?\]", "", (pack_size or "")).strip()
+def _encode_pack_size(
+    pack_size: Optional[str],
+    units_per_pack: Decimal,
+    pack_divisor: Optional[Decimal] = None,
+) -> Optional[str]:
+    cleaned = re.sub(r"\s*\[(?:x|÷|/)\d+(?:\.\d+)?\]", "", (pack_size or "")).strip()
+    div_val = Decimal(str(pack_divisor)) if pack_divisor else Decimal("1")
+    if div_val > Decimal("0") and div_val != Decimal("1"):
+        d_str = str(div_val.normalize())
+        if "." in d_str:
+            d_str = d_str.rstrip("0").rstrip(".")
+        return f"{cleaned} [÷{d_str}]".strip()[:50]
+
     up = Decimal(str(units_per_pack or "1"))
-    if up > Decimal("1"):
+    if up > Decimal("0") and up != Decimal("1"):
         up_str = str(up.normalize())
         if "." in up_str:
             up_str = up_str.rstrip("0").rstrip(".")
-        suffix = f"[x{up_str}]"
-        return f"{cleaned} {suffix}".strip()[:50]
+        return f"{cleaned} [x{up_str}]".strip()[:50]
     return cleaned[:50] if cleaned else None
 
 
-def _extract_units_per_pack(pack_size: Optional[str]) -> Decimal:
+def _extract_pack_conversion(pack_size: Optional[str]) -> tuple:
+    """Returns (multiplier, divisor) so KG/NOS divide cleanly and CASE/BOX multiply cleanly."""
     if not pack_size:
-        return Decimal("1")
-    m = re.search(r"\[x(\d+(?:\.\d+)?)\]", str(pack_size))
-    if m:
+        return Decimal("1"), Decimal("1")
+    m_div = re.search(r"\[(?:÷|/)(\d+(?:\.\d+)?)\]", str(pack_size))
+    if m_div:
         try:
-            val = Decimal(m.group(1))
-            return val if val > Decimal("0") else Decimal("1")
+            d = Decimal(m_div.group(1))
+            if d > Decimal("0"):
+                return Decimal("1"), d
         except Exception:
-            return Decimal("1")
-    return Decimal("1")
+            pass
+    m_mul = re.search(r"\[x(\d+(?:\.\d+)?)\]", str(pack_size))
+    if m_mul:
+        try:
+            val = Decimal(m_mul.group(1))
+            if val > Decimal("0"):
+                return val, Decimal("1")
+        except Exception:
+            pass
+    return Decimal("1"), Decimal("1")
 
 
 def _to_purchase_response(
@@ -69,9 +89,10 @@ def _to_purchase_response(
     res = PurchaseResponse.model_validate(p, from_attributes=True)
     res.has_attachment = bool(p.attachment_name)
     for item_res in res.items:
-        up = _extract_units_per_pack(item_res.pack_size)
-        item_res.units_per_pack = up
-        item_res.stock_qty = (Decimal(str(item_res.qty)) * up).quantize(Decimal("0.01"))
+        mul, div = _extract_pack_conversion(item_res.pack_size)
+        item_res.units_per_pack = mul
+        item_res.pack_divisor = div
+        item_res.stock_qty = ((Decimal(str(item_res.qty)) * mul) / div).quantize(Decimal("0.01"))
 
     if synced_refs is not None:
         res.stock_synced = p.purchase_number in synced_refs
@@ -113,7 +134,8 @@ def _build_purchase_items(db: Session, items_in) -> tuple:
         anomaly = False
         if it.product_id:
             up = Decimal(str(getattr(it, "units_per_pack", Decimal("1")) or Decimal("1")))
-            eff_unit_rate = (Decimal(str(it.unit_price)) / up).quantize(Decimal("0.01")) if up > 0 else Decimal(str(it.unit_price))
+            div_val = Decimal(str(getattr(it, "pack_divisor", None) or Decimal("1")))
+            eff_unit_rate = ((Decimal(str(it.unit_price)) * div_val) / up).quantize(Decimal("0.01")) if up > 0 else Decimal(str(it.unit_price))
             prev_hist = (
                 db.query(PurchasePriceHistory)
                 .filter(PurchasePriceHistory.product_id == it.product_id)
@@ -128,7 +150,11 @@ def _build_purchase_items(db: Session, items_in) -> tuple:
                 product_id=it.product_id or None,
                 raw_description=it.raw_description.strip(),
                 brand=it.brand,
-                pack_size=_encode_pack_size(it.pack_size, getattr(it, "units_per_pack", Decimal("1"))),
+                pack_size=_encode_pack_size(
+                    it.pack_size,
+                    getattr(it, "units_per_pack", Decimal("1")),
+                    getattr(it, "pack_divisor", None),
+                ),
                 qty=it.qty,
                 unit=it.unit,
                 unit_price=it.unit_price,
@@ -156,11 +182,11 @@ def _apply_approval_effects(
     for it in purchase.items:
         if not it.product_id:
             continue
-        up = _extract_units_per_pack(it.pack_size)
-        stock_qty = (Decimal(str(it.qty)) * up).quantize(Decimal("0.01"))
+        mul, div = _extract_pack_conversion(it.pack_size)
+        stock_qty = ((Decimal(str(it.qty)) * mul) / div).quantize(Decimal("0.01"))
         if stock_qty <= Decimal("0.00"):
             continue
-        base_per_unit = (Decimal(str(it.unit_price)) / up).quantize(Decimal("0.01"))
+        base_per_unit = ((Decimal(str(it.unit_price)) * div) / mul).quantize(Decimal("0.01"))
         landed = (Decimal(str(it.line_total)) / stock_qty).quantize(Decimal("0.01"))
 
         db.add(
@@ -231,7 +257,11 @@ def _apply_approval_effects(
                 prev_stock = Decimal(str(prod.current_stock or "0.00"))
                 new_stock = prev_stock + stock_qty
                 prod.current_stock = new_stock
-                note_extra = f" [x{up.normalize()} units/pack]" if up > Decimal("1") else ""
+                note_extra = ""
+                if div > Decimal("1"):
+                    note_extra = f" [{it.qty} {it.unit} ÷ {div.normalize()} = {stock_qty} units]"
+                elif mul > Decimal("1"):
+                    note_extra = f" [x{mul.normalize()} units/pack]"
                 db.add(
                     StockMovement(
                         product_id=prod.id,

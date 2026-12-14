@@ -611,8 +611,8 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                                           {it.product_id && <span className="ml-1 text-[9px] text-emerald-600 dark:text-emerald-400 font-bold">SKU✓</span>}
                                           {it.price_anomaly_flag && <span className="ml-1 text-[9px] text-amber-600 font-bold">↑Hike</span>}
                                         </td>
-                                        <td className="py-1.5 px-2 text-right font-mono">{it.qty}</td>
-                                        <td className="py-1.5 px-2 text-right font-mono text-sky-600 dark:text-sky-400">+{Number(stockQty).toFixed(0)}</td>
+                                        <td className="py-1.5 px-2 text-right font-mono">{it.qty} <span className="text-[10px] text-slate-400">{it.unit || ''}</span></td>
+                                        <td className="py-1.5 px-2 text-right font-mono text-sky-600 dark:text-sky-400">+{Number(stockQty).toFixed(2).replace(/\.00$/, '')}</td>
                                         <td className="py-1.5 px-2 text-right font-mono">{formatINR(it.unit_price)}</td>
                                         <td className="py-1.5 px-2 text-right font-mono font-bold">{formatINR(it.line_total)}</td>
                                       </tr>

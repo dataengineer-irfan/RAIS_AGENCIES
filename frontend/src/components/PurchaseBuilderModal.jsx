@@ -7,12 +7,31 @@ import api, { clearApiCache } from '../services/api';
 import { emitDataUpdated } from '../utils/eventBus';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
+const inferPackFactor = (prod, rawDesc, targetUnit) => {
+  const hay = `${prod?.packaging_unit || ''} ${prod?.name || ''} ${rawDesc || ''}`;
+  const u = String(targetUnit || '').toUpperCase();
+  if (u === 'KG') {
+    const kgMatch = hay.match(/(\d+(?:\.\d+)?)\s*(?:kg|kgs|kilogram)\b/i);
+    if (kgMatch) return kgMatch[1];
+    const gMatch = hay.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams)\b/i);
+    if (gMatch) return String(parseFloat((parseFloat(gMatch[1]) / 1000).toFixed(3)));
+    return '1';
+  }
+  if (u === 'NOS') {
+    const nosMatch = hay.match(/(\d+(?:\.\d+)?)\s*(?:nos|pcs|pieces|pc)\b/i);
+    if (nosMatch) return nosMatch[1];
+    return '1';
+  }
+  return '1';
+};
+
 const EMPTY_ROW = () => ({
   product_id: '',
   raw_description: '',
   pack_size: '',
   qty: '1',
   units_per_pack: '1',
+  pack_divisor: '1',
   unit: 'PACKET',
   unit_price: '',
   discount: '0',
@@ -112,6 +131,7 @@ export const PurchaseBuilderModal = ({
             pack_size: it.pack_size || '',
             qty: String(it.qty ?? '1'),
             units_per_pack: String(it.units_per_pack ?? '1'),
+            pack_divisor: String(it.pack_divisor ?? '1'),
             unit: it.unit || 'PACKET',
             unit_price: String(it.unit_price ?? '0'),
             discount: String(it.discount ?? '0'),
@@ -201,6 +221,8 @@ export const PurchaseBuilderModal = ({
       if (Array.isArray(parsed.items) && parsed.items.length > 0) {
         const mapped = parsed.items.map((it) => {
           const pId = it.product_id || it.matched_product_id || '';
+          const matchedProd = pId ? products.find((p) => String(p.id) === String(pId)) : null;
+          const billUnit = String(it.unit || 'PACKET').toUpperCase();
           if (pId) fetchProductIntel(pId);
           return {
             product_id: pId,
@@ -208,10 +230,16 @@ export const PurchaseBuilderModal = ({
             pack_size: it.unit_description || '',
             qty: String(it.packets || it.invoiced_qty || it.quantity || 1),
             units_per_pack: String(it.units_per_pack || 1),
-            unit: 'PACKET',
+            pack_divisor: String(
+              it.pack_divisor ||
+              (billUnit === 'KG' || billUnit === 'NOS'
+                ? inferPackFactor(matchedProd, it.supplier_item || it.product_name, billUnit)
+                : 1)
+            ),
+            unit: billUnit,
             unit_price: String(it.purchase_cost || it.cost_per_packet || it.unit_price || it.rate || 0),
             discount: '0',
-            tax_rate: '0',
+            tax_rate: String(it.tax_rate ?? '0'),
             override_reason: '',
           };
         });
@@ -233,10 +261,28 @@ export const PurchaseBuilderModal = ({
         if (i !== idx) return row;
         const next = { ...row, [field]: val };
         if (field === 'product_id' && val) {
-          const prod = products.find((p) => p.id === val);
+          const prod = products.find((p) => String(p.id) === String(val));
           if (prod && !next.raw_description) next.raw_description = prod.name;
-          if (prod?.unit) next.unit = prod.unit;
+          const curUnit = String(next.unit || 'PACKET').toUpperCase();
+          if (curUnit === 'KG' || curUnit === 'NOS') {
+            next.pack_divisor = inferPackFactor(prod, next.raw_description, curUnit);
+          } else if (prod?.unit && !row.unit) {
+            next.unit = prod.unit;
+          }
           fetchProductIntel(val);
+        } else if (field === 'unit') {
+          const u = String(val || 'PACKET').toUpperCase();
+          next.unit = u;
+          const prod = next.product_id ? products.find((p) => String(p.id) === String(next.product_id)) : null;
+          if (u === 'KG' || u === 'NOS') {
+            next.pack_divisor = inferPackFactor(prod, next.raw_description, u);
+            next.units_per_pack = '1';
+          } else if (u === 'CASE' || u === 'BOX') {
+            next.pack_divisor = '1';
+          } else {
+            next.pack_divisor = '1';
+            next.units_per_pack = '1';
+          }
         }
         return next;
       })
@@ -275,18 +321,22 @@ export const PurchaseBuilderModal = ({
     try {
       const approveNow = mode === 'approve' && isAdmin;
       const submitNow = mode === 'submit';
-      const baseItems = validRows.map((r) => ({
-        product_id: r.product_id || null,
-        raw_description: r.raw_description.trim(),
-        pack_size: r.pack_size || null,
-        qty: parseFloat(r.qty),
-        units_per_pack: Math.max(0.01, parseFloat(r.units_per_pack || 1) || 1),
-        unit: r.unit || 'PACKET',
-        unit_price: parseFloat(r.unit_price || 0),
-        discount: parseFloat(r.discount || 0),
-        tax_rate: parseFloat(r.tax_rate || 0),
-        override_reason: r.override_reason?.trim() || null,
-      }));
+      const baseItems = validRows.map((r) => {
+        const billUnit = String(r.unit || 'PACKET').toUpperCase();
+        return {
+          product_id: r.product_id || null,
+          raw_description: r.raw_description.trim(),
+          pack_size: r.pack_size || null,
+          qty: parseFloat(r.qty),
+          units_per_pack: (billUnit === 'CASE' || billUnit === 'BOX') ? Math.max(0.01, parseFloat(r.units_per_pack || 1) || 1) : 1,
+          pack_divisor: (billUnit === 'KG' || billUnit === 'NOS') ? Math.max(0.01, parseFloat(r.pack_divisor || 1) || 1) : 1,
+          unit: billUnit,
+          unit_price: parseFloat(r.unit_price || 0),
+          discount: parseFloat(r.discount || 0),
+          tax_rate: parseFloat(r.tax_rate || 0),
+          override_reason: r.override_reason?.trim() || null,
+        };
+      });
 
       let res;
       if (isEditMode) {
@@ -511,11 +561,15 @@ export const PurchaseBuilderModal = ({
             {rows.map((r, idx) => {
               const intel = r.product_id ? priceCache[r.product_id] : null;
               const matchedProd = r.product_id ? products.find((p) => String(p.id) === String(r.product_id)) : null;
-              const up = Math.max(0.01, parseFloat(r.units_per_pack || 1) || 1);
+              const billUnit = String(r.unit || 'PACKET').toUpperCase();
+              const isDivisorMode = billUnit === 'KG' || billUnit === 'NOS';
+              const isCaseMode = billUnit === 'CASE' || billUnit === 'BOX';
+              const up = isCaseMode ? Math.max(0.01, parseFloat(r.units_per_pack || 1) || 1) : 1;
+              const div = isDivisorMode ? Math.max(0.01, parseFloat(r.pack_divisor || 1) || 1) : 1;
               const qtyNum = Math.max(0, parseFloat(r.qty || 0));
-              const addStockUnits = parseFloat((qtyNum * up).toFixed(2));
+              const addStockUnits = parseFloat((isDivisorMode ? (qtyNum / div) : (qtyNum * up)).toFixed(2));
               const enteredRate = parseFloat(r.unit_price || 0);
-              const effUnitCost = addStockUnits > 0 ? (computed.lineTotals[idx] / addStockUnits) : (up > 0 ? enteredRate / up : enteredRate);
+              const effUnitCost = addStockUnits > 0 ? (computed.lineTotals[idx] / addStockUnits) : (isDivisorMode ? enteredRate * div : enteredRate / up);
               const prevRate = intel?.latest_rate;
               const isHike = Boolean(prevRate && effUnitCost > prevRate);
               const hikePct = isHike ? (((effUnitCost - prevRate) / prevRate) * 100).toFixed(1) : null;
@@ -539,7 +593,7 @@ export const PurchaseBuilderModal = ({
                         ))}
                       </select>
                     </div>
-                    <div className="sm:col-span-3">
+                    <div className="sm:col-span-2">
                       <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Bill Item Name *</label>
                       <input
                         value={r.raw_description}
@@ -559,17 +613,61 @@ export const PurchaseBuilderModal = ({
                       />
                     </div>
                     <div className="sm:col-span-1">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5" title="Packets per Case/Box">Units/Case</label>
-                      <input
-                        type="number"
-                        step="1"
-                        min="1"
-                        value={r.units_per_pack}
-                        onChange={(e) => updateRow(idx, 'units_per_pack', e.target.value)}
-                        className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
-                      />
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5" title="Unit billed on supplier invoice">Bill Unit</label>
+                      <select
+                        value={billUnit}
+                        onChange={(e) => updateRow(idx, 'unit', e.target.value)}
+                        className="w-full px-1.5 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                      >
+                        <option value="PACKET">PACKET</option>
+                        <option value="KG">KG</option>
+                        <option value="CASE">CASE</option>
+                        <option value="NOS">NOS</option>
+                      </select>
                     </div>
-                    <div className="sm:col-span-2">
+                    <div className="sm:col-span-1">
+                      <label
+                        className="block text-[10px] font-bold text-slate-500 mb-0.5 truncate"
+                        title={
+                          billUnit === 'KG'
+                            ? 'Weight per packet in KG (e.g. 2.5 for 2.5kg packet)'
+                            : billUnit === 'NOS'
+                              ? 'Pieces per packet (e.g. 100 nos)'
+                              : isCaseMode
+                                ? 'Packets per Case/Box'
+                                : '1:1 Packet'
+                        }
+                      >
+                        {billUnit === 'KG' ? 'Kg / Pkt' : billUnit === 'NOS' ? 'Pcs / Pkt' : isCaseMode ? 'Pkts / Case' : 'Pack 1:1'}
+                      </label>
+                      {isDivisorMode ? (
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          value={r.pack_divisor}
+                          onChange={(e) => updateRow(idx, 'pack_divisor', e.target.value)}
+                          className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-sky-400 dark:border-sky-600 text-xs font-semibold"
+                        />
+                      ) : isCaseMode ? (
+                        <input
+                          type="number"
+                          step="1"
+                          min="1"
+                          value={r.units_per_pack}
+                          onChange={(e) => updateRow(idx, 'units_per_pack', e.target.value)}
+                          className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          disabled
+                          value="1 : 1"
+                          className="w-full px-2 py-1.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-400 text-center"
+                        />
+                      )}
+                    </div>
+                    <div className="sm:col-span-1">
                       <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Rate (₹) *</label>
                       <input
                         type="number"
@@ -578,6 +676,18 @@ export const PurchaseBuilderModal = ({
                         onChange={(e) => updateRow(idx, 'unit_price', e.target.value)}
                         placeholder="0.00"
                         className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold"
+                      />
+                    </div>
+                    <div className="sm:col-span-1">
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">GST %</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        value={r.tax_rate}
+                        onChange={(e) => updateRow(idx, 'tax_rate', e.target.value)}
+                        placeholder="0"
+                        className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
                       />
                     </div>
                     <div className="sm:col-span-1 text-right">
@@ -604,6 +714,16 @@ export const PurchaseBuilderModal = ({
                     <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-sky-700 dark:text-sky-300">
                         Stock Preview: {currStock} ➜ <strong>{(currStock + addStockUnits).toFixed(2).replace(/\.00$/, '')}</strong> (+{addStockUnits} {matchedProd.packaging_unit || 'pkts'})
+                        {isDivisorMode && div > 0 && (
+                          <span className="ml-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                            • {qtyNum} {billUnit.toLowerCase()} ÷ {div} = {addStockUnits} pkts
+                          </span>
+                        )}
+                        {isCaseMode && up > 1 && (
+                          <span className="ml-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                            • {qtyNum} cases × {up} = {addStockUnits} pkts
+                          </span>
+                        )}
                       </span>
                       <span className="font-semibold text-slate-600 dark:text-slate-300">
                         Landed/Unit: <strong>₹{effUnitCost.toFixed(2)}</strong>
