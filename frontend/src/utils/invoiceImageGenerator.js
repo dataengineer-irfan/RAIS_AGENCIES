@@ -224,6 +224,7 @@ export const deriveRestockSuggestion = (
   const isSnack = hasFries || hasMomosNuggets || /FRIES|MOMO|NUGGET|POPCORN|POPS|CHICKEN/i.test(allTxText);
   const isChicken = hasBreading || hasChickenBucket || /BREADING|MARINADE|CAJUN|CRISPY\s*CHICKEN/i.test(allTxText);
   const isWrap = hasTortilla || hasButterPaper || /TORTILLA|TORTILLAH|WRAP|SHAWARMA/i.test(allTxText);
+  const isBeverage = /MOJITO|SYRUP|CRUSH|LIME|CURACAO|BLUECUR/i.test(allTxText);
 
   // 3. Strict Negative Disqualification Function
   const isDisqualified = (candidate) => {
@@ -438,14 +439,22 @@ export const deriveRestockSuggestion = (
   // D. SHAWARMA / WRAP LADDER
   if (!candidate && isWrap) {
     if (hasTortilla) {
-      candidate = available.find(p => /BUTTER\s*PAPER|GREASEPROOF/i.test(p.name)) ||
-                  available.find(p => /MAYO/i.test(p.name));
-      if (candidate) contextNote = 'Greaseproof Wrapping Paper';
+      candidate = available.find(p => /BUTTER\s*PAPER|GREASEPROOF|TISSUE/i.test(p.name)) ||
+                  available.find(p => /MAYO/i.test(p.name)) ||
+                  available.find(p => /MOZZARELLA|CHEESE/i.test(p.name));
+      if (candidate) contextNote = /MAYO/i.test(candidate.name) ? 'Creamy Wrap Mayo in Stock' : /MOZZARELLA|CHEESE/i.test(candidate.name) ? 'Rich Melted Wrap Cheese' : 'Greaseproof Wrapping Paper';
     } else {
       candidate = available.find(p => /TORTILLA|TORTILLAH/i.test(p.name)) ||
                   available.find(p => /MAYO/i.test(p.name));
       if (candidate) contextNote = 'Fresh Tortilla Wraps in Stock';
     }
+  }
+
+  // E0. BEVERAGE / CAFE LADDER
+  if (!candidate && isBeverage) {
+    candidate = available.find(p => (/MOJITO|CURACAO|BLUECUR|CRUSH|LIME|STRAWBERRY/i.test(p.name)) && !purchasedProductIds.has(String(p.id))) ||
+                available.find(p => /CUP/i.test(p.name));
+    if (candidate) contextNote = /CUP/i.test(candidate.name) ? 'Takeaway Cups in Stock' : 'Popular Beverage Flavor';
   }
 
   // E. SNACKS / SIDES LADDER
@@ -596,12 +605,91 @@ const derivePreviousDueLabel = (invoice, customer, currentInvNumber) => {
  * using only already-loaded client catalogue & bill items (zero DB egress).
  * For regulars, prioritizes past favorites from recentPurchases (>10 days old, not on bill).
  */
+const _stableHash = (str) => {
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) {
+    h = ((h << 5) + h) ^ str.charCodeAt(i);
+  }
+  return Math.abs(h);
+};
+
+const _isSameFamilyDuplicate = (candidateName = '', candidateSku = '', txUpper = '') => {
+  const cn = candidateName.toUpperCase();
+  const cs = candidateSku.toUpperCase();
+  const hasAnyBox = /PIZZA\s*BOX|BURGER\s*BOX|CHICKEN\s*BOX|BUCKET|BOX/i.test(txUpper);
+  const isBoxCand = (/BOX|BUCKET/i.test(cn) || cs.startsWith('RAIS-BOX-') || cs.startsWith('RAIS-BKT-')) && !/BUTTER\s*PAPER|GREASEPROOF|TISSUE/i.test(cn);
+  if (hasAnyBox && isBoxCand) return true;
+  if (/TORTILLA|TORTILLAH|WRAP/i.test(txUpper) && /TORTILLA|TORTILLAH|WRAP/i.test(cn)) return true;
+  if (/FRIES|FRENCH\s*FRIES/i.test(txUpper) && /FRIES/i.test(cn)) return true;
+  if (/KETCHUP/i.test(txUpper) && /KETCHUP/i.test(cn)) return true;
+  if (/MAYO|MAYONNAISE/i.test(txUpper) && /MAYO/i.test(cn)) return true;
+  if (/MOZZARELLA|MOZEROLLA|CHEESE/i.test(txUpper) && /MOZZARELLA|MOZEROLLA/i.test(cn)) return true;
+  if (/PERI\s*PERI/i.test(txUpper) && /PERI\s*PERI/i.test(cn)) return true;
+  if (/OREGANO/i.test(txUpper) && /OREGANO/i.test(cn)) return true;
+  if (/BUTTER\s*PAPER|GREASEPROOF/i.test(txUpper) && /BUTTER\s*PAPER|GREASEPROOF/i.test(cn)) return true;
+  if (/SWEET\s*CORN|CORN/i.test(txUpper) && /CORN/i.test(cn)) return true;
+  return false;
+};
+
+const _scoreCrossSellCandidate = (candidate, txUpper, billSeed = '') => {
+  const cn = (candidate?.name || '').toUpperCase();
+  const cs = (candidate?.sku || '').toUpperCase();
+  let score = 0;
+
+  const isWrapOrCorn = /TORTILLA|TORTILLAH|WRAP|SHAWARMA|ROLL|SWEET\s*CORN/i.test(txUpper);
+  const isPizza = /PIZZA|MOZZARELLA|MOZEROLLA|OREGANO|CHILLI\s*FLAKES|PASTA\s*SAUCE/i.test(txUpper);
+  const isBurgerOrFries = /BURGER|PATTY|FRIES|NUGGET|MOMO|POPCORN|SMILES|ALOO\s*TIKKI|BREADING|MARINADE|BUCKET|FINGER/i.test(txUpper);
+  const isBeverage = /MOJITO|SYRUP|CRUSH|LIME|CURACAO|BLACKCURRANT|BLUEBERRY|STRAWBERRY/i.test(txUpper);
+
+  if (isWrapOrCorn) {
+    if (/MAYO|TANDOORI\s*MAYO|EGGLESS/i.test(cn)) score += 85;
+    if (/BUTTER\s*PAPER|GREASEPROOF|TISSUE/i.test(cn)) score += 80;
+    if (/MOZZARELLA|CHEESE\s*SLICE|CREAMY\s*CHEESE/i.test(cn)) score += 74;
+    if (/MOMO|NUGGET|CHICKEN\s*PATTY|PANEER\s*PATTY|CHICKEN\s*FINGER|POPCORN/i.test(cn)) score += 68;
+    if (/JALAPENO|OREGANO/i.test(cn)) score += 58;
+    if (/CHICKEN\s*BOX|BURGER\s*BOX/i.test(cn)) score += 52;
+  }
+  if (isPizza) {
+    if (/PIZZA\s*BOX/i.test(cn)) score += 86;
+    if (/MOZZARELLA|CHEESE/i.test(cn)) score += 82;
+    if (/PIZZA.*SAUCE|PASTA.*SAUCE/i.test(cn)) score += 78;
+    if (/OREGANO|CHILLI\s*FLAKES/i.test(cn)) score += 72;
+    if (/CORN|JALAPENO|PANEER/i.test(cn)) score += 62;
+  }
+  if (isBurgerOrFries) {
+    if (/MAYO|TANDOORI|CREAMY\s*CHEESE/i.test(cn)) score += 84;
+    if (/BURGER\s*BOX|CHICKEN\s*BOX|BUCKET/i.test(cn)) score += 78;
+    if (/PERI\s*PERI/i.test(cn)) score += 72;
+    if (/CHEESE\s*SLICE/i.test(cn)) score += 68;
+    if (/KETCHUP|BARBEQUE|BBQ/i.test(cn)) score += 64;
+    if (/MOMO|NUGGET|SMILES|SHOTZ|CHEESY\s*TRIANGLE|POPCORN/i.test(cn)) score += 56;
+  }
+  if (isBeverage) {
+    if (/CUP|STRAW/i.test(cn)) score += 88;
+    if (/MOJITO|CURACAO|LIME|BLACKCURRANT|BLUEBERRY|STRAWBERRY|CRUSH/i.test(cn)) score += 76;
+    if (/FRIES|MOMO|NUGGET|SMILES|CHEESY/i.test(cn)) score += 62;
+  }
+
+  // Slight universal staple boost for core B2B essentials (without locking into index 0 Aloo Tikki / Curacao)
+  if (/MOZZARELLA|MAYO|KETCHUP|FRIES|MOMO|NUGGET|BUTTER\s*PAPER|BOX|OREGANO|PERI\s*PERI|CORN|CHEESE/i.test(cn)) {
+    score += 24;
+  }
+  // Deprioritize slow niche syrups/spices unless customer bought beverages or spices
+  if (!isBeverage && (/MOJITO|SYRUP|CURACAO|BLUECURCO|CRUSH/i.test(cn) || cs.startsWith('RAIS-MOJ-'))) {
+    score -= 20;
+  }
+
+  const tieBreaker = _stableHash(`${billSeed}|${cs}|${cn}`) % 17;
+  return score + tieBreaker;
+};
+
 export const deriveThreeCrossSells = (
   items = [],
   products = [],
   explicitSuggestion = null,
   customerContextText = '',
-  recentPurchases = null
+  recentPurchases = null,
+  billSeed = ''
 ) => {
   let prodList = products;
   if ((!prodList || !prodList.length) && typeof window !== 'undefined') {
@@ -617,6 +705,11 @@ export const deriveThreeCrossSells = (
   const usedNames = new Set();
   const usedCategories = new Set();
 
+  const itemsUpper = (items || [])
+    .map((it) => `${it?.item_description || ''} ${it?.product_name || ''} ${it?.name || ''} ${it?.sku || ''}`)
+    .join(' ')
+    .toUpperCase();
+
   (items || []).forEach((it) => {
     if (it.product_id) usedIds.add(String(it.product_id));
     if (it.sku) usedSkus.add(String(it.sku).toUpperCase());
@@ -631,8 +724,15 @@ export const deriveThreeCrossSells = (
     if (usedIds.has(String(p.id))) return false;
     if (p.sku && usedSkus.has(String(p.sku).toUpperCase())) return false;
     if (p.name && usedNames.has(String(p.name).trim().toUpperCase())) return false;
+    if (_isSameFamilyDuplicate(p.name, p.sku, itemsUpper)) return false;
     return true;
   });
+
+  const effectiveSeed = billSeed || `${customerContextText}|${itemsUpper.slice(0, 60)}`;
+  const scoredPool = [...inStockPool]
+    .map((p) => ({ p, score: _scoreCrossSellCandidate(p, itemsUpper, effectiveSeed) }))
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.p);
 
   // 1. Prioritize regular customers' earlier favorites (> 10 days ago, not bought today)
   const tenDaysAgoMs = Date.now() - 10 * 24 * 60 * 60 * 1000;
@@ -646,7 +746,7 @@ export const deriveThreeCrossSells = (
         return isNaN(dt) || dt <= tenDaysAgoMs;
       })
       .map((rp) => {
-        const match = inStockPool.find(
+        const match = scoredPool.find(
           (p) =>
             (rp.product_id && String(p.id) === String(rp.product_id)) ||
             (rp.sku && p.sku && String(p.sku).toUpperCase() === String(rp.sku).toUpperCase()) ||
@@ -674,9 +774,9 @@ export const deriveThreeCrossSells = (
     }
   }
 
-  // 2. Include context-aware primary companion if not already added
+  // 2. Include context-aware primary companion only if it fits the bill cleanly
   const primary = deriveRestockSuggestion(items, prodList, explicitSuggestion, customerContextText, recentPurchases);
-  if (primary && picks.length < 3) {
+  if (primary && picks.length < 3 && !_isSameFamilyDuplicate(primary.name, primary.sku, itemsUpper)) {
     const pNameUp = (primary.name || '').trim().toUpperCase();
     const pSkuUp = (primary.sku || '').trim().toUpperCase();
     if (
@@ -687,6 +787,8 @@ export const deriveThreeCrossSells = (
       if (primary.id) usedIds.add(String(primary.id));
       if (pSkuUp) usedSkus.add(pSkuUp);
       if (pNameUp) usedNames.add(pNameUp);
+      const catKey = String(primary.category_id || primary.category_name || (primary.sku || '').split('-').slice(0, 2).join('-') || pNameUp);
+      usedCategories.add(catKey);
       picks.push({
         ...primary,
         packaging_unit: _sanitizeCrossSellUnit(primary),
@@ -694,14 +796,14 @@ export const deriveThreeCrossSells = (
     }
   }
 
-  // Prioritize distinct categories/families (packaging, seasoning, sauces, cheese, sides)
-  for (const p of inStockPool) {
+  // 3. Pick highest-scoring complementary items from distinct categories
+  for (const p of scoredPool) {
     if (picks.length >= 3) break;
     if (usedIds.has(String(p.id))) continue;
     if (p.sku && usedSkus.has(String(p.sku).toUpperCase())) continue;
     if (p.name && usedNames.has(String(p.name).trim().toUpperCase())) continue;
     const catKey = String(p.category_id || p.category_name || (p.sku || '').split('-').slice(0, 2).join('-') || p.id);
-    if (usedCategories.has(catKey) && inStockPool.length > 4) continue;
+    if (usedCategories.has(catKey) && scoredPool.length > 4) continue;
     usedCategories.add(catKey);
     usedIds.add(String(p.id));
     if (p.sku) usedSkus.add(String(p.sku).toUpperCase());
@@ -714,8 +816,8 @@ export const deriveThreeCrossSells = (
     });
   }
 
-  // Backfill up to 3 if distinct categories had < 3 items
-  for (const p of inStockPool) {
+  // 4. Backfill up to 3 from scoredPool if distinct categories had < 3 items
+  for (const p of scoredPool) {
     if (picks.length >= 3) break;
     if (usedIds.has(String(p.id))) continue;
     if (p.sku && usedSkus.has(String(p.sku).toUpperCase())) continue;
@@ -731,22 +833,18 @@ export const deriveThreeCrossSells = (
     });
   }
 
-  // Smarter curated in-stock staples fallback when local catalogue cache wasn't populated
-  const itemsText = (items || [])
-    .map((it) => `${it?.item_description || ''} ${it?.product_name || ''} ${it?.name || ''}`)
-    .join(' ')
-    .toUpperCase();
-  const isWrapOrPizza = /TORTILLA|WRAP|PIZZA|MOZZARELLA|CHEESE/i.test(itemsText);
+  // 5. Curated fallback when local catalogue cache wasn't populated
+  const isWrapOrPizza = /TORTILLA|WRAP|PIZZA|MOZZARELLA|CHEESE/i.test(itemsUpper);
   const curatedFallbacks = isWrapOrPizza
     ? [
+        { sku: 'RAIS-SAU-04', name: 'Delmonte Tandoori Mayo', packaging_unit: '1 KG PACKET' },
         { sku: 'RAIS-PAC-01', name: 'Butter Paper Pack', packaging_unit: '1 PACKET' },
-        { sku: 'RAIS-BRD-03', name: 'VKL Peri Peri Powder', packaging_unit: '250G PACKET' },
-        { sku: 'RAIS-BRD-04', name: 'Big Bell Oregano', packaging_unit: '1 PACKET' },
+        { sku: 'RAIS-CHS-01', name: 'Milky Mist Mozzarella Cheese', packaging_unit: '1 KG PACKET' },
       ]
     : [
         { sku: 'RAIS-BOX-02', name: 'Burger Box Printed', packaging_unit: '100 NOS' },
+        { sku: 'RAIS-SAU-04', name: 'Delmonte Tandoori Mayo', packaging_unit: '1 KG PACKET' },
         { sku: 'RAIS-BRD-03', name: 'VKL Peri Peri Powder', packaging_unit: '250G PACKET' },
-        { sku: 'RAIS-BRD-04', name: 'Big Bell Oregano', packaging_unit: '1 PACKET' },
       ];
   for (const fb of curatedFallbacks) {
     if (picks.length >= 3) break;
@@ -856,7 +954,8 @@ export const generateInvoiceCanvas = ({
         products,
         restockSuggestion || invoice?.restock_suggestion,
         bName,
-        recentPurchases || customer?.recent_purchases || customer?.customerPricingHistory || invoice?.recent_purchases
+        recentPurchases || customer?.recent_purchases || customer?.customerPricingHistory || invoice?.recent_purchases,
+        `${invNumber}|${bName}`
       )
     : [];
   const restockStripHeight = crossSells.length > 0 ? 116 : 0;
@@ -1696,13 +1795,17 @@ export const generateInvoiceBlob = async (data) => {
   try {
     const processedItems = (data?.items && data.items.length > 0) ? data.items : [];
     const prodList = data?.products || [];
+    const invNum = data?.invoice?.invoice_number || 'INV-DRAFT';
+    const buyer = resolveInvoiceBuyerInfo(data?.invoice, data?.customer);
+    const buyerName = buyer.businessName || '';
     const crossSells = data?.includeRestockSuggestion !== false
       ? deriveThreeCrossSells(
           processedItems,
           prodList,
           data?.restockSuggestion || data?.invoice?.restock_suggestion,
-          data?.customer?.business_name || '',
-          data?.recentPurchases || data?.customer?.recent_purchases || data?.customerPricingHistory || data?.invoice?.recent_purchases
+          buyerName,
+          data?.recentPurchases || data?.customer?.recent_purchases || data?.customerPricingHistory || data?.invoice?.recent_purchases,
+          `${invNum}|${buyerName}`
         )
       : [];
 
