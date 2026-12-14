@@ -42,7 +42,7 @@ const deriveNextDispatchLabel = (invoiceDate, createdAt) => {
     if (isNaN(hour)) return '';
     if (hour < 11) return 'Next dispatch: Today 11 AM • Reorder before 10:30 AM';
     if (hour < 17) return 'Next dispatch: Today 5 PM • Reorder before 4:30 PM';
-    return 'Next dispatch: Tomorrow 11 AM • Fresh cold-chain batch';
+    return 'Next dispatch: Tomorrow 11 AM • Reorder before 10:30 AM';
   } catch {
     return '';
   }
@@ -885,7 +885,7 @@ export const generateInvoiceCanvas = ({
   const boxHeight = isClearedCleanly ? 122 : 176;
   const wordsStripHeight = isClearedCleanly ? 0 : 22;
   const linksHeight = 186;
-  const footerHeight = 118;
+  const footerHeight = 132;
   const height = headerHeight + 14 + custBoxHeight + 14 + tableHeight + restockStripHeight + 14 + boxHeight + wordsStripHeight + 12 + linksHeight + 12 + footerHeight;
 
   const canvas = document.createElement('canvas');
@@ -1083,13 +1083,15 @@ export const generateInvoiceCanvas = ({
     ctx.stroke();
 
     const p = products.find(prod => prod.id === itm.product_id);
-    const name = p?.name || itm.item_description || itm.product_name || `Item ${idx + 1}`;
-    let unit = (itm.packaging_unit || p?.packaging_unit || 'PKT').trim();
-    if (/BOX|BUCKET|CONTAINER/i.test(name) || (itm.sku && itm.sku.startsWith('RAIS-BOX-')) || (p?.sku && p.sku.startsWith('RAIS-BOX-'))) {
-      if (/KG/i.test(unit)) {
-        unit = '100 NOS';
+    const rawItemName = p?.name || itm.item_description || itm.product_name || `Item ${idx + 1}`;
+    const name = formatCrossSellDisplayName(rawItemName);
+    let rawUnit = (itm.packaging_unit || p?.packaging_unit || 'PKT').trim();
+    if (/BOX|BUCKET|CONTAINER/i.test(rawItemName) || (itm.sku && itm.sku.startsWith('RAIS-BOX-')) || (p?.sku && p.sku.startsWith('RAIS-BOX-'))) {
+      if (/KG/i.test(rawUnit)) {
+        rawUnit = '100 NOS';
       }
     }
+    const unit = formatCrossSellUnit(rawUnit);
     const qty = itm.quantity || 1;
     const rate = parseFloat(itm.unit_price || 0).toFixed(2);
     const lineTot = parseFloat(itm.line_total || (qty * parseFloat(itm.unit_price || 0))).toFixed(2);
@@ -1666,7 +1668,7 @@ export const generateInvoiceCanvas = ({
     width,
     skuLabel: getDynamicSkuLabel(products),
     qrData: qrPayload,
-    qrLabel: '1 QR • ALL-IN-1',
+    qrLabel: 'SCAN ME',
     qrLabelColor: '#047857',
   });
 

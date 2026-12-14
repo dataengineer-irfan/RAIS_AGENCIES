@@ -69,6 +69,7 @@ export const formatCrossSellUnit = (unit) => {
   const raw = cleanDisplayText(unit || 'Packet');
   return raw
     .replace(/\bGRAMS?\b/gi, 'g')
+    .replace(/(\d)\s*G\b/gi, '$1g')
     .replace(/\bKG\b/gi, 'kg')
     .replace(/\bML\b/gi, 'ml')
     .replace(/\bNOS\b/gi, 'Nos')
@@ -76,6 +77,7 @@ export const formatCrossSellUnit = (unit) => {
     .replace(/\bPACKETS?\b/gi, 'Packet')
     .replace(/\bBOTTLES?\b/gi, 'Bottle')
     .replace(/\bSHEETS?\b/gi, 'Sheets')
+    .replace(/\bUNIT\b/gi, 'Unit')
     .replace(/\s+(g)\b/g, '$1');
 };
 
@@ -296,29 +298,39 @@ export const drawQuickLinksAndQrBanner = (
     { id: 'ig', label: 'Instagram' },
     { id: 'yt', label: 'YouTube' },
     { id: 'fb', label: 'Facebook' },
-    { id: 'cat', label: '100+ SKUs' },
+    { id: 'cat', label: '100+ Items' },
   ];
   channels.forEach((ch, idx) => {
     const cx = 76 + idx * 76;
     const cy = curY + 100;
     ctx.save();
     if (ch.id === 'wa') {
-      // Green WhatsApp bubble + white handset arc
+      // Official WhatsApp green disc + white speech-bubble ring with pointed tail + phone handset
       ctx.beginPath();
       ctx.arc(cx, cy, 14, 0, Math.PI * 2);
       ctx.fillStyle = '#25D366';
       ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(cx - 8, cy + 8);
-      ctx.lineTo(cx - 12, cy + 13);
-      ctx.lineTo(cx - 4, cy + 11);
-      ctx.closePath();
-      ctx.fill();
+
+      // White speech-bubble outline leaving a gap at bottom-left for the pointed tail
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.1;
       ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.arc(cx + 1, cy - 1, 6, 0.35 * Math.PI, 1.3 * Math.PI);
+      ctx.arc(cx, cy - 0.5, 9.2, 0.85 * Math.PI, 2.6 * Math.PI);
+      ctx.stroke();
+
+      // Pointed speech tail connected at bottom-left (~7:30 position)
+      ctx.beginPath();
+      ctx.moveTo(cx - 8.2, cy + 3.8);
+      ctx.lineTo(cx - 10.6, cy + 9.2);
+      ctx.lineTo(cx - 4.4, cy + 7.4);
+      ctx.stroke();
+
+      // Inner crisp handset curve
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.arc(cx + 0.8, cy - 1.2, 4.4, 0.35 * Math.PI, 1.3 * Math.PI);
       ctx.stroke();
     } else if (ch.id === 'gg') {
       // White disc + 4-color Google G arcs
@@ -438,7 +450,7 @@ export const drawThankYouFooter = (
   {
     curY,
     width = 800,
-    footerHeight = 118,
+    footerHeight = 132,
     generatedLine,
     thankYouText = 'Thank you for partnering with RAIS AGENCIES — We value your business!',
   }
@@ -474,17 +486,48 @@ export const drawThankYouFooter = (
   ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.fillText('Rayachoty Central Cold-Chain Depot • -18°C Deep-Freeze Storage • Daily Dispatch (11 AM & 5 PM)', 30, curY + 52);
 
+  // Wider Driver / Receiver Signature Lines + Dedicated Stamp Box on Right
   ctx.fillStyle = '#334155';
   ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Delivered by: ______________________     Received by: ______________________', 30, curY + 74);
+  ctx.fillText('Delivered by:', 30, curY + 82);
+  ctx.fillText('Received by:', 308, curY + 82);
+
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(98, curY + 83);
+  ctx.lineTo(294, curY + 83);
+  ctx.moveTo(376, curY + 83);
+  ctx.lineTo(568, curY + 83);
+  ctx.stroke();
+
+  // Dashed Receiver Stamp Box on right
+  ctx.save();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 3]);
+  if (ctx.roundRect) {
+    ctx.beginPath();
+    ctx.roundRect(width - 210, curY + 46, 180, 44, 6);
+    ctx.stroke();
+  } else {
+    ctx.strokeRect(width - 210, curY + 46, 180, 44);
+  }
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#64748b';
+  ctx.font = '600 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Receiver Stamp / Sign', width - 120, curY + 82);
+  ctx.restore();
+  ctx.textAlign = 'left';
 
   ctx.fillStyle = '#475569';
   ctx.font = '500 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Report damaged or thawed goods at delivery / within 2 hours.', 30, curY + 96);
+  ctx.fillText('Report damaged or thawed goods at delivery / within 2 hours.', 30, curY + 114);
 
   ctx.fillStyle = '#1e293b';
   ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText('For RAIS AGENCIES — Authorised Signatory', width - 30, curY + 96);
+  ctx.fillText('For RAIS AGENCIES — Authorised Signatory', width - 30, curY + 114);
   ctx.textAlign = 'left';
 };
