@@ -695,7 +695,7 @@ export const generateInvoiceCanvas = ({
   const isFullyClearedStamp = isPaid && (closingBalance === null || closingBalance <= 0.01);
   if (isFullyClearedStamp) {
     ctx.save();
-    ctx.translate(width - 280, 62);
+    ctx.translate(width - 296, 62);
     ctx.rotate(-0.14);
     ctx.strokeStyle = '#10b981';
     ctx.lineWidth = 2.5;
@@ -909,11 +909,11 @@ export const generateInvoiceCanvas = ({
       ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.fillText(shortTitle, cx + 10, curY + 50);
 
-      // Pack unit + In stock pill
+      // Pack unit + In stock
       const unitStr = (cs.packaging_unit || 'PACKET').trim();
       ctx.fillStyle = '#047857';
       ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText(`${unitStr} • ● In stock`, cx + 10, curY + 67);
+      ctx.fillText(`● ${unitStr}  •  In stock`, cx + 10, curY + 67);
     });
 
     curY += cardH;
