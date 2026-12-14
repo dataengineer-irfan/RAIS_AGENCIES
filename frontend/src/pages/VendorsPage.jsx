@@ -33,6 +33,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
   const [search, setSearch] = useState('');
   const [partyFilter, setPartyFilter] = useState('ALL'); // ALL | BOTH | SUPPLIER
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   // Modals
   const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
@@ -63,6 +64,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
 
   const loadCore = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const safeGet = (url) => api.get(url).catch((e) => { console.warn('Optional vendor fetch failed:', url, e?.response?.status); return { data: [] }; });
       const [vRes, pRes, payRes, cRes, rRes, aRes, oRes, prodData] = await Promise.all([
@@ -73,7 +75,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
         safeGet('/vendor-accounting/returns?limit=100'),
         safeGet('/price-intelligence/anomalies?limit=50'),
         safeGet('/price-intelligence/overview?limit=50'),
-        catalogueApi.getProducts(null, true).catch(() => []),
+        catalogueApi.listProducts({ active_only: true, limit: 200 }).catch(() => []),
       ]);
       const vList = vRes.data || [];
       setVendors(vList);
@@ -89,6 +91,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
       }
     } catch (err) {
       console.error('VendorsPage load error:', err);
+      setLoadError(err?.response?.data?.detail || err?.message || 'Failed to load vendors');
     } finally {
       setLoading(false);
     }
@@ -270,6 +273,12 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
       </div>
 
       {/* KPI Summary Cards */}
+      {loadError && (
+        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-between gap-2">
+          <span>Error loading vendors: {loadError}</span>
+          <button onClick={loadCore} className="px-2.5 py-1 rounded bg-rose-600 text-white font-bold">Retry</button>
+        </div>
+      )}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
           <div className="text-[11px] font-bold uppercase text-slate-500">Active Vendors</div>
