@@ -35,9 +35,11 @@ import {
   ArrowUpDown,
   Package,
   Tag,
-  CheckCircle2
+  CheckCircle2,
+  Download
 } from 'lucide-react';
 import { customerApi, billingApi, getLocalCachedSnapshot } from '../services/api';
+import { isWalkInCashCustomer } from '../utils/creditAccountHelpers';
 import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileHelpers';
 import { shareCustomerStatementOnWhatsApp, shareInvoiceOnWhatsApp, shareInvoiceImageFile } from '../utils/whatsappShare';
 import { StatusBadge } from '../components/StatusBadge';
@@ -130,6 +132,10 @@ export const CustomersPage = ({
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [customerInvoices, setCustomerInvoices] = useState([]);
   const [invoicesLoading, setInvoicesLoading] = useState(false);
+  const [walkinBuyers, setWalkinBuyers] = useState([]);
+  const [walkinBuyersLoading, setWalkinBuyersLoading] = useState(false);
+  const [walkinBuyerSearch, setWalkinBuyerSearch] = useState('');
+  const loadedWalkinCustRef = useRef(null);
   const [thermalModal, setThermalModal] = useState({ isOpen: false, invoiceId: null });
   const [activeInspectorTab, setActiveInspectorTab] = useState('overview'); // overview, invoices, ledger, actions
   const [copiedCode, setCopiedCode] = useState(false);
@@ -189,8 +195,11 @@ export const CustomersPage = ({
   useEffect(() => {
     loadedInvoicesCustRef.current = null;
     loadedLedgerCustRef.current = null;
+    loadedWalkinCustRef.current = null;
     setLedgerData(null);
     setCustomerInvoices([]);
+    setWalkinBuyers([]);
+    setWalkinBuyerSearch('');
     setMobileStandingExpanded(false);
   }, [selectedCustomerId]);
 
@@ -207,6 +216,10 @@ export const CustomersPage = ({
     if (activeInspectorTab === 'ledger' && loadedLedgerCustRef.current !== selectedCustomerId) {
       loadedLedgerCustRef.current = selectedCustomerId;
       loadCustomerLedger(selectedCustomerId);
+    }
+    if (activeInspectorTab === 'retail_buyers' && loadedWalkinCustRef.current !== selectedCustomerId) {
+      loadedWalkinCustRef.current = selectedCustomerId;
+      loadWalkinBuyers(selectedCustomerId);
     }
   }, [selectedCustomerId, mobileView, activeInspectorTab, isDesktopViewport]);
 
@@ -275,6 +288,52 @@ export const CustomersPage = ({
         setInvoicesLoading(false);
       }
     }
+  };
+
+  const loadWalkinBuyers = async (customerId) => {
+    if (!customerId) return;
+    setWalkinBuyersLoading(true);
+    try {
+      const list = await customerApi.listWalkinBuyers(customerId);
+      if (activeCustomerRef.current === customerId) {
+        setWalkinBuyers(Array.isArray(list) ? list : []);
+      }
+    } catch (err) {
+      console.error('Failed to load walk-in retail buyers:', err);
+      if (activeCustomerRef.current === customerId) {
+        setWalkinBuyers([]);
+      }
+    } finally {
+      if (activeCustomerRef.current === customerId) {
+        setWalkinBuyersLoading(false);
+      }
+    }
+  };
+
+  const handleExportWalkinBuyersCsv = () => {
+    if (!walkinBuyers || walkinBuyers.length === 0) return;
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+      ['Name', 'Phone', 'Address', 'Visits', 'Total_Spent_INR', 'Last_Visit_Date', 'Last_Bill'].join(','),
+      ...walkinBuyers.map((b) =>
+        [
+          esc(b.name),
+          esc(b.phone),
+          esc(b.address),
+          b.visits || 0,
+          Number(b.total_spent || 0).toFixed(2),
+          esc(b.last_visit_date),
+          esc(b.last_invoice_number),
+        ].join(',')
+      ),
+    ].join('\n');
+    const blob = new Blob([rows], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `RAIS_Cash_Retail_Buyers_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleSelectCustomer = (customer, initialTab = null) => {
@@ -1313,6 +1372,7 @@ export const CustomersPage = ({
                 {[
                   { id: 'overview', label: '360° Dossier', icon: ShieldCheck },
                   { id: 'invoices', label: `Invoices (${customerInvoices.length})`, icon: FileText },
+                  ...(isWalkInCashCustomer(selectedCustomer) ? [{ id: 'retail_buyers', label: `Retail Buyers (${walkinBuyers.length || 'DB'})`, icon: ShoppingBag }] : []),
                   { id: 'ledger', label: Array.isArray(ledgerData) ? `Ledger (${ledgerData.length})` : 'Ledger', icon: History },
                   { id: 'actions', label: 'Operations', icon: SlidersHorizontal },
                 ].map(tab => {
@@ -1628,9 +1688,9 @@ export const CustomersPage = ({
                                   {inv.invoice_date}{inv.due_date && inv.due_date !== inv.invoice_date ? ` • Due ${inv.due_date}` : ''}
                                 </span>
                               </div>
-                              {inv.notes && (
+                              {(inv.walkin_name || inv.walkin_phone || inv.notes) && (
                                 <p className="text-[11px] font-semibold text-amber-300 mt-0.5 truncate">
-                                  👤 {inv.notes}
+                                  👤 {[inv.walkin_name, inv.walkin_phone, inv.walkin_address, inv.notes].filter(Boolean).join(' • ')}
                                 </p>
                               )}
                               {Array.isArray(inv.items) && inv.items.length > 0 && (
@@ -1685,6 +1745,92 @@ export const CustomersPage = ({
                             </div>
                           </div>
                         ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ─── TAB 2B: CASH RETAIL BUYERS DIRECTORY (Walk-In DB Leads for Offers) ─── */}
+                {activeInspectorTab === 'retail_buyers' && isWalkInCashCustomer(selectedCustomer) && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="relative flex-1 min-w-[200px]">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={walkinBuyerSearch}
+                          onChange={(e) => setWalkinBuyerSearch(e.target.value)}
+                          placeholder="Search retail buyer name, phone, area..."
+                          className="w-full pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleExportWalkinBuyersCsv}
+                        disabled={walkinBuyers.length === 0}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-40 border border-emerald-500/30 text-emerald-300 text-xs font-bold"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Export Offer CSV ({walkinBuyers.length})</span>
+                      </button>
+                    </div>
+
+                    {walkinBuyersLoading ? (
+                      <div className="text-center py-8 text-xs text-slate-400">Loading walk-in retail buyers from DB...</div>
+                    ) : walkinBuyers.length === 0 ? (
+                      <div className="text-center py-8 bg-slate-950/60 border border-slate-800 rounded-xl text-xs text-slate-400">
+                        No walk-in retail customer contacts recorded yet. When billing on Cash Account, enter optional Name / Phone / Area to build your retail offer list.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {walkinBuyers
+                          .filter((b) => {
+                            if (!walkinBuyerSearch.trim()) return true;
+                            const q = walkinBuyerSearch.toLowerCase();
+                            return (
+                              (b.name || '').toLowerCase().includes(q) ||
+                              (b.phone || '').toLowerCase().includes(q) ||
+                              (b.address || '').toLowerCase().includes(q)
+                            );
+                          })
+                          .map((b) => (
+                            <div
+                              key={b.key}
+                              className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-bold text-sm text-white truncate">{b.name}</span>
+                                  {b.phone && (
+                                    <span className="text-xs font-mono text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
+                                      {b.phone}
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] font-mono text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
+                                    {b.visits} {b.visits === 1 ? 'bill' : 'bills'} • ₹{Number(b.total_spent || 0).toLocaleString('en-IN')}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                                  {b.address ? `${b.address} • ` : ''}Last visit: {b.last_visit_date || '—'} ({b.last_invoice_number})
+                                </div>
+                              </div>
+                              {b.phone && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openWhatsApp(
+                                      b.phone,
+                                      `Namaste ${b.name !== 'Walk-in Buyer' ? b.name + ' ji' : 'ji'}! Special Retail Offer from RAIS AGENCIES (Rayachoty) ❄️🍟\nCatalogue: https://rais-agencies-rct.github.io\nOrder Desk: 9347453135`
+                                    )
+                                  }
+                                  className="px-2.5 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0"
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  <span>Offer</span>
+                                </button>
+                              )}
+                            </div>
+                          ))}
                       </div>
                     )}
                   </div>

@@ -209,7 +209,7 @@ api.interceptors.response.use(
     if (['post', 'put', 'patch', 'delete'].includes(method)) {
       const reqUrl = (response.config?.url || '').replace(/^\/api/, '');
       if (reqUrl.startsWith('/invoices')) {
-        invalidateApiCacheForPrefix('/invoices', '/reports', '/analytics', '/customers/reorder-alerts');
+        invalidateApiCacheForPrefix('/invoices', '/reports', '/analytics', '/customers');
       } else if (reqUrl.startsWith('/payments')) {
         invalidateApiCacheForPrefix('/payments', '/invoices', '/reports', '/analytics', '/customers');
       } else if (reqUrl.startsWith('/catalogue')) {
@@ -314,6 +314,9 @@ export const customerApi = {
     return res.data;
   },
   getStatementPrintUrl: (id) => `${API_BASE_URL}/customers/${id}/statement/print-html`,
+  listWalkinBuyers: async (customerId) => {
+    return cachedGet(`/customers/${customerId}/walkin-buyers`);
+  },
   getReorderAlerts: async (daysThreshold = 5) => {
     try {
       const res = await cachedGet('/customers/reorder-alerts', { 

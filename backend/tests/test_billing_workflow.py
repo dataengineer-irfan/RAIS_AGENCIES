@@ -445,4 +445,57 @@ def test_shared_credit_bucket_isolates_parties_and_blocks_blind_fifo(test_db):
     assert inv_moti.outstanding_amount == Decimal("300.00")
 
 
+def test_walkin_cash_buyer_fields_and_directory(test_db):
+    """
+    Option 2 DB persistence: Verify walkin_name, walkin_phone, and walkin_address save cleanly
+    on Cash Account (CUST-0044) invoices and aggregate into the /walkin-buyers directory
+    ordered by most recent visit without creating extra Customer rows.
+    """
+    from app.api.customers import list_walkin_buyers
+
+    prod = test_db.query(Product).first()
+    cash_cust = Customer(
+        customer_code="CUST-0044",
+        business_name="Cash account",
+        contact_person="Walk-in",
+        phone="9573261696",
+        address_line1="Reddys colony, Rayachoty"
+    )
+    test_db.add(cash_cust)
+    test_db.commit()
+
+    inv1 = BillingService.create_invoice(test_db, InvoiceCreate(
+        customer_id=cash_cust.id,
+        auto_issue=True,
+        mark_as_paid=True,
+        walkin_name="Srinivas Fast Food",
+        walkin_phone="+91 98480 11223",
+        walkin_address="Madanapalle Road, Rayachoty",
+        items=[InvoiceItemCreate(product_id=prod.id, quantity=Decimal("1.00"))]
+    ))
+    inv2 = BillingService.create_invoice(test_db, InvoiceCreate(
+        customer_id=cash_cust.id,
+        auto_issue=True,
+        mark_as_paid=True,
+        walkin_name="Srinivas Fast Food",
+        walkin_phone="9848011223",
+        items=[InvoiceItemCreate(product_id=prod.id, quantity=Decimal("2.00"))]
+    ))
+
+    resp1 = BillingService.get_invoice_by_id(test_db, inv1.id)
+    assert resp1.walkin_name == "Srinivas Fast Food"
+    assert resp1.walkin_phone == "+91 98480 11223"
+    assert resp1.walkin_address == "Madanapalle Road, Rayachoty"
+
+    buyers = list_walkin_buyers(cash_cust.id, db=test_db, current_user=None)
+    assert len(buyers) == 1
+    assert buyers[0]["phone"] == "9848011223"
+    assert buyers[0]["name"] == "Srinivas Fast Food"
+    assert buyers[0]["address"] == "Madanapalle Road, Rayachoty"
+    assert buyers[0]["visits"] == 2
+    assert buyers[0]["total_spent"] == 900.0
+    assert inv2.invoice_number == buyers[0]["last_invoice_number"]
+
+
+
 

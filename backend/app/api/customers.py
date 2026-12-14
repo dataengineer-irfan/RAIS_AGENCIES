@@ -33,6 +33,71 @@ def get_inactive_reorder_alerts(
 ):
     return CustomerService.get_inactive_reorder_alerts(db, days_threshold=days_threshold)
 
+@router.get("/{customer_id}/walkin-buyers")
+def list_walkin_buyers(
+    customer_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_any_authenticated)
+):
+    """
+    Aggregates optional walk-in retail buyers captured on a Cash/Counter customer's bills
+    into a clean promotional directory without polluting the B2B Customer ledger.
+    """
+    from app.models.invoice import Invoice
+    from app.domain.enums import InvoiceStatus
+    from sqlalchemy import or_
+
+    rows = (
+        db.query(
+            Invoice.walkin_name,
+            Invoice.walkin_phone,
+            Invoice.walkin_address,
+            Invoice.total_amount,
+            Invoice.invoice_date,
+            Invoice.invoice_number,
+        )
+        .filter(
+            Invoice.customer_id == customer_id,
+            Invoice.status != InvoiceStatus.CANCELLED.value,
+            or_(Invoice.walkin_phone.isnot(None), Invoice.walkin_name.isnot(None)),
+        )
+        .order_by(Invoice.invoice_date.desc(), Invoice.created_at.desc())
+        .all()
+    )
+
+    directory = {}
+    for w_name, w_phone, w_addr, tot_amt, inv_date, inv_num in rows:
+        clean_name = (w_name or "").strip()
+        clean_phone = (w_phone or "").strip()
+        clean_addr = (w_addr or "").strip()
+        if not clean_name and not clean_phone:
+            continue
+        digits = "".join(ch for ch in clean_phone if ch.isdigit())
+        norm_phone = digits[-10:] if len(digits) >= 10 else digits
+        key = norm_phone if norm_phone else f"name:{clean_name.lower()}"
+        if key not in directory:
+            directory[key] = {
+                "key": key,
+                "name": clean_name or "Walk-in Buyer",
+                "phone": norm_phone or clean_phone,
+                "address": clean_addr,
+                "visits": 0,
+                "total_spent": 0.0,
+                "last_visit_date": inv_date.isoformat() if inv_date else "",
+                "last_invoice_number": inv_num or "",
+            }
+        entry = directory[key]
+        if entry["name"] == "Walk-in Buyer" and clean_name:
+            entry["name"] = clean_name
+        if not entry["address"] and clean_addr:
+            entry["address"] = clean_addr
+        entry["visits"] += 1
+        entry["total_spent"] = round(entry["total_spent"] + float(tot_amt or 0), 2)
+
+    result = list(directory.values())
+    result.sort(key=lambda x: (x["last_visit_date"], x["total_spent"]), reverse=True)
+    return result
+
 @router.get("/{customer_id}", response_model=CustomerResponse)
 def get_customer(
     customer_id: str,

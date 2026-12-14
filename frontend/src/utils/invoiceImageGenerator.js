@@ -6,7 +6,7 @@
 
 import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
 import { saveOrShareBlob } from './mobileHelpers.js';
-import { summarizeInvoiceSettlement } from './creditAccountHelpers.js';
+import { summarizeInvoiceSettlement, resolveInvoiceBuyerInfo } from './creditAccountHelpers.js';
 import {
   cleanDisplayText,
   formatDisplayTitleCase,
@@ -787,11 +787,12 @@ export const generateInvoiceCanvas = ({
   preloadedImagesMap = {}
 }) => {
   const invNumber = invoice?.invoice_number || 'INV-DRAFT';
-  const bName = customer?.business_name || invoice?.customer_name || 'Valued Customer';
-  const cPerson = customer?.contact_person || invoice?.customer_contact;
+  const buyer = resolveInvoiceBuyerInfo(invoice, customer);
+  const bName = buyer.businessName;
+  const cPerson = buyer.contactPerson;
   const custName = formatDisplayTitleCase(formatCustomerDisplayName(bName, cPerson));
-  const custPhone = cleanDisplayText(customer?.phone || invoice?.customer_phone || '');
-  const custAddress = cleanDisplayText(customer?.address || invoice?.customer_address || '');
+  const custPhone = cleanDisplayText(buyer.phone || '');
+  const custAddress = cleanDisplayText(buyer.address || '');
   const custCode = customer?.customer_code || invoice?.customer_code || '';
   const terms = invoice?.payment_terms || 'Cash on Delivery';
   const status = (invoice?.status || 'ISSUED').toUpperCase();
@@ -994,7 +995,8 @@ export const generateInvoiceCanvas = ({
   let subInfo = [];
   if (custCode) subInfo.push(`Code: ${custCode}`);
   if (custAddress) subInfo.push(custAddress);
-  ctx.fillText(subInfo.join('  •  ') || 'Wholesale Registered Outlet', 46, curY + 58);
+  const subFallback = buyer.isWalkInCash ? 'Cash Retail Counter Sale' : 'Wholesale Registered Outlet';
+  ctx.fillText(subInfo.join('  •  ') || subFallback, 46, curY + 58);
 
   if (invNotes) {
     ctx.fillStyle = '#92400e';

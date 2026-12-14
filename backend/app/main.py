@@ -23,6 +23,10 @@ try:
         _conn.execute(_text("ALTER TABLE purchases ADD COLUMN IF NOT EXISTS attachment_name VARCHAR(255) NULL"))
         _conn.execute(_text("ALTER TABLE purchases ADD COLUMN IF NOT EXISTS attachment_mime VARCHAR(100) NULL"))
         _conn.execute(_text("ALTER TABLE purchases ADD COLUMN IF NOT EXISTS attachment_data TEXT NULL"))
+        _conn.execute(_text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS walkin_name VARCHAR(150) NULL"))
+        _conn.execute(_text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS walkin_phone VARCHAR(30) NULL"))
+        _conn.execute(_text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS walkin_address VARCHAR(255) NULL"))
+        _conn.execute(_text("CREATE INDEX IF NOT EXISTS ix_invoices_walkin_phone ON invoices (walkin_phone)"))
         _conn.commit()
 except Exception as _init_err:
     import logging

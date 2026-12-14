@@ -298,6 +298,9 @@ class BillingService:
             outstanding_amount=calc["total_amount"],
             payment_terms=data.payment_terms or "Cash on Delivery / Immediate Settlement",
             notes=data.notes,
+            walkin_name=(data.walkin_name or "").strip() or None,
+            walkin_phone=(data.walkin_phone or "").strip() or None,
+            walkin_address=(data.walkin_address or "").strip() or None,
             qr_payload=qr_code,
             created_by_id=user_id
         )
@@ -747,6 +750,12 @@ class BillingService:
             invoice.payment_terms = data.payment_terms
         if data.notes is not None:
             invoice.notes = data.notes
+        if data.walkin_name is not None:
+            invoice.walkin_name = data.walkin_name.strip() or None
+        if data.walkin_phone is not None:
+            invoice.walkin_phone = data.walkin_phone.strip() or None
+        if data.walkin_address is not None:
+            invoice.walkin_address = data.walkin_address.strip() or None
 
         # ─── Replace line items if provided ───
         if data.items is not None:
@@ -1397,6 +1406,9 @@ class BillingService:
             closing_balance=settled_closing_balance,
             payment_terms=inv.payment_terms,
             notes=inv.notes,
+            walkin_name=getattr(inv, "walkin_name", None),
+            walkin_phone=getattr(inv, "walkin_phone", None),
+            walkin_address=getattr(inv, "walkin_address", None),
             qr_payload=inv.qr_payload,
             created_at=inv.created_at,
             updated_at=inv.updated_at,
@@ -1454,6 +1466,8 @@ class BillingService:
             query = query.join(Customer).filter(
                 or_(
                     Invoice.invoice_number.ilike(pattern),
+                    Invoice.walkin_name.ilike(pattern),
+                    Invoice.walkin_phone.ilike(pattern),
                     Customer.business_name.ilike(pattern),
                     Customer.customer_code.ilike(pattern)
                 )

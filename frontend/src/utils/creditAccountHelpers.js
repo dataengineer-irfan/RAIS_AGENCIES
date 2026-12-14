@@ -12,9 +12,54 @@ export const isCreditCashAccount = (custOrInv) => {
   return code === 'CUST-0051' || (/cash/i.test(bName) && (/credit/i.test(bName) || /credit/i.test(cPerson)));
 };
 
-export const isWalkInCashCustomer = (cust) => {
-  if (!cust || isCreditCashAccount(cust)) return false;
-  return cust.customer_code === 'CUST-0044' || /cash/i.test(cust.business_name || '');
+export const isWalkInCashCustomer = (custOrInv) => {
+  if (!custOrInv || isCreditCashAccount(custOrInv)) return false;
+  const code = (custOrInv.customer_code || '').toUpperCase().trim();
+  const bName = custOrInv.business_name || custOrInv.customer_name || '';
+  return code === 'CUST-0044' || /cash/i.test(bName);
+};
+
+/**
+ * Resolves clean buyer name, phone, and 1-line address for receipts and WhatsApp share.
+ * For Cash Account (CUST-0044), prioritizes optional walk-in buyer details over RAIS's
+ * own counter account phone/address so walk-in bills never print RAIS's own info as the buyer.
+ */
+export const resolveInvoiceBuyerInfo = (invoice, customer) => {
+  const walkinName = (invoice?.walkin_name || '').trim();
+  const walkinPhone = (invoice?.walkin_phone || '').trim();
+  const walkinAddress = (invoice?.walkin_address || '').trim();
+  const isWalkInCash = isWalkInCashCustomer(customer) || isWalkInCashCustomer(invoice);
+
+  if (walkinName || walkinPhone || walkinAddress) {
+    return {
+      isWalkInCash: true,
+      hasWalkInDetails: true,
+      businessName: walkinName || 'Walk-in Cash Customer',
+      contactPerson: '',
+      phone: walkinPhone,
+      address: walkinAddress,
+    };
+  }
+
+  if (isWalkInCash) {
+    return {
+      isWalkInCash: true,
+      hasWalkInDetails: false,
+      businessName: 'Walk-in Cash Customer',
+      contactPerson: '',
+      phone: '',
+      address: '',
+    };
+  }
+
+  return {
+    isWalkInCash: false,
+    hasWalkInDetails: false,
+    businessName: customer?.business_name || invoice?.customer_name || 'Valued Customer',
+    contactPerson: customer?.contact_person || invoice?.customer_contact || '',
+    phone: customer?.phone || invoice?.customer_phone || '',
+    address: customer?.address || invoice?.customer_address || '',
+  };
 };
 
 export const findCreditCashAccount = (customers = []) => {

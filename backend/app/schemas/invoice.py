@@ -42,6 +42,9 @@ class InvoiceCreate(BaseModel):
     discount_amount: Decimal = Field(Decimal("0.00"), ge=Decimal("0.00"), description="Invoice-level discount cannot be negative")
     payment_terms: Optional[str] = "Cash on Delivery / Immediate Settlement"
     notes: Optional[str] = None
+    walkin_name: Optional[str] = Field(None, max_length=150)
+    walkin_phone: Optional[str] = Field(None, max_length=30)
+    walkin_address: Optional[str] = Field(None, max_length=255)
     auto_issue: bool = False # If True, mark as ISSUED immediately
     mark_as_paid: Optional[bool] = False # If True, atomically record cash settlement into cash/UPI register
     amount_paid: Optional[Decimal] = Field(None, ge=Decimal("0.00"), description="Optional counter amount paid now during billing")
@@ -57,6 +60,9 @@ class InvoiceUpdate(BaseModel):
     discount_amount: Optional[Decimal] = Field(None, ge=Decimal("0.00"))
     payment_terms: Optional[str] = None
     notes: Optional[str] = None
+    walkin_name: Optional[str] = Field(None, max_length=150)
+    walkin_phone: Optional[str] = Field(None, max_length=30)
+    walkin_address: Optional[str] = Field(None, max_length=255)
     items: Optional[List[InvoiceItemCreate]] = Field(None, min_length=1, description="If provided, replaces all line items and cannot be empty list")
 
 class InvoiceStatusUpdate(BaseModel):
@@ -102,6 +108,9 @@ class InvoiceResponse(BaseModel):
     closing_balance: Optional[Decimal] = None               # Final ledger balance after settlement
     payment_terms: Optional[str] = None
     notes: Optional[str] = None
+    walkin_name: Optional[str] = None
+    walkin_phone: Optional[str] = None
+    walkin_address: Optional[str] = None
     qr_payload: Optional[str] = None
     idempotency_key: Optional[str] = None
     created_at: datetime

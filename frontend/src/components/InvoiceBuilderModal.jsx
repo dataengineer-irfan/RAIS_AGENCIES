@@ -60,6 +60,10 @@ export const InvoiceBuilderModal = ({
   const [paymentTerms, setPaymentTerms] = useState('Cash on Delivery / Immediate Settlement');
   const [notes, setNotes] = useState('');
   const [showNotes, setShowNotes] = useState(false);
+  const [walkinName, setWalkinName] = useState('');
+  const [walkinPhone, setWalkinPhone] = useState('');
+  const [walkinAddress, setWalkinAddress] = useState('');
+  const [walkinBuyers, setWalkinBuyers] = useState([]);
   const [autoCreditSwitchNotice, setAutoCreditSwitchNotice] = useState('');
   const [autoIssue, setAutoIssue] = useState(true);
   const [markAsPaid, setMarkAsPaid] = useState(false);
@@ -86,6 +90,12 @@ export const InvoiceBuilderModal = ({
           console.error('Failed to load customer pricing history', err);
           setCustomerPricingHistory({});
         });
+      const selCust = customers.find(c => c.id === customerId);
+      if (isWalkInCashCustomer(selCust)) {
+        customerApi.listWalkinBuyers(customerId)
+          .then(list => setWalkinBuyers(Array.isArray(list) ? list : []))
+          .catch(() => setWalkinBuyers([]));
+      }
     } else {
       setCustomerPricingHistory({});
     }
@@ -127,6 +137,9 @@ export const InvoiceBuilderModal = ({
         setPaymentTerms(invoiceToEdit.payment_terms || 'Cash on Delivery / Immediate Settlement');
         setNotes(invoiceToEdit.notes || '');
         if (invoiceToEdit.notes) setShowNotes(true);
+        setWalkinName(invoiceToEdit.walkin_name || '');
+        setWalkinPhone(invoiceToEdit.walkin_phone || '');
+        setWalkinAddress(invoiceToEdit.walkin_address || '');
 
         // Map existing invoice items → editable line items
         if (invoiceToEdit.items && invoiceToEdit.items.length > 0) {
@@ -157,6 +170,9 @@ export const InvoiceBuilderModal = ({
       setCashSplitAmount('');
       setNotes('');
       setShowNotes(false);
+      setWalkinName('');
+      setWalkinPhone('');
+      setWalkinAddress('');
       setAutoCreditSwitchNotice('');
       const curToday = getLocalDateString();
       setInvoiceDate(curToday);
@@ -759,6 +775,7 @@ export const InvoiceBuilderModal = ({
       if (isEditMode) {
         // ─── EDIT BILL MODE ───
         if (!invoiceToEdit?.id) throw new Error('Missing invoice ID for edit.');
+        const isCashWalkinSelected = isWalkInCashCustomer(selectedCustomerObj);
         const editPayload = {
           customer_id: customerId,
           invoice_date: invoiceDate,
@@ -766,6 +783,9 @@ export const InvoiceBuilderModal = ({
           discount_amount: parseFloat(invoiceDiscount) || 0,
           payment_terms: paymentTerms,
           notes: notes.trim() || null,
+          walkin_name: isCashWalkinSelected ? (walkinName.trim() || null) : null,
+          walkin_phone: isCashWalkinSelected ? (walkinPhone.trim() || null) : null,
+          walkin_address: isCashWalkinSelected ? (walkinAddress.trim() || null) : null,
           items: itemsPayload
         };
         res = await billingApi.updateInvoice(invoiceToEdit.id, editPayload);
@@ -803,6 +823,7 @@ export const InvoiceBuilderModal = ({
         const closingLedgerVal = rawCustBalVal + billTotalVal - effectiveAmountPaid;
         const methodVal = isSplit ? 'CASH & UPI' : ((paymentTerms || '').toUpperCase().includes('UPI') ? 'UPI' : 'CASH');
 
+        const isCashWalkinSelected = isWalkInCashCustomer(selectedCustomerObj);
         const payload = {
           customer_id: customerId,
           invoice_date: invoiceDate,
@@ -810,6 +831,9 @@ export const InvoiceBuilderModal = ({
           discount_amount: parseFloat(invoiceDiscount) || 0,
           payment_terms: paymentTerms,
           notes: notes.trim() || null,
+          ...(isCashWalkinSelected && walkinName.trim() ? { walkin_name: walkinName.trim() } : {}),
+          ...(isCashWalkinSelected && walkinPhone.trim() ? { walkin_phone: walkinPhone.trim() } : {}),
+          ...(isCashWalkinSelected && walkinAddress.trim() ? { walkin_address: walkinAddress.trim() } : {}),
           auto_issue: autoIssue,
           mark_as_paid: willMarkAsPaid,
           amount_paid: effectiveAmountPaid > 0 ? effectiveAmountPaid : undefined,
@@ -1603,6 +1627,69 @@ export const InvoiceBuilderModal = ({
                       placeholder="-- Click to Search & Select Customer / Outlet * --"
                     />
                   </div>
+
+                  {/* Walk-In Cash Buyer Details (Optional — Stored in DB for Retail Offer Directory & Bill) */}
+                  {isWalkInCashCustomer(selectedCustomerObj) && (
+                    <div className="mt-2 p-2.5 rounded-xl bg-emerald-950/25 border border-emerald-500/30 space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1">
+                          <User className="w-3 h-3" />
+                          <span>Walk-In Cash Buyer (Optional • Saved for Offers)</span>
+                        </span>
+                        {(walkinName || walkinPhone || walkinAddress) && (
+                          <button
+                            type="button"
+                            onClick={() => { setWalkinName(''); setWalkinPhone(''); setWalkinAddress(''); }}
+                            className="text-slate-400 hover:text-rose-300 font-bold"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                        <input
+                          type="text"
+                          value={walkinPhone}
+                          list="rais-walkin-phones"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setWalkinPhone(val);
+                            const digits = val.replace(/\D/g, '').slice(-10);
+                            if (digits.length === 10 && walkinBuyers.length > 0) {
+                              const hit = walkinBuyers.find(b => (b.phone || '').slice(-10) === digits);
+                              if (hit) {
+                                if (!walkinName && hit.name && hit.name !== 'Walk-in Buyer') setWalkinName(hit.name);
+                                if (!walkinAddress && hit.address) setWalkinAddress(hit.address);
+                              }
+                            }
+                          }}
+                          placeholder="WhatsApp / Phone (Optional)"
+                          className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400 font-mono"
+                        />
+                        <input
+                          type="text"
+                          value={walkinName}
+                          onChange={(e) => setWalkinName(e.target.value)}
+                          placeholder="Buyer Contact Name (Optional)"
+                          className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+                        />
+                        <input
+                          type="text"
+                          value={walkinAddress}
+                          onChange={(e) => setWalkinAddress(e.target.value)}
+                          placeholder="1-Line Area / Address (Optional)"
+                          className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+                        />
+                      </div>
+                      {walkinBuyers.length > 0 && (
+                        <datalist id="rais-walkin-phones">
+                          {walkinBuyers.slice(0, 100).map((b) => b.phone ? (
+                            <option key={b.key} value={b.phone}>{`${b.name}${b.address ? ' • ' + b.address : ''}`}</option>
+                          ) : null)}
+                        </datalist>
+                      )}
+                    </div>
+                  )}
 
                   {/* High Overdue Credit Warning Banner */}
                   {selectedCustomerObj && parseFloat(selectedCustomerObj.outstanding_balance || 0) > 5000 && (

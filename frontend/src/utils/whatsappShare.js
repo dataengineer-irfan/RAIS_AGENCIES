@@ -7,7 +7,7 @@ import {
   deriveRestockSuggestion
 } from './invoiceImageGenerator.js';
 import { generatePaymentFile, downloadPaymentImage } from './paymentImageGenerator.js';
-import { resolvePaymentOverallDue, summarizeInvoiceSettlement } from './creditAccountHelpers.js';
+import { resolvePaymentOverallDue, summarizeInvoiceSettlement, resolveInvoiceBuyerInfo } from './creditAccountHelpers.js';
 import { formatDisplayTitleCase } from './receiptCanvasHelpers.js';
 
 export { formatCustomerDisplayName };
@@ -96,10 +96,11 @@ export const shareInvoiceOnWhatsApp = async ({
   mode = 'direct'
 }) => {
   const invNumber = invoice?.invoice_number || 'DRAFT';
-  const bName = customer?.business_name || invoice?.customer_name || 'Customer';
-  const cPerson = customer?.contact_person || invoice?.customer_contact;
+  const buyer = resolveInvoiceBuyerInfo(invoice, customer);
+  const bName = buyer.businessName;
+  const cPerson = buyer.contactPerson;
   const custName = formatDisplayTitleCase(formatCustomerDisplayName(bName, cPerson));
-  const custPhone = customer?.phone || invoice?.customer_phone || '';
+  const custPhone = buyer.phone || '';
   const terms = invoice?.payment_terms || 'Cash on Delivery';
   const billAmt = parseFloat(invoice?.total_amount || 0);
   const totalAmtFormatted = billAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 });

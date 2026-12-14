@@ -34,6 +34,9 @@ class Invoice(Base):
     
     payment_terms = Column(Text, default="Payment due upon receipt or within 15 days.", nullable=True)
     notes = Column(Text, nullable=True)
+    walkin_name = Column(String(150), nullable=True)
+    walkin_phone = Column(String(30), nullable=True, index=True)
+    walkin_address = Column(String(255), nullable=True)
     qr_payload = Column(Text, nullable=True) # Payload for payment/UPI QR code
     
     created_by_id = Column(String(36), ForeignKey("users.id"), nullable=True)
