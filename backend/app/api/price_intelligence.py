@@ -83,6 +83,49 @@ def get_product_price_intelligence(
     }
 
 
+@router.get("/overview")
+def list_price_intelligence_overview(
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    rows = (
+        db.query(PurchasePriceHistory)
+        .options(joinedload(PurchasePriceHistory.product), joinedload(PurchasePriceHistory.vendor))
+        .order_by(PurchasePriceHistory.effective_date.desc(), PurchasePriceHistory.created_at.desc())
+        .limit(limit * 5)
+        .all()
+    )
+    by_prod = {}
+    for r in rows:
+        if r.product_id not in by_prod:
+            sell = float(r.product.base_price or 0) if r.product else 0.0
+            latest = float(r.base_unit_price)
+            by_prod[r.product_id] = {
+                "product_id": r.product_id,
+                "product_name": r.product.name if r.product else r.product_id,
+                "selling_price": sell,
+                "latest_rate": latest,
+                "latest_vendor": r.vendor.business_name if r.vendor else r.vendor_id,
+                "effective_date": str(r.effective_date),
+                "min_rate": latest,
+                "max_rate": latest,
+                "vendor_count": set([r.vendor_id]),
+            }
+        else:
+            p = by_prod[r.product_id]
+            rate = float(r.base_unit_price)
+            p["min_rate"] = min(p["min_rate"], rate)
+            p["max_rate"] = max(p["max_rate"], rate)
+            p["vendor_count"].add(r.vendor_id)
+    out = []
+    for v in list(by_prod.values())[:limit]:
+        v["vendor_count"] = len(v["vendor_count"])
+        v["margin"] = round(v["selling_price"] - v["latest_rate"], 2)
+        out.append(v)
+    return out
+
+
 @router.get("/anomalies")
 def list_price_anomalies(
     skip: int = Query(0, ge=0),

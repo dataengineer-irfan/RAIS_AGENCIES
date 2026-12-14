@@ -37,6 +37,7 @@ export const App = () => {
   const [selectedCustomerIdForDossier, setSelectedCustomerIdForDossier] = useState(null);
   const [auditInitialParams, setAuditInitialParams] = useState(null);
   const [financialAuditInitialParams, setFinancialAuditInitialParams] = useState(null);
+  const [openPurchaseTrigger, setOpenPurchaseTrigger] = useState(false);
 
   const handleNavigate = (target, payload = null) => {
     const dashboardSubPages = ['overview', 'forecast', 'targets', 'receivables', 'products', 'activity'];
@@ -324,7 +325,13 @@ export const App = () => {
             />
           )}
 
-          {activeTab === 'vendors' && <VendorsPage user={user} />}
+          {activeTab === 'vendors' && (
+            <VendorsPage
+              user={user}
+              openPurchaseTrigger={openPurchaseTrigger}
+              onPurchaseTriggerHandled={() => setOpenPurchaseTrigger(false)}
+            />
+          )}
 
           {activeTab === 'catalogue' && <CataloguePage key={dataRefreshKey} />}
 
@@ -427,6 +434,10 @@ export const App = () => {
       <MobileQuickActionFab
         onOpenInvoice={() => handleOpenInvoice(null)}
         onOpenOrder={() => handleOpenOrder()}
+        onOpenPurchase={() => {
+          setOpenPurchaseTrigger(true);
+          handleNavigate('vendors');
+        }}
         onOpenCustomer={() => handleOpenCustomerModal()}
         onOpenAI={() => setAiDrawerOpen(true)}
         isOpenModal={invoiceBuilderOpen || orderBuilderOpen || paymentModalOpen || customerModalOpen || inactiveReminderModalOpen || aiDrawerOpen || childModalOpen || activeTab === 'payments'}

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, defer
 
 from app.core.database import get_db
 from app.api.deps import get_current_user
@@ -21,6 +21,12 @@ def _require_admin(user: User):
         raise HTTPException(status_code=403, detail="Admin approval required")
 
 
+def _to_purchase_response(p: Purchase) -> PurchaseResponse:
+    res = PurchaseResponse.model_validate(p, from_attributes=True)
+    res.has_attachment = bool(p.attachment_name)
+    return res
+
+
 @router.get("", response_model=List[PurchaseResponse])
 def list_purchases(
     vendor_id: Optional[str] = None,
@@ -31,14 +37,33 @@ def list_purchases(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    q = db.query(Purchase).options(joinedload(Purchase.items))
+    q = db.query(Purchase).options(defer(Purchase.attachment_data), joinedload(Purchase.items))
     if vendor_id:
         q = q.filter(Purchase.vendor_id == vendor_id)
     if status:
         q = q.filter(Purchase.status == status)
     if entry_mode:
         q = q.filter(Purchase.entry_mode == entry_mode)
-    return q.order_by(Purchase.invoice_date.desc(), Purchase.created_at.desc()).offset(skip).limit(limit).all()
+    rows = q.order_by(Purchase.invoice_date.desc(), Purchase.created_at.desc()).offset(skip).limit(limit).all()
+    return [_to_purchase_response(r) for r in rows]
+
+
+@router.get("/{purchase_id}/attachment")
+def get_purchase_attachment(
+    purchase_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    purchase = db.query(Purchase).filter(Purchase.id == purchase_id).first()
+    if not purchase or not purchase.attachment_data:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    return {
+        "purchase_id": purchase.id,
+        "purchase_number": purchase.purchase_number,
+        "attachment_name": purchase.attachment_name,
+        "attachment_mime": purchase.attachment_mime,
+        "attachment_data": purchase.attachment_data,
+    }
 
 
 @router.post("", response_model=PurchaseResponse)
@@ -96,6 +121,9 @@ def create_purchase(
     grand_total = max(Decimal("0.00"), subtotal - discount_total + tax_total + data.freight_charges)
     pur_no = f"PUR-{data.invoice_date.strftime('%Y%m')}-{str(uuid.uuid4())[:6].upper()}"
 
+    if data.attachment_data and len(data.attachment_data) > 700_000:
+        raise HTTPException(status_code=400, detail="Attachment too large (max ~500 KB compressed)")
+
     purchase = Purchase(
         purchase_number=pur_no,
         vendor_id=data.vendor_id,
@@ -110,13 +138,16 @@ def create_purchase(
         grand_total=grand_total,
         status="DRAFT",
         notes=data.notes,
+        attachment_name=data.attachment_name,
+        attachment_mime=data.attachment_mime,
+        attachment_data=data.attachment_data,
         created_by_id=current_user.id,
         items=item_models,
     )
     db.add(purchase)
     db.commit()
     db.refresh(purchase)
-    return purchase
+    return _to_purchase_response(purchase)
 
 
 @router.post("/{purchase_id}/submit", response_model=PurchaseResponse)
@@ -134,7 +165,7 @@ def submit_purchase(
     purchase.rejection_reason = None
     db.commit()
     db.refresh(purchase)
-    return purchase
+    return _to_purchase_response(purchase)
 
 
 @router.post("/{purchase_id}/approve", response_model=PurchaseResponse)
@@ -170,7 +201,7 @@ def approve_purchase(
     # Note: Stock/inventory is intentionally NOT modified (Stock Isolation).
     db.commit()
     db.refresh(purchase)
-    return purchase
+    return _to_purchase_response(purchase)
 
 
 @router.post("/{purchase_id}/reject", response_model=PurchaseResponse)
@@ -190,4 +221,4 @@ def reject_purchase(
     purchase.rejection_reason = body.reason
     db.commit()
     db.refresh(purchase)
-    return purchase
+    return _to_purchase_response(purchase)

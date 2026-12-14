@@ -28,6 +28,9 @@ class Purchase(Base):
 
     status = Column(String(20), default="DRAFT", nullable=False, index=True)  # DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED
     notes = Column(Text, nullable=True)
+    attachment_name = Column(String(255), nullable=True)
+    attachment_mime = Column(String(100), nullable=True)
+    attachment_data = Column(Text, nullable=True)
     created_by_id = Column(String(36), ForeignKey("users.id"), nullable=True)
     approved_by_id = Column(String(36), ForeignKey("users.id"), nullable=True)
     approved_at = Column(DateTime, nullable=True)

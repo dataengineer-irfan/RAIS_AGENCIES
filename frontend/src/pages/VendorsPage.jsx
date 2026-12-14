@@ -1,51 +1,90 @@
-import React, { useState, useEffect } from 'react';
-import { Building2, Plus, CheckCircle, XCircle, AlertTriangle, Send } from 'lucide-react';
-import api from '../services/api';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Building2, Plus, CheckCircle2, XCircle, AlertTriangle, Send, Search,
+  IndianRupee, ArrowLeftRight, RotateCcw, Paperclip, X, FileText, TrendingUp
+} from 'lucide-react';
+import api, { catalogueApi } from '../services/api';
+import { PurchaseBuilderModal } from '../components/PurchaseBuilderModal';
 
-export const VendorsPage = ({ user }) => {
-  const [tab, setTab] = useState('vendors');
+const formatINR = (v) =>
+  `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const STATUS_BADGE = {
+  DRAFT: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300',
+  SUBMITTED: 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300',
+  APPROVED: 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300',
+  REJECTED: 'bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300',
+};
+
+export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTriggerHandled }) => {
+  const [mainTab, setMainTab] = useState('dossier'); // dossier | approvals | intelligence
+  const [dossierTab, setDossierTab] = useState('ledger'); // ledger | bills
   const [vendors, setVendors] = useState([]);
+  const [products, setProducts] = useState([]);
   const [purchases, setPurchases] = useState([]);
+  const [pendingPayments, setPendingPayments] = useState([]);
+  const [pendingContra, setPendingContra] = useState([]);
+  const [pendingReturns, setPendingReturns] = useState([]);
   const [anomalies, setAnomalies] = useState([]);
+  const [priceOverview, setPriceOverview] = useState([]);
+
+  const [selectedVendorId, setSelectedVendorId] = useState('');
+  const [ledgerData, setLedgerData] = useState(null);
+  const [search, setSearch] = useState('');
+  const [partyFilter, setPartyFilter] = useState('ALL'); // ALL | BOTH | SUPPLIER
   const [loading, setLoading] = useState(false);
-  const [showAddVendor, setShowAddVendor] = useState(false);
-  const [showAddPurchase, setShowAddPurchase] = useState(false);
+
+  // Modals
+  const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
+  const [vendorModalOpen, setVendorModalOpen] = useState(false);
+  const [actionModal, setActionModal] = useState(null); // { type: 'payment' | 'contra' | 'return', purchaseId? }
+  const [attachmentPreview, setAttachmentPreview] = useState(null);
+
   const [vendorForm, setVendorForm] = useState({
     business_name: '',
     contact_person: '',
     phone: '',
     party_type: 'SUPPLIER',
+    gstin: '',
     payment_terms: '',
     opening_payable_balance: '0',
   });
-  const [purchaseForm, setPurchaseForm] = useState({
-    vendor_id: '',
-    invoice_date: new Date().toISOString().slice(0, 10),
-    entry_mode: 'STRUCTURED',
-    supplier_invoice_no: '',
-    raw_description: '',
-    qty: '1',
-    unit_price: '0',
+  const [actionForm, setActionForm] = useState({
+    date: new Date().toISOString().slice(0, 10),
+    amount: '',
+    payment_mode: 'UPI',
+    reference_number: '',
+    reason: 'DAMAGED',
+    purchase_id: '',
+    notes: '',
   });
 
   const isAdmin = (user?.role || '').toUpperCase() === 'ADMIN';
 
-  const loadData = async () => {
+  const loadCore = async () => {
     setLoading(true);
     try {
-      if (tab === 'vendors') {
-        const res = await api.get('/vendors?party_type=SUPPLIER&limit=50');
-        setVendors(res.data || []);
-      } else if (tab === 'purchases') {
-        const [pRes, vRes] = await Promise.all([
-          api.get('/purchases?limit=50'),
-          api.get('/vendors?party_type=SUPPLIER&limit=50'),
-        ]);
-        setPurchases(pRes.data || []);
-        setVendors(vRes.data || []);
-      } else if (tab === 'anomalies') {
-        const res = await api.get('/price-intelligence/anomalies?limit=50');
-        setAnomalies(res.data || []);
+      const [vRes, pRes, payRes, cRes, rRes, aRes, oRes, prodData] = await Promise.all([
+        api.get('/vendors?party_type=SUPPLIER&limit=200'),
+        api.get('/purchases?limit=100'),
+        api.get('/vendor-accounting/payments?limit=100'),
+        api.get('/vendor-accounting/contra?limit=100'),
+        api.get('/vendor-accounting/returns?limit=100'),
+        api.get('/price-intelligence/anomalies?limit=50'),
+        api.get('/price-intelligence/overview?limit=50'),
+        catalogueApi.getProducts(null, true).catch(() => []),
+      ]);
+      const vList = vRes.data || [];
+      setVendors(vList);
+      setPurchases(pRes.data || []);
+      setPendingPayments(payRes.data || []);
+      setPendingContra(cRes.data || []);
+      setPendingReturns(rRes.data || []);
+      setAnomalies(aRes.data || []);
+      setPriceOverview(oRes.data || []);
+      setProducts(Array.isArray(prodData) ? prodData : (prodData?.products || prodData?.items || []));
+      if (!selectedVendorId && vList.length > 0) {
+        setSelectedVendorId(vList[0].id);
       }
     } catch (err) {
       console.error('VendorsPage load error:', err);
@@ -54,178 +93,668 @@ export const VendorsPage = ({ user }) => {
     }
   };
 
+  const loadPartyLedger = async (partyId) => {
+    if (!partyId) return setLedgerData(null);
+    try {
+      const res = await api.get(`/vendor-accounting/party/${partyId}/ledger?limit=100`);
+      setLedgerData(res.data);
+    } catch (_) {
+      setLedgerData(null);
+    }
+  };
+
   useEffect(() => {
-    loadData();
-  }, [tab]);
+    loadCore();
+  }, []);
+
+  useEffect(() => {
+    if (selectedVendorId) loadPartyLedger(selectedVendorId);
+  }, [selectedVendorId]);
+
+  useEffect(() => {
+    if (openPurchaseTrigger) {
+      setPurchaseModalOpen(true);
+      if (onPurchaseTriggerHandled) onPurchaseTriggerHandled();
+    }
+  }, [openPurchaseTrigger]);
+
+  const filteredVendors = useMemo(() => {
+    return vendors.filter((v) => {
+      if (partyFilter !== 'ALL' && v.party_type !== partyFilter) return false;
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      return (
+        v.business_name?.toLowerCase().includes(q) ||
+        v.customer_code?.toLowerCase().includes(q) ||
+        v.phone?.toLowerCase().includes(q)
+      );
+    });
+  }, [vendors, partyFilter, search]);
+
+  const selectedVendor = useMemo(
+    () => vendors.find((v) => v.id === selectedVendorId) || null,
+    [vendors, selectedVendorId]
+  );
+
+  const selectedVendorBills = useMemo(
+    () => purchases.filter((p) => p.vendor_id === selectedVendorId),
+    [purchases, selectedVendorId]
+  );
+
+  const pendingApprovalsCount = useMemo(() => {
+    const pCount = purchases.filter((p) => p.status === 'SUBMITTED').length;
+    const payCount = pendingPayments.filter((x) => x.status === 'SUBMITTED').length;
+    const cCount = pendingContra.filter((x) => x.status === 'SUBMITTED').length;
+    const rCount = pendingReturns.filter((x) => x.status === 'SUBMITTED').length;
+    return pCount + payCount + cCount + rCount;
+  }, [purchases, pendingPayments, pendingContra, pendingReturns]);
 
   const handleCreateVendor = async (e) => {
     e.preventDefault();
-    await api.post('/vendors', vendorForm);
-    setShowAddVendor(false);
-    setVendorForm({ business_name: '', contact_person: '', phone: '', party_type: 'SUPPLIER', payment_terms: '', opening_payable_balance: '0' });
-    loadData();
-  };
-
-  const handleCreatePurchase = async (e) => {
-    e.preventDefault();
-    await api.post('/purchases', {
-      vendor_id: purchaseForm.vendor_id,
-      invoice_date: purchaseForm.invoice_date,
-      entry_mode: purchaseForm.entry_mode,
-      supplier_invoice_no: purchaseForm.supplier_invoice_no || null,
-      items: [{
-        raw_description: purchaseForm.raw_description,
-        qty: parseFloat(purchaseForm.qty || 1),
-        unit_price: parseFloat(purchaseForm.unit_price || 0),
-      }],
+    const res = await api.post('/vendors', vendorForm);
+    setVendorModalOpen(false);
+    setVendorForm({
+      business_name: '', contact_person: '', phone: '', party_type: 'SUPPLIER',
+      gstin: '', payment_terms: '', opening_payable_balance: '0',
     });
-    setShowAddPurchase(false);
-    loadData();
+    await loadCore();
+    if (res.data?.id) setSelectedVendorId(res.data.id);
   };
 
   const handlePurchaseAction = async (id, action) => {
     if (action === 'reject') {
-      const reason = window.prompt('Rejection reason:') || 'Needs correction';
+      const reason = window.prompt('Reason for rejecting this purchase?') || 'Needs correction';
       await api.post(`/purchases/${id}/reject`, { reason });
     } else {
       await api.post(`/purchases/${id}/${action}`);
     }
-    loadData();
+    await loadCore();
+    if (selectedVendorId) await loadPartyLedger(selectedVendorId);
+  };
+
+  const handleAccountingApprove = async (kind, id) => {
+    await api.post(`/vendor-accounting/${kind}/${id}/approve`);
+    await loadCore();
+    if (selectedVendorId) await loadPartyLedger(selectedVendorId);
+  };
+
+  const handleViewAttachment = async (purchaseId) => {
+    try {
+      const res = await api.get(`/purchases/${purchaseId}/attachment`);
+      setAttachmentPreview(res.data);
+    } catch (_) {
+      window.alert('Attachment could not be loaded.');
+    }
+  };
+
+  const openActionModal = (type) => {
+    const defaultPurId = selectedVendorBills[0]?.id || '';
+    const defaultContraAmt = ledgerData
+      ? Math.min(Math.max(0, ledgerData.payable_by_rais), Math.max(0, ledgerData.receivable_by_rais))
+      : '';
+    setActionForm({
+      date: new Date().toISOString().slice(0, 10),
+      amount: type === 'contra' && defaultContraAmt > 0 ? String(defaultContraAmt) : '',
+      payment_mode: 'UPI',
+      reference_number: '',
+      reason: 'DAMAGED',
+      purchase_id: defaultPurId,
+      notes: '',
+    });
+    setActionModal({ type });
+  };
+
+  const handleSubmitAction = async (e) => {
+    e.preventDefault();
+    if (!selectedVendorId || !actionModal) return;
+    if (actionModal.type === 'payment') {
+      await api.post('/vendor-accounting/payments', {
+        vendor_id: selectedVendorId,
+        purchase_id: actionForm.purchase_id || null,
+        payment_date: actionForm.date,
+        amount: parseFloat(actionForm.amount),
+        payment_mode: actionForm.payment_mode,
+        reference_number: actionForm.reference_number || null,
+        notes: actionForm.notes || null,
+      });
+    } else if (actionModal.type === 'contra') {
+      await api.post('/vendor-accounting/contra', {
+        party_id: selectedVendorId,
+        settlement_date: actionForm.date,
+        amount: parseFloat(actionForm.amount),
+        notes: actionForm.notes || 'Mutual Contra Offset',
+      });
+    } else if (actionModal.type === 'return') {
+      await api.post('/vendor-accounting/returns', {
+        purchase_id: actionForm.purchase_id,
+        vendor_id: selectedVendorId,
+        return_date: actionForm.date,
+        reason: actionForm.reason,
+        amount: parseFloat(actionForm.amount),
+        notes: actionForm.notes || null,
+      });
+    }
+    setActionModal(null);
+    await loadCore();
+    await loadPartyLedger(selectedVendorId);
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-4">
+    <div className="p-3 sm:p-5 pb-24 md:pb-6 space-y-4 text-slate-900 dark:text-slate-100">
+      {/* Header & Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Building2 className="w-6 h-6 text-emerald-500" />
-          <h1 className="text-xl font-bold">Vendors & Procurement</h1>
+        <div>
+          <h1 className="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2">
+            <Building2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
+            Vendors & Procurement Hub
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Supplier bills, camera/PDF upload, dual-role contra settlement & purchase rate intelligence
+          </p>
         </div>
-        <div className="flex gap-2">
-          {['vendors', 'purchases', 'anomalies'].map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`px-3 py-1.5 rounded-lg text-sm font-semibold capitalize ${
-                tab === t ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              {t === 'anomalies' ? 'Price Alerts' : t}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setVendorModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-bold shadow-sm"
+          >
+            <Plus className="w-4 h-4" /> Add Vendor
+          </button>
+          <button
+            onClick={() => setPurchaseModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"
+          >
+            <Plus className="w-4 h-4" /> New Purchase Bill
+          </button>
         </div>
       </div>
 
-      {tab === 'vendors' && (
-        <div className="space-y-3">
-          <button
-            onClick={() => setShowAddVendor(!showAddVendor)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold"
-          >
-            <Plus className="w-4 h-4" /> Add Vendor / Dual-Role Party
-          </button>
-
-          {showAddVendor && (
-            <form onSubmit={handleCreateVendor} className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 bg-slate-900 border border-slate-700 rounded-xl">
-              <input required placeholder="Business Name (e.g. City Agencies)" value={vendorForm.business_name} onChange={(e) => setVendorForm({ ...vendorForm, business_name: e.target.value })} className="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm" />
-              <input required placeholder="Contact Person" value={vendorForm.contact_person} onChange={(e) => setVendorForm({ ...vendorForm, contact_person: e.target.value })} className="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm" />
-              <input required placeholder="Phone" value={vendorForm.phone} onChange={(e) => setVendorForm({ ...vendorForm, phone: e.target.value })} className="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm" />
-              <select value={vendorForm.party_type} onChange={(e) => setVendorForm({ ...vendorForm, party_type: e.target.value })} className="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm">
-                <option value="SUPPLIER">Supplier Only</option>
-                <option value="BOTH">Both (Supplier & Customer)</option>
-              </select>
-              <input placeholder="Payment Terms (e.g. Net 7 Days)" value={vendorForm.payment_terms} onChange={(e) => setVendorForm({ ...vendorForm, payment_terms: e.target.value })} className="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm" />
-              <button type="submit" className="px-4 py-2 bg-emerald-600 text-white rounded text-sm font-semibold">Save Vendor</button>
-            </form>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {vendors.map((v) => (
-              <div key={v.id} className="p-4 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
-                <div className="flex justify-between items-start">
-                  <div className="font-bold text-white">{v.business_name}</div>
-                  <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-900/60 text-emerald-300 font-semibold">{v.party_type}</span>
-                </div>
-                <div className="text-xs text-slate-400">{v.contact_person} • {v.phone}</div>
-                <div className="text-xs text-slate-500">Code: {v.customer_code} {v.payment_terms ? `• ${v.payment_terms}` : ''}</div>
-              </div>
-            ))}
+      {/* KPI Summary Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-slate-500">Active Vendors</div>
+          <div className="text-2xl font-black mt-0.5">{vendors.length}</div>
+          <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">
+            {vendors.filter((v) => v.party_type === 'BOTH').length} Dual-Role Parties
           </div>
         </div>
-      )}
+        <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-slate-500">Pending Approvals</div>
+          <div className="text-2xl font-black mt-0.5 text-amber-600 dark:text-amber-400">{pendingApprovalsCount}</div>
+          <div className="text-[11px] text-slate-500">Bills, payments & contra</div>
+        </div>
+        <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-slate-500">Price Hike Alerts</div>
+          <div className="text-2xl font-black mt-0.5 text-rose-600 dark:text-rose-400">{anomalies.length}</div>
+          <div className="text-[11px] text-slate-500">Above historical min/last rate</div>
+        </div>
+        <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-slate-500">
+            {selectedVendor ? `${selectedVendor.business_name} Net` : 'Selected Party Net'}
+          </div>
+          <div className={`text-xl font-black mt-0.5 ${
+            (ledgerData?.net_position || 0) < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
+          }`}>
+            {ledgerData ? formatINR(Math.abs(ledgerData.net_position)) : '—'}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {ledgerData ? (ledgerData.net_position < 0 ? 'RAIS Payable' : ledgerData.net_position > 0 ? 'RAIS Receivable' : 'Settled') : 'Select vendor'}
+          </div>
+        </div>
+      </div>
 
-      {tab === 'purchases' && (
-        <div className="space-y-3">
+      {/* Main Navigation Pills */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+        {[
+          { id: 'dossier', label: 'Party Dossier & Ledger' },
+          { id: 'approvals', label: `Approvals Queue (${pendingApprovalsCount})` },
+          { id: 'intelligence', label: 'Rate Matrix & Price Alerts' },
+        ].map((t) => (
           <button
-            onClick={() => setShowAddPurchase(!showAddPurchase)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold"
+            key={t.id}
+            onClick={() => setMainTab(t.id)}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
+              mainTab === t.id
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+            }`}
           >
-            <Plus className="w-4 h-4" /> New Purchase Entry
+            {t.label}
           </button>
+        ))}
+      </div>
 
-          {showAddPurchase && (
-            <form onSubmit={handleCreatePurchase} className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 bg-slate-900 border border-slate-700 rounded-xl">
-              <select required value={purchaseForm.vendor_id} onChange={(e) => setPurchaseForm({ ...purchaseForm, vendor_id: e.target.value })} className="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm">
-                <option value="">Select Vendor...</option>
-                {vendors.map((v) => <option key={v.id} value={v.id}>{v.business_name}</option>)}
-              </select>
-              <select value={purchaseForm.entry_mode} onChange={(e) => setPurchaseForm({ ...purchaseForm, entry_mode: e.target.value })} className="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm">
-                <option value="STRUCTURED">Structured Bill</option>
-                <option value="QUICK">Quick / Rough Entry</option>
-              </select>
-              <input type="date" required value={purchaseForm.invoice_date} onChange={(e) => setPurchaseForm({ ...purchaseForm, invoice_date: e.target.value })} className="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm" />
-              <input required placeholder="Item Description" value={purchaseForm.raw_description} onChange={(e) => setPurchaseForm({ ...purchaseForm, raw_description: e.target.value })} className="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm" />
-              <input required type="number" step="0.01" placeholder="Qty" value={purchaseForm.qty} onChange={(e) => setPurchaseForm({ ...purchaseForm, qty: e.target.value })} className="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm" />
-              <input required type="number" step="0.01" placeholder="Unit Price (₹)" value={purchaseForm.unit_price} onChange={(e) => setPurchaseForm({ ...purchaseForm, unit_price: e.target.value })} className="px-3 py-2 rounded bg-slate-800 border border-slate-700 text-sm" />
-              <button type="submit" className="px-4 py-2 bg-emerald-600 text-white rounded text-sm font-semibold">Save Draft Purchase</button>
-            </form>
-          )}
-
-          <div className="space-y-2">
-            {purchases.map((p) => (
-              <div key={p.id} className="p-4 bg-slate-900 border border-slate-800 rounded-xl flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="font-bold text-white">{p.purchase_number} • ₹{p.grand_total}</div>
-                  <div className="text-xs text-slate-400">{p.invoice_date} • {p.entry_mode} • Status: <span className="font-semibold text-amber-300">{p.status}</span></div>
+      {/* TAB 1: MASTER-DETAIL PARTY DOSSIER */}
+      {mainTab === 'dossier' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Left Master List */}
+          <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 space-y-3">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search vendor name or phone..."
+                className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+              />
+            </div>
+            <div className="flex gap-1.5">
+              {[
+                { id: 'ALL', label: 'All' },
+                { id: 'BOTH', label: 'Dual-Role' },
+                { id: 'SUPPLIER', label: 'Suppliers' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => setPartyFilter(f.id)}
+                  className={`flex-1 py-1 rounded-lg text-[11px] font-bold ${
+                    partyFilter === f.id
+                      ? 'bg-slate-900 dark:bg-emerald-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <div className="space-y-1.5 max-h-[420px] overflow-y-auto">
+              {filteredVendors.length === 0 && (
+                <div className="text-center py-6 text-xs text-slate-400">
+                  {loading ? 'Loading vendors...' : 'No vendors yet. Click "+ Add Vendor" to onboard City Agencies, Jubilee, or Hyperpure.'}
                 </div>
-                <div className="flex gap-2">
-                  {(p.status === 'DRAFT' || p.status === 'REJECTED') && (
-                    <button onClick={() => handlePurchaseAction(p.id, 'submit')} className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-600 text-white rounded text-xs font-semibold">
-                      <Send className="w-3.5 h-3.5" /> Submit
+              )}
+              {filteredVendors.map((v) => {
+                const active = v.id === selectedVendorId;
+                return (
+                  <button
+                    key={v.id}
+                    onClick={() => setSelectedVendorId(v.id)}
+                    className={`w-full text-left p-3 rounded-xl border transition ${
+                      active
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400 dark:border-emerald-700'
+                        : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-sm truncate">{v.business_name}</span>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                        v.party_type === 'BOTH'
+                          ? 'bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300'
+                          : 'bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300'
+                      }`}>
+                        {v.party_type}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{v.contact_person} • {v.phone}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right Vendor Dossier */}
+          <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-4">
+            {!selectedVendor ? (
+              <div className="py-12 text-center text-sm text-slate-400">Select a vendor on the left to manage bills, payments & contra settlements.</div>
+            ) : (
+              <>
+                {/* Party Header & 3-Way Position */}
+                <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-lg font-black">{selectedVendor.business_name}</h2>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800">
+                        {selectedVendor.customer_code}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 mt-0.5">
+                      {selectedVendor.contact_person} • {selectedVendor.phone}
+                      {selectedVendor.gstin ? ` • GSTIN: ${selectedVendor.gstin}` : ''}
+                      {selectedVendor.payment_terms ? ` • ${selectedVendor.payment_terms}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button onClick={() => setPurchaseModalOpen(true)} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">
+                      <Plus className="w-3.5 h-3.5" /> Bill
                     </button>
-                  )}
-                  {isAdmin && p.status === 'SUBMITTED' && (
-                    <>
-                      <button onClick={() => handlePurchaseAction(p.id, 'approve')} className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 text-white rounded text-xs font-semibold">
-                        <CheckCircle className="w-3.5 h-3.5" /> Approve
+                    <button onClick={() => openActionModal('payment')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold">
+                      <IndianRupee className="w-3.5 h-3.5" /> Pay
+                    </button>
+                    {selectedVendor.party_type === 'BOTH' && (
+                      <button onClick={() => openActionModal('contra')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-600 text-white text-xs font-bold">
+                        <ArrowLeftRight className="w-3.5 h-3.5" /> Contra
                       </button>
-                      <button onClick={() => handlePurchaseAction(p.id, 'reject')} className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-600 text-white rounded text-xs font-semibold">
-                        <XCircle className="w-3.5 h-3.5" /> Reject
-                      </button>
-                    </>
-                  )}
+                    )}
+                    <button onClick={() => openActionModal('return')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold">
+                      <RotateCcw className="w-3.5 h-3.5" /> Return
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+
+                {/* Financial Position Strip */}
+                {ledgerData && (
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900">
+                      <div className="text-[10px] font-bold uppercase text-rose-700 dark:text-rose-300">RAIS Payable</div>
+                      <div className="text-base font-black text-rose-700 dark:text-rose-300">{formatINR(ledgerData.payable_by_rais)}</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900">
+                      <div className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">RAIS Receivable</div>
+                      <div className="text-base font-black text-emerald-700 dark:text-emerald-300">{formatINR(ledgerData.receivable_by_rais)}</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                      <div className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400">Net Position</div>
+                      <div className="text-base font-black">
+                        {formatINR(Math.abs(ledgerData.net_position))} {ledgerData.net_position < 0 ? 'Due' : ledgerData.net_position > 0 ? 'Rec' : ''}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Dossier Sub-Tabs */}
+                <div className="flex gap-2">
+                  {[
+                    { id: 'ledger', label: `Unified Ledger (${ledgerData?.entries?.length || 0})` },
+                    { id: 'bills', label: `Purchase Bills (${selectedVendorBills.length})` },
+                  ].map((st) => (
+                    <button
+                      key={st.id}
+                      onClick={() => setDossierTab(st.id)}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                        dossierTab === st.id
+                          ? 'bg-slate-900 dark:bg-slate-700 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+
+                {dossierTab === 'ledger' && (
+                  <div className="space-y-2 max-h-[340px] overflow-y-auto">
+                    {(ledgerData?.entries || []).length === 0 && (
+                      <div className="text-center py-6 text-xs text-slate-400">No transactions recorded for this party yet.</div>
+                    )}
+                    {(ledgerData?.entries || []).map((e) => (
+                      <div key={`${e.type}-${e.id}`} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+                        <div>
+                          <div className="font-bold flex items-center gap-1.5">
+                            <span>{e.ref}</span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 font-semibold">{e.type}</span>
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${STATUS_BADGE[e.status] || STATUS_BADGE.APPROVED}`}>{e.status}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500">{e.date} {e.detail ? `• ${e.detail}` : ''}</div>
+                        </div>
+                        <div className="text-right font-black">
+                          <div>{formatINR(e.amount)}</div>
+                          <div className="text-[10px] text-slate-500">{e.direction}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {dossierTab === 'bills' && (
+                  <div className="space-y-2 max-h-[340px] overflow-y-auto">
+                    {selectedVendorBills.length === 0 && (
+                      <div className="text-center py-6 text-xs text-slate-400">No purchase bills for this vendor yet.</div>
+                    )}
+                    {selectedVendorBills.map((p) => (
+                      <div key={p.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-sm flex items-center gap-2">
+                              <span>{p.purchase_number}</span>
+                              {p.supplier_invoice_no && <span className="text-xs text-slate-500">({p.supplier_invoice_no})</span>}
+                              <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${STATUS_BADGE[p.status] || ''}`}>{p.status}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-500">{p.invoice_date} • {p.entry_mode} • {p.items?.length || 0} item(s)</div>
+                          </div>
+                          <div className="text-right font-black text-base">{formatINR(p.grand_total)}</div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-700/60">
+                          <div>
+                            {p.has_attachment && (
+                              <button onClick={() => handleViewAttachment(p.id)} className="inline-flex items-center gap-1 text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline">
+                                <Paperclip className="w-3.5 h-3.5" /> View Bill ({p.attachment_name})
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex gap-1.5">
+                            {(p.status === 'DRAFT' || p.status === 'REJECTED') && (
+                              <button onClick={() => handlePurchaseAction(p.id, 'submit')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 text-white text-xs font-bold">
+                                <Send className="w-3 h-3" /> Submit
+                              </button>
+                            )}
+                            {isAdmin && p.status === 'SUBMITTED' && (
+                              <>
+                                <button onClick={() => handlePurchaseAction(p.id, 'approve')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">
+                                  <CheckCircle2 className="w-3 h-3" /> Approve
+                                </button>
+                                <button onClick={() => handlePurchaseAction(p.id, 'reject')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-bold">
+                                  <XCircle className="w-3 h-3" /> Reject
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}
 
-      {tab === 'anomalies' && (
-        <div className="space-y-2">
-          {anomalies.length === 0 && !loading && (
-            <div className="p-6 text-center text-slate-400 bg-slate-900 rounded-xl border border-slate-800">No price anomalies detected yet.</div>
+      {/* TAB 2: GLOBAL APPROVALS QUEUE */}
+      {mainTab === 'approvals' && (
+        <div className="space-y-3">
+          {pendingApprovalsCount === 0 && (
+            <div className="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-slate-500">
+              All purchases, vendor payments, contra settlements, and returns are up to date.
+            </div>
           )}
-          {anomalies.map((a) => (
-            <div key={a.id} className="p-4 bg-amber-950/30 border border-amber-700/50 rounded-xl flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-5 h-5 text-amber-400" />
-                <div>
-                  <div className="font-semibold text-white">{a.raw_description} — ₹{a.unit_price}</div>
-                  <div className="text-xs text-slate-400">{a.purchase_number} • {a.status} {a.override_reason ? `• Reason: ${a.override_reason}` : ''}</div>
-                </div>
+          {purchases.filter((p) => p.status === 'SUBMITTED').map((p) => (
+            <div key={p.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="font-bold text-sm">PURCHASE {p.purchase_number} — {formatINR(p.grand_total)}</div>
+                <div className="text-xs text-slate-500">{p.invoice_date} • {p.entry_mode} • {p.items?.length || 0} item(s)</div>
+              </div>
+              <div className="flex gap-2">
+                {p.has_attachment && (
+                  <button onClick={() => handleViewAttachment(p.id)} className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">
+                    View Bill
+                  </button>
+                )}
+                {isAdmin && (
+                  <>
+                    <button onClick={() => handlePurchaseAction(p.id, 'approve')} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve</button>
+                    <button onClick={() => handlePurchaseAction(p.id, 'reject')} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Reject</button>
+                  </>
+                )}
               </div>
             </div>
           ))}
+          {pendingPayments.filter((x) => x.status === 'SUBMITTED').map((x) => (
+            <div key={x.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-800 flex items-center justify-between gap-3">
+              <div>
+                <div className="font-bold text-sm">VENDOR PAYMENT {x.payment_number} — {formatINR(x.amount)} ({x.payment_mode})</div>
+                <div className="text-xs text-slate-500">{x.payment_date} {x.reference_number ? `• ${x.reference_number}` : ''}</div>
+              </div>
+              {isAdmin && (
+                <button onClick={() => handleAccountingApprove('payments', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Payment</button>
+              )}
+            </div>
+          ))}
+          {pendingContra.filter((x) => x.status === 'SUBMITTED').map((x) => (
+            <div key={x.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-purple-300 dark:border-purple-800 flex items-center justify-between gap-3">
+              <div>
+                <div className="font-bold text-sm">CONTRA OFFSET {x.contra_number} — {formatINR(x.amount)}</div>
+                <div className="text-xs text-slate-500">{x.settlement_date} • {x.notes}</div>
+              </div>
+              {isAdmin && (
+                <button onClick={() => handleAccountingApprove('contra', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Contra</button>
+              )}
+            </div>
+          ))}
+          {pendingReturns.filter((x) => x.status === 'SUBMITTED').map((x) => (
+            <div key={x.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 flex items-center justify-between gap-3">
+              <div>
+                <div className="font-bold text-sm">PURCHASE RETURN {x.return_number} — {formatINR(x.amount)} ({x.reason})</div>
+                <div className="text-xs text-slate-500">{x.return_date}</div>
+              </div>
+              {isAdmin && (
+                <button onClick={() => handleAccountingApprove('returns', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Return</button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* TAB 3: RATE MATRIX & PRICE ALERTS */}
+      {mainTab === 'intelligence' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+            <h3 className="text-sm font-black flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-emerald-600" /> Product Cost vs Margin Matrix
+            </h3>
+            {priceOverview.length === 0 && <div className="text-xs text-slate-400">Approve purchases mapped to RAIS SKUs to build rate comparisons.</div>}
+            <div className="space-y-2">
+              {priceOverview.map((o) => (
+                <div key={o.product_id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
+                  <div>
+                    <div className="font-bold">{o.product_name}</div>
+                    <div className="text-[11px] text-slate-500">Latest: {o.latest_vendor} ({o.effective_date}) • {o.vendor_count} supplier(s)</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-black">Cost {formatINR(o.latest_rate)} • Sell {formatINR(o.selling_price)}</div>
+                    <div className={`text-[11px] font-bold ${o.margin >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                      Margin {formatINR(o.margin)} (Min {formatINR(o.min_rate)})
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+            <h3 className="text-sm font-black flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-500" /> Price Hike Alerts
+            </h3>
+            {anomalies.length === 0 && <div className="text-xs text-slate-400">No price anomalies detected yet.</div>}
+            <div className="space-y-2">
+              {anomalies.map((a) => (
+                <div key={a.id} className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs">
+                  <div className="font-bold">{a.raw_description} — {formatINR(a.unit_price)}</div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-400">{a.purchase_number} • {a.status} {a.override_reason ? `• Reason: ${a.override_reason}` : ''}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Purchase Builder Modal */}
+      <PurchaseBuilderModal
+        isOpen={purchaseModalOpen}
+        onClose={() => setPurchaseModalOpen(false)}
+        vendors={vendors}
+        products={products}
+        initialVendorId={selectedVendorId}
+        onSaved={() => {
+          loadCore();
+          if (selectedVendorId) loadPartyLedger(selectedVendorId);
+        }}
+      />
+
+      {/* Add Vendor Modal */}
+      {vendorModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3">
+          <form onSubmit={handleCreateVendor} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 w-full max-w-md space-y-3 shadow-2xl">
+            <div className="flex justify-between items-center">
+              <h3 className="font-black text-base">Onboard Vendor / Dual-Role Party</h3>
+              <button type="button" onClick={() => setVendorModalOpen(false)}><X className="w-5 h-5" /></button>
+            </div>
+            <input required placeholder="Business Name (e.g. City Agencies, Jubilee)" value={vendorForm.business_name} onChange={(e) => setVendorForm({ ...vendorForm, business_name: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
+            <div className="grid grid-cols-2 gap-2">
+              <input required placeholder="Contact Person" value={vendorForm.contact_person} onChange={(e) => setVendorForm({ ...vendorForm, contact_person: e.target.value })} className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
+              <input required placeholder="Phone Number" value={vendorForm.phone} onChange={(e) => setVendorForm({ ...vendorForm, phone: e.target.value })} className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
+            </div>
+            <select value={vendorForm.party_type} onChange={(e) => setVendorForm({ ...vendorForm, party_type: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-semibold">
+              <option value="SUPPLIER">Supplier Only</option>
+              <option value="BOTH">Both (Supplier & Customer — e.g. City Agencies)</option>
+            </select>
+            <div className="grid grid-cols-2 gap-2">
+              <input placeholder="GSTIN (Optional)" value={vendorForm.gstin} onChange={(e) => setVendorForm({ ...vendorForm, gstin: e.target.value })} className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
+              <input placeholder="Payment Terms" value={vendorForm.payment_terms} onChange={(e) => setVendorForm({ ...vendorForm, payment_terms: e.target.value })} className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
+            </div>
+            <input type="number" step="0.01" placeholder="Opening Payable Balance (₹)" value={vendorForm.opening_payable_balance} onChange={(e) => setVendorForm({ ...vendorForm, opening_payable_balance: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm">Save Vendor</button>
+          </form>
+        </div>
+      )}
+
+      {/* Record Payment / Contra / Return Modal */}
+      {actionModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3">
+          <form onSubmit={handleSubmitAction} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 w-full max-w-md space-y-3 shadow-2xl">
+            <div className="flex justify-between items-center">
+              <h3 className="font-black text-base capitalize">
+                {actionModal.type === 'payment' ? 'Record Vendor Payment' : actionModal.type === 'contra' ? 'Contra Mutual Offset' : 'Record Purchase Return'}
+              </h3>
+              <button type="button" onClick={() => setActionModal(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <input type="date" required value={actionForm.date} onChange={(e) => setActionForm({ ...actionForm, date: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
+            <input type="number" step="0.01" required placeholder="Amount (₹)" value={actionForm.amount} onChange={(e) => setActionForm({ ...actionForm, amount: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-bold" />
+            {actionModal.type === 'payment' && (
+              <>
+                <select value={actionForm.payment_mode} onChange={(e) => setActionForm({ ...actionForm, payment_mode: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                  <option value="UPI">UPI</option>
+                  <option value="BANK">Bank Transfer</option>
+                  <option value="CASH">Cash</option>
+                </select>
+                <input placeholder="UTR / Reference (Optional)" value={actionForm.reference_number} onChange={(e) => setActionForm({ ...actionForm, reference_number: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
+              </>
+            )}
+            {actionModal.type === 'return' && (
+              <>
+                <select required value={actionForm.purchase_id} onChange={(e) => setActionForm({ ...actionForm, purchase_id: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                  <option value="">Select Original Purchase Bill *</option>
+                  {selectedVendorBills.map((b) => <option key={b.id} value={b.id}>{b.purchase_number} ({formatINR(b.grand_total)})</option>)}
+                </select>
+                <select value={actionForm.reason} onChange={(e) => setActionForm({ ...actionForm, reason: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm">
+                  <option value="DAMAGED">Damaged Goods</option>
+                  <option value="SHORT">Short Supply</option>
+                  <option value="EXPIRED">Expired Goods</option>
+                  <option value="RATE_DISPUTE">Rate Dispute</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </>
+            )}
+            <input placeholder="Notes" value={actionForm.notes} onChange={(e) => setActionForm({ ...actionForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm">Submit for Admin Approval</button>
+          </form>
+        </div>
+      )}
+
+      {/* Attachment Preview Modal */}
+      {attachmentPreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 max-w-2xl w-full space-y-3">
+            <div className="flex justify-between items-center">
+              <div className="font-bold text-sm">{attachmentPreview.purchase_number} — {attachmentPreview.attachment_name}</div>
+              <button onClick={() => setAttachmentPreview(null)}><X className="w-5 h-5" /></button>
+            </div>
+            {attachmentPreview.attachment_mime?.startsWith('image/') ? (
+              <img src={attachmentPreview.attachment_data} alt="Supplier bill" className="max-h-[75vh] mx-auto rounded-lg" />
+            ) : (
+              <a href={attachmentPreview.attachment_data} download={attachmentPreview.attachment_name} className="inline-block px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs">
+                Download {attachmentPreview.attachment_name}
+              </a>
+            )}
+          </div>
         </div>
       )}
     </div>

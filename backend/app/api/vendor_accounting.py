@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Literal, Optional
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -163,6 +163,166 @@ def approve_purchase_return(
     pr.approved_at = datetime.now(timezone.utc)
     db.commit()
     return {"id": pr.id, "status": pr.status}
+
+
+@router.get("/payments")
+def list_vendor_payments(
+    vendor_id: Optional[str] = None,
+    status: Optional[str] = None,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    q = db.query(VendorPayment)
+    if vendor_id:
+        q = q.filter(VendorPayment.vendor_id == vendor_id)
+    if status:
+        q = q.filter(VendorPayment.status == status)
+    rows = q.order_by(VendorPayment.payment_date.desc(), VendorPayment.created_at.desc()).offset(skip).limit(limit).all()
+    return [
+        {
+            "id": r.id,
+            "payment_number": r.payment_number,
+            "vendor_id": r.vendor_id,
+            "purchase_id": r.purchase_id,
+            "payment_date": str(r.payment_date),
+            "amount": float(r.amount),
+            "payment_mode": r.payment_mode,
+            "reference_number": r.reference_number,
+            "notes": r.notes,
+            "status": r.status,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/contra")
+def list_contra(
+    party_id: Optional[str] = None,
+    status: Optional[str] = None,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    q = db.query(ContraSettlement)
+    if party_id:
+        q = q.filter(ContraSettlement.party_id == party_id)
+    if status:
+        q = q.filter(ContraSettlement.status == status)
+    rows = q.order_by(ContraSettlement.settlement_date.desc(), ContraSettlement.created_at.desc()).offset(skip).limit(limit).all()
+    return [
+        {
+            "id": r.id,
+            "contra_number": r.contra_number,
+            "party_id": r.party_id,
+            "settlement_date": str(r.settlement_date),
+            "amount": float(r.amount),
+            "notes": r.notes,
+            "status": r.status,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/returns")
+def list_purchase_returns(
+    vendor_id: Optional[str] = None,
+    status: Optional[str] = None,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    q = db.query(PurchaseReturn)
+    if vendor_id:
+        q = q.filter(PurchaseReturn.vendor_id == vendor_id)
+    if status:
+        q = q.filter(PurchaseReturn.status == status)
+    rows = q.order_by(PurchaseReturn.return_date.desc(), PurchaseReturn.created_at.desc()).offset(skip).limit(limit).all()
+    return [
+        {
+            "id": r.id,
+            "return_number": r.return_number,
+            "purchase_id": r.purchase_id,
+            "vendor_id": r.vendor_id,
+            "return_date": str(r.return_date),
+            "reason": r.reason,
+            "amount": float(r.amount),
+            "notes": r.notes,
+            "status": r.status,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/party/{party_id}/ledger")
+def get_party_ledger(
+    party_id: str,
+    limit: int = Query(100, ge=1, le=300),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    pos = get_party_position(party_id=party_id, db=db, current_user=current_user)
+    entries = []
+    for p in db.query(Purchase).filter(Purchase.vendor_id == party_id).order_by(Purchase.invoice_date.desc()).limit(50).all():
+        entries.append({
+            "id": p.id,
+            "date": str(p.invoice_date),
+            "type": "PURCHASE",
+            "ref": p.purchase_number,
+            "detail": p.supplier_invoice_no or p.entry_mode,
+            "amount": float(p.grand_total),
+            "direction": "PAYABLE+",
+            "status": p.status,
+        })
+    for inv in db.query(Invoice).filter(Invoice.customer_id == party_id, Invoice.status != "CANCELLED").order_by(Invoice.invoice_date.desc()).limit(50).all():
+        entries.append({
+            "id": inv.id,
+            "date": str(inv.invoice_date),
+            "type": "SALE_INVOICE",
+            "ref": inv.invoice_number,
+            "detail": f"Due ₹{float(inv.outstanding_amount):.2f}",
+            "amount": float(inv.total_amount),
+            "direction": "RECEIVABLE+",
+            "status": inv.status,
+        })
+    for vp in db.query(VendorPayment).filter(VendorPayment.vendor_id == party_id).order_by(VendorPayment.payment_date.desc()).limit(50).all():
+        entries.append({
+            "id": vp.id,
+            "date": str(vp.payment_date),
+            "type": "VENDOR_PAYMENT",
+            "ref": vp.payment_number,
+            "detail": f"{vp.payment_mode} {vp.reference_number or ''}".strip(),
+            "amount": float(vp.amount),
+            "direction": "PAYABLE-",
+            "status": vp.status,
+        })
+    for c in db.query(ContraSettlement).filter(ContraSettlement.party_id == party_id).order_by(ContraSettlement.settlement_date.desc()).limit(50).all():
+        entries.append({
+            "id": c.id,
+            "date": str(c.settlement_date),
+            "type": "CONTRA",
+            "ref": c.contra_number,
+            "detail": c.notes or "Mutual offset",
+            "amount": float(c.amount),
+            "direction": "OFFSET",
+            "status": c.status,
+        })
+    for pr in db.query(PurchaseReturn).filter(PurchaseReturn.vendor_id == party_id).order_by(PurchaseReturn.return_date.desc()).limit(50).all():
+        entries.append({
+            "id": pr.id,
+            "date": str(pr.return_date),
+            "type": "PURCHASE_RETURN",
+            "ref": pr.return_number,
+            "detail": pr.reason,
+            "amount": float(pr.amount),
+            "direction": "PAYABLE-",
+            "status": pr.status,
+        })
+    entries.sort(key=lambda x: x["date"], reverse=True)
+    return {**pos, "entries": entries[:limit]}
 
 
 @router.get("/party/{party_id}/position")

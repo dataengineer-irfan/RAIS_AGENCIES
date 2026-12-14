@@ -88,5 +88,32 @@ def test_dual_role_contra_partial_full_and_return(db):
 
         pos3 = adm.get(f"/api/vendor-accounting/party/{party.id}/position").json()
         assert pos3["payable_by_rais"] == 5000.0
+
+        # Unified party ledger includes purchase, sale, contra, return, payment
+        ledger = adm.get(f"/api/vendor-accounting/party/{party.id}/ledger").json()
+        types = {e["type"] for e in ledger["entries"]}
+        assert {"PURCHASE", "SALE_INVOICE", "CONTRA", "PURCHASE_RETURN", "VENDOR_PAYMENT"}.issubset(types)
+
+        # Attachment upload & lazy fetch (list hides attachment_data)
+        p_att = adm.post(
+            "/api/purchases",
+            json={
+                "vendor_id": party.id,
+                "invoice_date": "2026-12-14",
+                "entry_mode": "DOCUMENT",
+                "attachment_name": "bill.jpg",
+                "attachment_mime": "image/jpeg",
+                "attachment_data": "data:image/jpeg;base64,/9j/4AAQ",
+                "items": [{"raw_description": "Test", "qty": "1", "unit_price": "100.00"}],
+            },
+        ).json()
+        assert p_att["has_attachment"] is True
+        att = adm.get(f"/api/purchases/{p_att['id']}/attachment").json()
+        assert att["attachment_name"] == "bill.jpg"
+        assert att["attachment_data"].startswith("data:image/jpeg")
+
+        # Price overview endpoint works cleanly
+        ov = adm.get("/api/price-intelligence/overview")
+        assert ov.status_code == 200
     finally:
         app.dependency_overrides.clear()

@@ -28,6 +28,9 @@ class PurchaseCreate(BaseModel):
     entry_mode: EntryMode = "STRUCTURED"
     freight_charges: Decimal = Decimal("0.00")
     notes: Optional[str] = None
+    attachment_name: Optional[str] = None
+    attachment_mime: Optional[str] = None
+    attachment_data: Optional[str] = None
     items: List[PurchaseItemCreate] = Field(..., min_length=1)
 
 
@@ -69,6 +72,8 @@ class PurchaseResponse(BaseModel):
     grand_total: Decimal
     status: str
     notes: Optional[str] = None
+    attachment_name: Optional[str] = None
+    has_attachment: bool = False
     rejection_reason: Optional[str] = None
     approved_at: Optional[datetime] = None
     items: List[PurchaseItemResponse] = []

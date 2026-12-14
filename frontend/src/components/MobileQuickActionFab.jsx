@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, FileText, ShoppingBag, UserPlus, Sparkles, X } from 'lucide-react';
+import { Plus, FileText, ShoppingBag, UserPlus, Sparkles, X, Building2 } from 'lucide-react';
 
 export const MobileQuickActionFab = ({
   onOpenInvoice,
   onOpenOrder,
   onOpenCustomer,
+  onOpenPurchase,
   onOpenAI,
   isOpenModal = false
 }) => {
@@ -38,6 +39,12 @@ export const MobileQuickActionFab = ({
       icon: ShoppingBag,
       color: 'bg-sky-500 text-white',
       action: onOpenOrder
+    },
+    {
+      label: 'New Purchase Bill',
+      icon: Building2,
+      color: 'bg-teal-500 text-slate-950',
+      action: onOpenPurchase
     },
     {
       label: 'New Customer',

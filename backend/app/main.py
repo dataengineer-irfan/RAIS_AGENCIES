@@ -20,6 +20,9 @@ try:
         _conn.execute(_text("ALTER TABLE customers ADD COLUMN IF NOT EXISTS payment_terms VARCHAR(100) NULL"))
         _conn.execute(_text("ALTER TABLE customers ADD COLUMN IF NOT EXISTS preferred_payment_method VARCHAR(50) NULL"))
         _conn.execute(_text("ALTER TABLE customers ADD COLUMN IF NOT EXISTS opening_payable_balance NUMERIC(12,2) NOT NULL DEFAULT 0.00"))
+        _conn.execute(_text("ALTER TABLE purchases ADD COLUMN IF NOT EXISTS attachment_name VARCHAR(255) NULL"))
+        _conn.execute(_text("ALTER TABLE purchases ADD COLUMN IF NOT EXISTS attachment_mime VARCHAR(100) NULL"))
+        _conn.execute(_text("ALTER TABLE purchases ADD COLUMN IF NOT EXISTS attachment_data TEXT NULL"))
         _conn.commit()
 except Exception as _init_err:
     import logging
