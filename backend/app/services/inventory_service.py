@@ -7,7 +7,7 @@ from app.models.catalogue import Product
 from app.models.inventory import StockMovement
 from app.models.invoice import Invoice, InvoiceItem
 from app.models.order import Order
-from app.schemas.inventory import ReceiveStockRequest, AdjustStockRequest
+from app.schemas.inventory import ReceiveStockRequest, AdjustStockRequest, BulkAuditStockRequest
 from app.services.sequence_service import SequenceService
 from app.services.audit_service import AuditService
 from app.core.exceptions import EntityNotFoundException, InvalidFinancialOperationException
@@ -573,3 +573,66 @@ class InventoryService:
             created_by_id=user_id
         )
         db.add(movement)
+
+    @staticmethod
+    def bulk_physical_audit(db: Session, req: BulkAuditStockRequest, user_id: Optional[str] = None) -> dict:
+        """
+        Single-request physical stock count baseline update (zero polling/egress bloat).
+        Updates only products whose physical count differs from current_stock.
+        """
+        updated_items = []
+        adj_prefix = SequenceService.get_next_sequence(db, "AUD")
+        prod_ids = [it.product_id for it in req.items]
+        products = db.query(Product).filter(Product.id.in_(prod_ids)).with_for_update().all()
+        prod_map = {p.id: p for p in products}
+
+        for item in req.items:
+            prod = prod_map.get(item.product_id)
+            if not prod:
+                continue
+            prev_stock = Decimal(str(prod.current_stock or "0.00"))
+            target_stock = Decimal(str(item.actual_stock)).quantize(Decimal("0.01"))
+            delta = (target_stock - prev_stock).quantize(Decimal("0.01"))
+            if abs(delta) < Decimal("0.01"):
+                continue
+
+            prod.current_stock = target_stock
+            mtype = "ADJUSTMENT_INCREASE" if delta > Decimal("0.00") else "ADJUSTMENT_DECREASE"
+            mov = StockMovement(
+                product_id=prod.id,
+                movement_type=mtype,
+                quantity_change=delta,
+                previous_stock=prev_stock,
+                new_stock=target_stock,
+                unit=prod.packaging_unit or "PACKET",
+                reference_type="MANUAL_ADJUSTMENT",
+                reference_number=adj_prefix,
+                reason=req.reason.replace("_", " ").title(),
+                notes=req.notes or f"Physical depot stock audit ({prev_stock} -> {target_stock})",
+                created_by_id=user_id,
+            )
+            db.add(mov)
+            updated_items.append({
+                "product_id": prod.id,
+                "name": prod.name,
+                "previous_stock": float(prev_stock),
+                "new_stock": float(target_stock),
+                "delta": float(delta),
+            })
+
+        if updated_items:
+            AuditService.log(
+                db=db,
+                action="BULK_PHYSICAL_AUDIT",
+                entity_name="StockMovement",
+                entity_id=adj_prefix,
+                user_id=user_id,
+                after_state={"audit_ref": adj_prefix, "updated_count": len(updated_items)},
+            )
+        db.commit()
+        return {
+            "success": True,
+            "audit_number": adj_prefix,
+            "updated_count": len(updated_items),
+            "items": updated_items,
+        }

@@ -481,6 +481,10 @@ export const inventoryApi = {
     const res = await api.post('/inventory/adjust', data);
     return res.data;
   },
+  bulkAuditStock: async (data) => {
+    const res = await api.post('/inventory/bulk-audit', data);
+    return res.data;
+  },
   getMovements: async (params = {}) => {
     return cachedGet('/inventory/movements', { params });
   },

@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Building2, Plus, CheckCircle2, XCircle, AlertTriangle, Send, Search,
-  IndianRupee, ArrowLeftRight, RotateCcw, Paperclip, X, FileText, TrendingUp
+  IndianRupee, ArrowLeftRight, RotateCcw, Paperclip, X, FileText, TrendingUp,
+  ChevronDown, ChevronUp, Pencil, Trash2, Boxes
 } from 'lucide-react';
-import api, { catalogueApi } from '../services/api';
+import api, { catalogueApi, clearApiCache } from '../services/api';
+import { emitDataUpdated } from '../utils/eventBus';
 import { PurchaseBuilderModal } from '../components/PurchaseBuilderModal';
 
 const formatINR = (v) =>
@@ -37,6 +39,10 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
 
   // Modals
   const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
+  const [editingPurchase, setEditingPurchase] = useState(null);
+  const [expandedBillIds, setExpandedBillIds] = useState({});
+  const [deleteConfirmBill, setDeleteConfirmBill] = useState(null);
+  const [deletingBill, setDeletingBill] = useState(false);
   const [vendorModalOpen, setVendorModalOpen] = useState(false);
   const [actionModal, setActionModal] = useState(null); // { type: 'payment' | 'contra' | 'return', purchaseId? }
   const [attachmentPreview, setAttachmentPreview] = useState(null);
@@ -165,15 +171,48 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
     if (res.data?.id) setSelectedVendorId(res.data.id);
   };
 
-  const handlePurchaseAction = async (id, action) => {
-    if (action === 'reject') {
-      const reason = window.prompt('Reason for rejecting this purchase?') || 'Needs correction';
-      await api.post(`/purchases/${id}/reject`, { reason });
-    } else {
-      await api.post(`/purchases/${id}/${action}`);
+  const toggleBillExpand = (billId) => {
+    setExpandedBillIds((prev) => ({ ...prev, [billId]: !prev[billId] }));
+  };
+
+  const handlePurchaseAction = async (id, action, options = {}) => {
+    try {
+      if (action === 'reject') {
+        const reason = window.prompt('Reason for rejecting this purchase?') || 'Needs correction';
+        await api.post(`/purchases/${id}/reject`, { reason });
+      } else if (action === 'approve') {
+        await api.post(`/purchases/${id}/approve`, {
+          sync_stock: Boolean(options.sync_stock),
+          update_cost: true,
+          remember_aliases: true,
+        });
+      } else {
+        await api.post(`/purchases/${id}/${action}`);
+      }
+      clearApiCache();
+      emitDataUpdated('purchase-saved');
+      await loadCore();
+      if (selectedVendorId) await loadPartyLedger(selectedVendorId);
+    } catch (err) {
+      window.alert(err?.response?.data?.detail || `Failed to ${action} purchase bill.`);
     }
-    await loadCore();
-    if (selectedVendorId) await loadPartyLedger(selectedVendorId);
+  };
+
+  const handleConfirmDeleteBill = async () => {
+    if (!deleteConfirmBill) return;
+    setDeletingBill(true);
+    try {
+      await api.delete(`/purchases/${deleteConfirmBill.id}`);
+      setDeleteConfirmBill(null);
+      clearApiCache();
+      emitDataUpdated('purchase-saved');
+      await loadCore();
+      if (selectedVendorId) await loadPartyLedger(selectedVendorId);
+    } catch (err) {
+      window.alert(err?.response?.data?.detail || 'Failed to delete purchase bill.');
+    } finally {
+      setDeletingBill(false);
+    }
   };
 
   const handleAccountingApprove = async (kind, id) => {
@@ -191,14 +230,17 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
     }
   };
 
-  const openActionModal = (type) => {
-    const defaultPurId = selectedVendorBills[0]?.id || '';
+  const openActionModal = (type, purchase = null) => {
+    const defaultPurId = purchase?.id || selectedVendorBills[0]?.id || '';
+    const defaultAmt = purchase
+      ? Math.max(0, parseFloat(purchase.grand_total || 0) - parseFloat(purchase.paid_amount || 0))
+      : 0;
     const defaultContraAmt = ledgerData
       ? Math.min(Math.max(0, ledgerData.payable_by_rais), Math.max(0, ledgerData.receivable_by_rais))
       : '';
     setActionForm({
       date: new Date().toISOString().slice(0, 10),
-      amount: type === 'contra' && defaultContraAmt > 0 ? String(defaultContraAmt) : '',
+      amount: type === 'contra' && defaultContraAmt > 0 ? String(defaultContraAmt) : (type === 'payment' && defaultAmt > 0 ? defaultAmt.toFixed(2) : ''),
       payment_mode: 'UPI',
       reference_number: '',
       reason: 'DAMAGED',
@@ -423,7 +465,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    <button onClick={() => setPurchaseModalOpen(true)} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">
+                    <button onClick={() => { setEditingPurchase(null); setPurchaseModalOpen(true); }} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">
                       <Plus className="w-3.5 h-3.5" /> Bill
                     </button>
                     <button onClick={() => openActionModal('payment')} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold">
@@ -505,51 +547,158 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                 )}
 
                 {dossierTab === 'bills' && (
-                  <div className="space-y-2 max-h-[340px] overflow-y-auto">
+                  <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-0.5">
                     {selectedVendorBills.length === 0 && (
                       <div className="text-center py-6 text-xs text-slate-400">No purchase bills for this vendor yet.</div>
                     )}
-                    {selectedVendorBills.map((p) => (
-                      <div key={p.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <div className="font-bold text-sm flex items-center gap-2">
-                              <span>{p.purchase_number}</span>
-                              {p.supplier_invoice_no && <span className="text-xs text-slate-500">({p.supplier_invoice_no})</span>}
-                              <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${STATUS_BADGE[p.status] || ''}`}>{p.status}</span>
+                    {selectedVendorBills.map((p) => {
+                      const isExpanded = Boolean(expandedBillIds[p.id]);
+                      const paidAmt = parseFloat(p.paid_amount || 0);
+                      const grandAmt = parseFloat(p.grand_total || 0);
+                      const payStatus = paidAmt >= grandAmt - 0.01 && grandAmt > 0 ? 'PAID' : (paidAmt > 0.01 ? 'PARTIAL' : 'UNPAID');
+                      const canEditOrDelete = p.status !== 'APPROVED' || isAdmin;
+
+                      return (
+                        <div key={p.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="font-bold text-sm flex items-center flex-wrap gap-1.5">
+                                <span>{p.purchase_number}</span>
+                                {p.supplier_invoice_no && <span className="text-xs text-slate-500">({p.supplier_invoice_no})</span>}
+                                <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${STATUS_BADGE[p.status] || ''}`}>{p.status}</span>
+                                {p.stock_synced && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300">
+                                    <Boxes className="w-3 h-3" /> Stock Synced ✓
+                                  </span>
+                                )}
+                                {p.status === 'APPROVED' && (
+                                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                                    payStatus === 'PAID'
+                                      ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                                      : payStatus === 'PARTIAL'
+                                        ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                        : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                  }`}>
+                                    {payStatus}{payStatus === 'PARTIAL' ? ` (₹${paidAmt.toFixed(0)} paid)` : ''}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500">{p.invoice_date} • {p.entry_mode} • {p.items?.length || 0} item(s)</div>
                             </div>
-                            <div className="text-[11px] text-slate-500">{p.invoice_date} • {p.entry_mode} • {p.items?.length || 0} item(s)</div>
+                            <div className="text-right font-black text-base">{formatINR(p.grand_total)}</div>
                           </div>
-                          <div className="text-right font-black text-base">{formatINR(p.grand_total)}</div>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-700/60">
-                          <div>
-                            {p.has_attachment && (
-                              <button onClick={() => handleViewAttachment(p.id)} className="inline-flex items-center gap-1 text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline">
-                                <Paperclip className="w-3.5 h-3.5" /> View Bill ({p.attachment_name})
+
+                          {/* Expandable Items Breakdown Table */}
+                          {isExpanded && Array.isArray(p.items) && p.items.length > 0 && (
+                            <div className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-x-auto">
+                              <table className="w-full text-[11px] text-left">
+                                <thead className="bg-slate-100 dark:bg-slate-800 text-slate-500 font-bold uppercase text-[10px]">
+                                  <tr>
+                                    <th className="py-1.5 px-2">Item</th>
+                                    <th className="py-1.5 px-2 text-right">Qty</th>
+                                    <th className="py-1.5 px-2 text-right">Stock +</th>
+                                    <th className="py-1.5 px-2 text-right">Rate</th>
+                                    <th className="py-1.5 px-2 text-right">Total</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                  {p.items.map((it, i) => {
+                                    const stockQty = it.stock_qty ?? (parseFloat(it.qty || 0) * parseFloat(it.units_per_pack || 1));
+                                    return (
+                                      <tr key={it.id || i}>
+                                        <td className="py-1.5 px-2 font-semibold">
+                                          {it.raw_description}
+                                          {it.product_id && <span className="ml-1 text-[9px] text-emerald-600 dark:text-emerald-400 font-bold">SKU✓</span>}
+                                          {it.price_anomaly_flag && <span className="ml-1 text-[9px] text-amber-600 font-bold">↑Hike</span>}
+                                        </td>
+                                        <td className="py-1.5 px-2 text-right font-mono">{it.qty}</td>
+                                        <td className="py-1.5 px-2 text-right font-mono text-sky-600 dark:text-sky-400">+{Number(stockQty).toFixed(0)}</td>
+                                        <td className="py-1.5 px-2 text-right font-mono">{formatINR(it.unit_price)}</td>
+                                        <td className="py-1.5 px-2 text-right font-mono font-bold">{formatINR(it.line_total)}</td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200 dark:border-slate-700/60">
+                            <div className="flex flex-wrap items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => toggleBillExpand(p.id)}
+                                className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-emerald-600"
+                              >
+                                {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                <span>{isExpanded ? 'Hide Items' : `Preview Items (${p.items?.length || 0})`}</span>
                               </button>
-                            )}
-                          </div>
-                          <div className="flex gap-1.5">
-                            {(p.status === 'DRAFT' || p.status === 'REJECTED') && (
-                              <button onClick={() => handlePurchaseAction(p.id, 'submit')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 text-white text-xs font-bold">
-                                <Send className="w-3 h-3" /> Submit
-                              </button>
-                            )}
-                            {isAdmin && p.status === 'SUBMITTED' && (
-                              <>
-                                <button onClick={() => handlePurchaseAction(p.id, 'approve')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">
-                                  <CheckCircle2 className="w-3 h-3" /> Approve
+                              {p.has_attachment && (
+                                <button onClick={() => handleViewAttachment(p.id)} className="inline-flex items-center gap-1 text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline">
+                                  <Paperclip className="w-3.5 h-3.5" /> View Bill ({p.attachment_name})
                                 </button>
-                                <button onClick={() => handlePurchaseAction(p.id, 'reject')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-bold">
-                                  <XCircle className="w-3 h-3" /> Reject
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {canEditOrDelete && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => { setEditingPurchase(p); setPurchaseModalOpen(true); }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-amber-500 hover:text-white text-xs font-bold transition"
+                                    title="Edit / Modify Bill & Items"
+                                  >
+                                    <Pencil className="w-3 h-3" /> Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteConfirmBill(p)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 hover:bg-rose-600 hover:text-white text-xs font-bold transition"
+                                    title="Delete Bill (Reverses Stock & Payable)"
+                                  >
+                                    <Trash2 className="w-3 h-3" /> Delete
+                                  </button>
+                                </>
+                              )}
+                              {p.status === 'APPROVED' && payStatus !== 'PAID' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openActionModal('payment', p)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold"
+                                >
+                                  <IndianRupee className="w-3 h-3" /> Pay Bill
                                 </button>
-                              </>
-                            )}
+                              )}
+                              {(p.status === 'DRAFT' || p.status === 'REJECTED') && (
+                                <>
+                                  <button onClick={() => handlePurchaseAction(p.id, 'submit')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 text-white text-xs font-bold">
+                                    <Send className="w-3 h-3" /> Submit
+                                  </button>
+                                  {isAdmin && (
+                                    <button onClick={() => handlePurchaseAction(p.id, 'approve', { sync_stock: true })} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">
+                                      <CheckCircle2 className="w-3 h-3" /> Approve & Add Stock
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                              {isAdmin && p.status === 'SUBMITTED' && (
+                                <>
+                                  <button onClick={() => handlePurchaseAction(p.id, 'approve', { sync_stock: true })} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">
+                                    <CheckCircle2 className="w-3 h-3" /> Approve & Add Stock
+                                  </button>
+                                  <button onClick={() => handlePurchaseAction(p.id, 'approve', { sync_stock: false })} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-600 text-white text-xs font-bold" title="Approve accounting only without modifying stock">
+                                    Approve (No Stock)
+                                  </button>
+                                  <button onClick={() => handlePurchaseAction(p.id, 'reject')} className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-600 text-white text-xs font-bold">
+                                    <XCircle className="w-3 h-3" /> Reject
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </>
@@ -580,7 +729,8 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                 )}
                 {isAdmin && (
                   <>
-                    <button onClick={() => handlePurchaseAction(p.id, 'approve')} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve</button>
+                    <button onClick={() => handlePurchaseAction(p.id, 'approve', { sync_stock: true })} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve & Add Stock</button>
+                    <button onClick={() => handlePurchaseAction(p.id, 'approve', { sync_stock: false })} className="px-2.5 py-1.5 rounded-lg bg-slate-600 text-white text-xs font-bold">No Stock</button>
                     <button onClick={() => handlePurchaseAction(p.id, 'reject')} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Reject</button>
                   </>
                 )}
@@ -669,15 +819,55 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
       {/* Purchase Builder Modal */}
       <PurchaseBuilderModal
         isOpen={purchaseModalOpen}
-        onClose={() => setPurchaseModalOpen(false)}
+        onClose={() => { setPurchaseModalOpen(false); setEditingPurchase(null); }}
         vendors={vendors}
         products={products}
         initialVendorId={selectedVendorId}
+        purchaseToEdit={editingPurchase}
+        isAdmin={isAdmin}
         onSaved={() => {
           loadCore();
           if (selectedVendorId) loadPartyLedger(selectedVendorId);
         }}
       />
+
+      {/* Delete Purchase Bill Confirmation Modal */}
+      {deleteConfirmBill && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 w-full max-w-sm space-y-3 shadow-2xl">
+            <h3 className="font-black text-base text-rose-600 dark:text-rose-400 flex items-center gap-2">
+              <Trash2 className="w-4 h-4" />
+              Delete Bill {deleteConfirmBill.purchase_number}?
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Total: <strong>{formatINR(deleteConfirmBill.grand_total)}</strong> ({deleteConfirmBill.status})
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {deleteConfirmBill.stock_synced
+                ? 'This will remove the bill, erase its price history, and subtract synced quantities back out of Depot Inventory stock.'
+                : 'This will remove the purchase bill and any linked price history from the ledger.'}
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                disabled={deletingBill}
+                onClick={() => setDeleteConfirmBill(null)}
+                className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingBill}
+                onClick={handleConfirmDeleteBill}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {deletingBill ? 'Deleting...' : 'Confirm Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add Vendor Modal */}
       {vendorModalOpen && (

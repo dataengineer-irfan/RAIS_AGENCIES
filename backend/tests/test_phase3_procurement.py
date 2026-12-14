@@ -73,6 +73,117 @@ def test_structured_and_quick_purchase_hitl_and_stock_isolation(db):
     finally:
         app.dependency_overrides.clear()
 
-    # Verify stock isolation
+    # Verify stock isolation when sync_stock is omitted/false
     db.refresh(product)
     assert product.current_stock == stock_before
+
+
+def test_purchase_edit_delete_stock_sync_case_conversion_and_bulk_audit(db):
+    from app.models.product_alias import ProductAlias
+    from app.models.inventory import StockMovement
+
+    vendor = Customer(
+        customer_code="VEND-JUB",
+        business_name="Jubilee Enterprises",
+        contact_person="Jubilee",
+        phone="9848000001",
+        address_line1="Rayachoty",
+        party_type="SUPPLIER",
+    )
+    db.add(vendor)
+    db.commit()
+
+    product = db.query(Product).first()
+    product.current_stock = Decimal("10.00")
+    product.base_price = Decimal("350.00")
+    db.commit()
+
+    adm_client = _client_as(db, "admin")
+    try:
+        # 1. Create + Auto-approve + Sync Stock with 2 cases x 4 units_per_pack = +8 pkts at ₹250/pkt
+        r = adm_client.post(
+            "/api/purchases",
+            json={
+                "vendor_id": vendor.id,
+                "supplier_invoice_no": "JUB-001",
+                "invoice_date": "2026-12-14",
+                "entry_mode": "DOCUMENT",
+                "auto_approve": True,
+                "sync_stock": True,
+                "update_cost": True,
+                "remember_aliases": True,
+                "items": [
+                    {
+                        "product_id": product.id,
+                        "raw_description": "JUBILEE FRIES 6MM CASE",
+                        "qty": "2",
+                        "units_per_pack": "4",
+                        "unit": "CASE",
+                        "unit_price": "1000.00",
+                    }
+                ],
+            },
+        )
+        assert r.status_code == 200, r.text
+        pur = r.json()
+        assert pur["status"] == "APPROVED"
+        assert pur["stock_synced"] is True
+        assert Decimal(str(pur["items"][0]["units_per_pack"])) == Decimal("4")
+        assert Decimal(str(pur["items"][0]["stock_qty"])) == Decimal("8.00")
+
+        db.refresh(product)
+        assert product.current_stock == Decimal("18.00")
+        assert product.purchase_cost == Decimal("250.00")
+
+        alias = db.query(ProductAlias).filter(ProductAlias.vendor_id == vendor.id).first()
+        assert alias is not None
+        assert alias.product_id == product.id
+
+        # 2. Edit APPROVED bill qty 2 -> 3 cases (+12 pkts instead of +8 => net stock 10 + 12 = 22)
+        r_upd = adm_client.put(
+            f"/api/purchases/{pur['id']}",
+            json={
+                "supplier_invoice_no": "JUB-001",
+                "invoice_date": "2026-12-14",
+                "entry_mode": "DOCUMENT",
+                "keep_existing_attachment": True,
+                "items": [
+                    {
+                        "product_id": product.id,
+                        "raw_description": "JUBILEE FRIES 6MM CASE",
+                        "qty": "3",
+                        "units_per_pack": "4",
+                        "unit": "CASE",
+                        "unit_price": "1040.00",
+                    }
+                ],
+            },
+        )
+        assert r_upd.status_code == 200, r_upd.text
+        db.refresh(product)
+        assert product.current_stock == Decimal("22.00")
+        assert product.purchase_cost == Decimal("260.00")
+
+        # 3. Delete APPROVED bill => rolls back stock 22 -> 10 cleanly
+        r_del = adm_client.delete(f"/api/purchases/{pur['id']}")
+        assert r_del.status_code == 200, r_del.text
+        assert r_del.json()["stock_reversed"] is True
+        db.refresh(product)
+        assert product.current_stock == Decimal("10.00")
+        assert db.query(StockMovement).filter(StockMovement.reference_number == pur["purchase_number"]).count() == 0
+
+        # 4. Bulk Physical Stock Audit sets real shelf count cleanly in 1 transaction
+        r_aud = adm_client.post(
+            "/api/inventory/bulk-audit",
+            json={
+                "items": [{"product_id": product.id, "actual_stock": "14.00"}],
+                "reason": "PHYSICAL_COUNT",
+                "notes": "Freezer count check",
+            },
+        )
+        assert r_aud.status_code == 200, r_aud.text
+        assert r_aud.json()["updated_count"] == 1
+        db.refresh(product)
+        assert product.current_stock == Decimal("14.00")
+    finally:
+        app.dependency_overrides.clear()

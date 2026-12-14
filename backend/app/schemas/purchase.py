@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Optional, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 EntryMode = Literal["STRUCTURED", "QUICK", "DOCUMENT"]
@@ -13,6 +13,7 @@ class PurchaseItemCreate(BaseModel):
     brand: Optional[str] = None
     pack_size: Optional[str] = None
     qty: Decimal = Field(..., gt=0)
+    units_per_pack: Decimal = Field(default=Decimal("1"), gt=0)
     unit: str = "PACKET"
     unit_price: Decimal = Field(..., ge=0)
     discount: Decimal = Decimal("0.00")
@@ -31,7 +32,35 @@ class PurchaseCreate(BaseModel):
     attachment_name: Optional[str] = None
     attachment_mime: Optional[str] = None
     attachment_data: Optional[str] = None
+    auto_approve: bool = False
+    sync_stock: bool = False
+    update_cost: bool = True
+    remember_aliases: bool = True
     items: List[PurchaseItemCreate] = Field(..., min_length=1)
+
+
+class PurchaseUpdate(BaseModel):
+    vendor_id: Optional[str] = None
+    supplier_invoice_no: Optional[str] = None
+    invoice_date: Optional[date] = None
+    receipt_date: Optional[date] = None
+    entry_mode: Optional[EntryMode] = None
+    freight_charges: Decimal = Decimal("0.00")
+    notes: Optional[str] = None
+    attachment_name: Optional[str] = None
+    attachment_mime: Optional[str] = None
+    attachment_data: Optional[str] = None
+    keep_existing_attachment: bool = True
+    sync_stock: Optional[bool] = None
+    update_cost: bool = True
+    remember_aliases: bool = True
+    items: List[PurchaseItemCreate] = Field(..., min_length=1)
+
+
+class PurchaseApproveRequest(BaseModel):
+    sync_stock: bool = False
+    update_cost: bool = True
+    remember_aliases: bool = True
 
 
 class PurchaseRejectRequest(BaseModel):
@@ -45,6 +74,8 @@ class PurchaseItemResponse(BaseModel):
     brand: Optional[str] = None
     pack_size: Optional[str] = None
     qty: Decimal
+    units_per_pack: Decimal = Decimal("1")
+    stock_qty: Optional[Decimal] = None
     unit: str
     unit_price: Decimal
     discount: Decimal
@@ -53,8 +84,7 @@ class PurchaseItemResponse(BaseModel):
     price_anomaly_flag: bool
     override_reason: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class PurchaseResponse(BaseModel):
@@ -74,9 +104,10 @@ class PurchaseResponse(BaseModel):
     notes: Optional[str] = None
     attachment_name: Optional[str] = None
     has_attachment: bool = False
+    stock_synced: bool = False
+    paid_amount: Decimal = Decimal("0.00")
     rejection_reason: Optional[str] = None
     approved_at: Optional[datetime] = None
     items: List[PurchaseItemResponse] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

@@ -21,3 +21,14 @@ export const emitDataUpdated = (type = 'generic', detail = {}) => {
     }
   }
 };
+
+export const onDataUpdated = (type, handler) => {
+  if (typeof window === 'undefined' || typeof handler !== 'function') return () => {};
+  const listener = (ev) => {
+    if (!type || ev?.detail?.type === type) {
+      handler(ev.detail);
+    }
+  };
+  window.addEventListener('rais:data-updated', listener);
+  return () => window.removeEventListener('rais:data-updated', listener);
+};

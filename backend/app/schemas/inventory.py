@@ -62,6 +62,17 @@ class AdjustStockRequest(BaseModel):
     reason: str = Field(..., description="DAMAGED, EXPIRED, CORRECTION, WASTAGE, PHYSICAL_COUNT, OTHER")
     notes: Optional[str] = None
 
+
+class BulkAuditItem(BaseModel):
+    product_id: str
+    actual_stock: Decimal = Field(..., ge=0)
+
+
+class BulkAuditStockRequest(BaseModel):
+    items: List[BulkAuditItem] = Field(..., min_length=1)
+    reason: str = "PHYSICAL_COUNT"
+    notes: Optional[str] = None
+
 class StockMovementResponse(BaseModel):
     id: str
     product_id: str

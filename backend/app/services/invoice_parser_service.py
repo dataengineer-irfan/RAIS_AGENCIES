@@ -36,7 +36,13 @@ class InvoiceParserService:
     """
 
     @classmethod
-    def parse_invoice_file(cls, file_bytes: bytes, filename: str, db: Session) -> Dict[str, Any]:
+    def parse_invoice_file(
+        cls,
+        file_bytes: bytes,
+        filename: str,
+        db: Session,
+        vendor_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         ext = filename.lower().split('.')[-1] if '.' in filename else ''
         extracted_text = ""
 
@@ -53,15 +59,52 @@ class InvoiceParserService:
         # If text was extracted, parse structured fields
         parsed_data = cls._parse_text_content(extracted_text, filename)
         
-        # Match each parsed item against the catalogue in database
+        # Match each parsed item against ProductAlias first, then the active catalogue
         all_products = db.query(Product).filter(Product.is_active == True).all()
+        prod_by_id = {p.id: p for p in all_products}
         categories = db.query(Category).all()
         cat_map = {c.id: c.code for c in categories}
         cat_name_map = {c.code: c.name for c in categories}
 
+        alias_map = {}
+        try:
+            from app.models.product_alias import ProductAlias
+            aq = db.query(ProductAlias)
+            if vendor_id:
+                aq = aq.filter(ProductAlias.vendor_id == vendor_id)
+            for al in aq.all():
+                if al.raw_name and al.product_id in prod_by_id:
+                    key = re.sub(r'\s+', ' ', al.raw_name.strip().lower())
+                    alias_map[key] = al
+        except Exception:
+            alias_map = {}
+
         matched_items = []
         for idx, it in enumerate(parsed_data.get("items", [])):
-            match_res = cls._match_item_to_catalogue(it["supplier_item"], all_products, cat_map)
+            raw_key = re.sub(r'\s+', ' ', (it.get("supplier_item") or "").strip().lower())
+            saved_alias = alias_map.get(raw_key)
+            units_per_pack = 1.0
+            if saved_alias and saved_alias.product_id in prod_by_id:
+                ap = prod_by_id[saved_alias.product_id]
+                c_code = cat_map.get(ap.category_id, "VEG")
+                match_res = {
+                    "is_matched": True,
+                    "confidence": 100.0,
+                    "product_id": ap.id,
+                    "sku": ap.sku,
+                    "product_name": ap.name,
+                    "suggested_category_code": c_code,
+                    "suggested_sku": ap.sku,
+                }
+                if saved_alias.pack_size:
+                    m_up = re.search(r"\[x(\d+(?:\.\d+)?)\]", saved_alias.pack_size)
+                    if m_up:
+                        try:
+                            units_per_pack = max(1.0, float(m_up.group(1)))
+                        except Exception:
+                            pass
+            else:
+                match_res = cls._match_item_to_catalogue(it["supplier_item"], all_products, cat_map)
             
             item_entry = {
                 "id": idx + 1,
@@ -69,6 +112,7 @@ class InvoiceParserService:
                 "invoiced_qty": it["invoiced_qty"],
                 "unit_description": it["unit_description"],
                 "pack_ratio": it["pack_ratio"],
+                "units_per_pack": units_per_pack,
                 "packets": it["packets"],
                 "purchase_cost": it["purchase_cost"],
                 "line_total": it["line_total"],

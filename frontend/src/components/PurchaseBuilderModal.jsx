@@ -3,7 +3,8 @@ import {
   X, Upload, FileText, Zap, Plus, Trash2, AlertTriangle, CheckCircle2,
   Camera, Loader2, Sparkles, IndianRupee
 } from 'lucide-react';
-import api from '../services/api';
+import api, { clearApiCache } from '../services/api';
+import { emitDataUpdated } from '../utils/eventBus';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 const EMPTY_ROW = () => ({
@@ -11,6 +12,7 @@ const EMPTY_ROW = () => ({
   raw_description: '',
   pack_size: '',
   qty: '1',
+  units_per_pack: '1',
   unit: 'PACKET',
   unit_price: '',
   discount: '0',
@@ -57,10 +59,13 @@ export const PurchaseBuilderModal = ({
   vendors = [],
   products = [],
   initialVendorId = '',
+  purchaseToEdit = null,
+  isAdmin = false,
   onSaved,
 }) => {
   useBodyScrollLock(isOpen);
 
+  const isEditMode = Boolean(purchaseToEdit?.id);
   const [entryMode, setEntryMode] = useState('DOCUMENT');
   const [vendorId, setVendorId] = useState(initialVendorId || '');
   const [supplierInvoiceNo, setSupplierInvoiceNo] = useState('');
@@ -70,6 +75,10 @@ export const PurchaseBuilderModal = ({
   const [notes, setNotes] = useState('');
   const [rows, setRows] = useState([EMPTY_ROW()]);
   const [attachment, setAttachment] = useState(null); // { name, mime, dataUrl }
+  const [keepExistingAttachment, setKeepExistingAttachment] = useState(true);
+  const [syncStock, setSyncStock] = useState(true);
+  const [updateCost, setUpdateCost] = useState(true);
+  const [rememberAliases, setRememberAliases] = useState(true);
   const [parsing, setParsing] = useState(false);
   const [parseBanner, setParseBanner] = useState('');
   const [priceCache, setPriceCache] = useState({});
@@ -78,18 +87,58 @@ export const PurchaseBuilderModal = ({
 
   useEffect(() => {
     if (isOpen) {
-      setVendorId(initialVendorId || vendors[0]?.id || '');
-      setSupplierInvoiceNo('');
-      setInvoiceDate(new Date().toISOString().slice(0, 10));
-      setReceiptDate(new Date().toISOString().slice(0, 10));
-      setFreightCharges('0');
-      setNotes('');
-      setRows([EMPTY_ROW()]);
-      setAttachment(null);
+      if (purchaseToEdit) {
+        setEntryMode(purchaseToEdit.entry_mode || 'STRUCTURED');
+        setVendorId(purchaseToEdit.vendor_id || initialVendorId || vendors[0]?.id || '');
+        setSupplierInvoiceNo(purchaseToEdit.supplier_invoice_no || '');
+        setInvoiceDate(String(purchaseToEdit.invoice_date || '').slice(0, 10) || new Date().toISOString().slice(0, 10));
+        setReceiptDate(String(purchaseToEdit.receipt_date || '').slice(0, 10) || new Date().toISOString().slice(0, 10));
+        setFreightCharges(String(purchaseToEdit.freight_charges ?? '0'));
+        setNotes(purchaseToEdit.notes || '');
+        setSyncStock(purchaseToEdit.status === 'APPROVED' ? Boolean(purchaseToEdit.stock_synced) : true);
+        setUpdateCost(true);
+        setRememberAliases(true);
+        setKeepExistingAttachment(Boolean(purchaseToEdit.has_attachment));
+        setAttachment(
+          purchaseToEdit.has_attachment
+            ? { name: purchaseToEdit.attachment_name || 'Attached Bill', mime: '', dataUrl: null, existing: true }
+            : null
+        );
+        const mappedRows = (purchaseToEdit.items || []).map((it) => {
+          if (it.product_id) fetchProductIntel(it.product_id);
+          return {
+            product_id: it.product_id || '',
+            raw_description: it.raw_description || '',
+            pack_size: it.pack_size || '',
+            qty: String(it.qty ?? '1'),
+            units_per_pack: String(it.units_per_pack ?? '1'),
+            unit: it.unit || 'PACKET',
+            unit_price: String(it.unit_price ?? '0'),
+            discount: String(it.discount ?? '0'),
+            tax_rate: String(it.tax_rate ?? '0'),
+            override_reason: it.override_reason || '',
+          };
+        });
+        setRows(mappedRows.length > 0 ? mappedRows : [EMPTY_ROW()]);
+      } else {
+        setEntryMode('DOCUMENT');
+        setVendorId(initialVendorId || vendors[0]?.id || '');
+        setSupplierInvoiceNo('');
+        setInvoiceDate(new Date().toISOString().slice(0, 10));
+        setReceiptDate(new Date().toISOString().slice(0, 10));
+        setFreightCharges('0');
+        setNotes('');
+        setRows([EMPTY_ROW()]);
+        setAttachment(null);
+        setKeepExistingAttachment(false);
+        setSyncStock(true);
+        setUpdateCost(true);
+        setRememberAliases(true);
+      }
       setParseBanner('');
       setError('');
     }
-  }, [isOpen, initialVendorId]);
+  }, [isOpen, initialVendorId, purchaseToEdit]);
 
   const fetchProductIntel = async (productId) => {
     if (!productId || priceCache[productId]) return;
@@ -121,22 +170,27 @@ export const PurchaseBuilderModal = ({
 
       if (dataUrl && dataUrl.length <= 680000) {
         setAttachment({ name: file.name, mime, dataUrl });
+        setKeepExistingAttachment(false);
       } else {
         setAttachment(null);
+        setKeepExistingAttachment(false);
         setParseBanner('Bill parsed, but file was too large to store (>450 KB). Save an image under 450 KB or compressed photo.');
       }
 
-      // 2. Call existing free local invoice parser
+      // 2. Call existing free local invoice parser (passing vendor_id for ProductAlias matching)
       const fd = new FormData();
       fd.append('file', file);
-      const res = await api.post('/inventory/parse-supplier-invoice', fd, {
+      const parserUrl = vendorId
+        ? `/inventory/parse-supplier-invoice?vendor_id=${encodeURIComponent(vendorId)}`
+        : '/inventory/parse-supplier-invoice';
+      const res = await api.post(parserUrl, fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       const parsed = res.data || {};
       if (parsed.invoice_number) setSupplierInvoiceNo(parsed.invoice_number);
       if (parsed.invoice_date) setInvoiceDate(parsed.invoice_date);
 
-      if (parsed.supplier_name && vendors.length > 0) {
+      if (parsed.supplier_name && vendors.length > 0 && !vendorId) {
         const sLower = parsed.supplier_name.toLowerCase();
         const matchV = vendors.find((v) =>
           v.business_name.toLowerCase().includes(sLower) || sLower.includes(v.business_name.toLowerCase())
@@ -153,8 +207,9 @@ export const PurchaseBuilderModal = ({
             raw_description: it.supplier_item || it.product_name || 'Item',
             pack_size: it.unit_description || '',
             qty: String(it.packets || it.invoiced_qty || it.quantity || 1),
+            units_per_pack: String(it.units_per_pack || 1),
             unit: 'PACKET',
-            unit_price: String(it.cost_per_packet || it.unit_price || it.rate || 0),
+            unit_price: String(it.purchase_cost || it.cost_per_packet || it.unit_price || it.rate || 0),
             discount: '0',
             tax_rate: '0',
             override_reason: '',
@@ -210,7 +265,7 @@ export const PurchaseBuilderModal = ({
     return { subtotal, discountTotal, taxTotal, freight, grandTotal, lineTotals };
   }, [rows, freightCharges]);
 
-  const handleSave = async (submitImmediately) => {
+  const handleSave = async (mode = 'draft') => {
     setError('');
     if (!vendorId) return setError('Please select a vendor / supplier.');
     const validRows = rows.filter((r) => r.raw_description.trim() && parseFloat(r.qty) > 0);
@@ -218,33 +273,65 @@ export const PurchaseBuilderModal = ({
 
     setSaving(true);
     try {
-      const payload = {
-        vendor_id: vendorId,
-        supplier_invoice_no: supplierInvoiceNo.trim() || null,
-        invoice_date: invoiceDate,
-        receipt_date: receiptDate || null,
-        entry_mode: entryMode,
-        freight_charges: parseFloat(freightCharges || 0),
-        notes: notes.trim() || null,
-        attachment_name: attachment?.name || null,
-        attachment_mime: attachment?.mime || null,
-        attachment_data: attachment?.dataUrl || null,
-        items: validRows.map((r) => ({
-          product_id: r.product_id || null,
-          raw_description: r.raw_description.trim(),
-          pack_size: r.pack_size || null,
-          qty: parseFloat(r.qty),
-          unit: r.unit || 'PACKET',
-          unit_price: parseFloat(r.unit_price || 0),
-          discount: parseFloat(r.discount || 0),
-          tax_rate: parseFloat(r.tax_rate || 0),
-          override_reason: r.override_reason?.trim() || null,
-        })),
-      };
-      const res = await api.post('/purchases', payload);
-      if (submitImmediately && res.data?.id) {
-        await api.post(`/purchases/${res.data.id}/submit`);
+      const approveNow = mode === 'approve' && isAdmin;
+      const submitNow = mode === 'submit';
+      const baseItems = validRows.map((r) => ({
+        product_id: r.product_id || null,
+        raw_description: r.raw_description.trim(),
+        pack_size: r.pack_size || null,
+        qty: parseFloat(r.qty),
+        units_per_pack: Math.max(0.01, parseFloat(r.units_per_pack || 1) || 1),
+        unit: r.unit || 'PACKET',
+        unit_price: parseFloat(r.unit_price || 0),
+        discount: parseFloat(r.discount || 0),
+        tax_rate: parseFloat(r.tax_rate || 0),
+        override_reason: r.override_reason?.trim() || null,
+      }));
+
+      let res;
+      if (isEditMode) {
+        res = await api.put(`/purchases/${purchaseToEdit.id}`, {
+          vendor_id: vendorId,
+          supplier_invoice_no: supplierInvoiceNo.trim() || null,
+          invoice_date: invoiceDate,
+          receipt_date: receiptDate || null,
+          entry_mode: entryMode,
+          freight_charges: parseFloat(freightCharges || 0),
+          notes: notes.trim() || null,
+          attachment_name: attachment?.existing ? purchaseToEdit.attachment_name : (attachment?.name || null),
+          attachment_mime: attachment?.existing ? purchaseToEdit.attachment_mime : (attachment?.mime || null),
+          attachment_data: attachment?.existing ? null : (attachment?.dataUrl || null),
+          keep_existing_attachment: keepExistingAttachment,
+          sync_stock: purchaseToEdit.status === 'APPROVED' ? syncStock : undefined,
+          update_cost: updateCost,
+          remember_aliases: rememberAliases,
+          items: baseItems,
+        });
+      } else {
+        res = await api.post('/purchases', {
+          vendor_id: vendorId,
+          supplier_invoice_no: supplierInvoiceNo.trim() || null,
+          invoice_date: invoiceDate,
+          receipt_date: receiptDate || null,
+          entry_mode: entryMode,
+          freight_charges: parseFloat(freightCharges || 0),
+          notes: notes.trim() || null,
+          attachment_name: attachment?.name || null,
+          attachment_mime: attachment?.mime || null,
+          attachment_data: attachment?.dataUrl || null,
+          auto_approve: approveNow,
+          sync_stock: approveNow ? syncStock : false,
+          update_cost: updateCost,
+          remember_aliases: rememberAliases,
+          items: baseItems,
+        });
+        if (submitNow && res.data?.id) {
+          await api.post(`/purchases/${res.data.id}/submit`);
+        }
       }
+
+      clearApiCache();
+      emitDataUpdated('purchase-saved', { purchase: res.data });
       if (onSaved) onSaved(res.data);
       onClose();
     } catch (err) {
@@ -264,10 +351,10 @@ export const PurchaseBuilderModal = ({
           <div>
             <h2 className="text-lg font-extrabold flex items-center gap-2">
               <FileText className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-              New Purchase Bill Entry
+              {isEditMode ? `Edit Purchase Bill ${purchaseToEdit.purchase_number}` : 'New Purchase Bill Entry'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Vyapar-style procurement • Stock remains isolated until separately approved
+              Preview stock impact, case-to-packet conversion, cost & margin before saving
             </p>
           </div>
           <button onClick={onClose} className="p-2 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800">
@@ -423,16 +510,24 @@ export const PurchaseBuilderModal = ({
 
             {rows.map((r, idx) => {
               const intel = r.product_id ? priceCache[r.product_id] : null;
+              const matchedProd = r.product_id ? products.find((p) => String(p.id) === String(r.product_id)) : null;
+              const up = Math.max(0.01, parseFloat(r.units_per_pack || 1) || 1);
+              const qtyNum = Math.max(0, parseFloat(r.qty || 0));
+              const addStockUnits = parseFloat((qtyNum * up).toFixed(2));
               const enteredRate = parseFloat(r.unit_price || 0);
+              const effUnitCost = addStockUnits > 0 ? (computed.lineTotals[idx] / addStockUnits) : (up > 0 ? enteredRate / up : enteredRate);
               const prevRate = intel?.latest_rate;
-              const isHike = Boolean(prevRate && enteredRate > prevRate);
-              const hikePct = isHike ? (((enteredRate - prevRate) / prevRate) * 100).toFixed(1) : null;
+              const isHike = Boolean(prevRate && effUnitCost > prevRate);
+              const hikePct = isHike ? (((effUnitCost - prevRate) / prevRate) * 100).toFixed(1) : null;
+              const currStock = matchedProd ? parseFloat(matchedProd.current_stock ?? 0) : null;
+              const sellPrice = matchedProd ? parseFloat(matchedProd.base_price ?? 0) : null;
+              const estMarginPct = sellPrice > 0 && effUnitCost > 0 ? (((sellPrice - effUnitCost) / sellPrice) * 100).toFixed(1) : null;
 
               return (
                 <div key={idx} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
                     <div className="sm:col-span-3">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Map RAIS SKU (Optional)</label>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Map RAIS SKU (For Stock & Cost)</label>
                       <select
                         value={r.product_id}
                         onChange={(e) => updateRow(idx, 'product_id', e.target.value)}
@@ -440,7 +535,7 @@ export const PurchaseBuilderModal = ({
                       >
                         <option value="">-- Raw Item --</option>
                         {products.map((p) => (
-                          <option key={p.id} value={p.id}>{p.name}</option>
+                          <option key={p.id} value={p.id}>{p.name} (Stock: {p.current_stock ?? 0})</option>
                         ))}
                       </select>
                     </div>
@@ -463,6 +558,17 @@ export const PurchaseBuilderModal = ({
                         className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
                       />
                     </div>
+                    <div className="sm:col-span-1">
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5" title="Packets per Case/Box">Units/Case</label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="1"
+                        value={r.units_per_pack}
+                        onChange={(e) => updateRow(idx, 'units_per_pack', e.target.value)}
+                        className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
+                      />
+                    </div>
                     <div className="sm:col-span-2">
                       <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Rate (₹) *</label>
                       <input
@@ -474,20 +580,8 @@ export const PurchaseBuilderModal = ({
                         className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold"
                       />
                     </div>
-                    {entryMode !== 'QUICK' && (
-                      <div className="sm:col-span-1">
-                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">GST %</label>
-                        <input
-                          type="number"
-                          step="0.5"
-                          value={r.tax_rate}
-                          onChange={(e) => updateRow(idx, 'tax_rate', e.target.value)}
-                          className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
-                        />
-                      </div>
-                    )}
-                    <div className={`${entryMode === 'QUICK' ? 'sm:col-span-2' : 'sm:col-span-1'} text-right`}>
-                      <div className="text-[10px] font-bold text-slate-500">Line Total</div>
+                    <div className="sm:col-span-1 text-right">
+                      <div className="text-[10px] font-bold text-slate-500">Total</div>
                       <div className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400">
                         ₹{computed.lineTotals[idx].toFixed(2)}
                       </div>
@@ -505,6 +599,23 @@ export const PurchaseBuilderModal = ({
                     </div>
                   </div>
 
+                  {/* Pre-Save Stock & Margin Live Preview Strip */}
+                  {matchedProd && (
+                    <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-sky-700 dark:text-sky-300">
+                        Stock Preview: {currStock} ➜ <strong>{(currStock + addStockUnits).toFixed(2).replace(/\.00$/, '')}</strong> (+{addStockUnits} {matchedProd.packaging_unit || 'pkts'})
+                      </span>
+                      <span className="font-semibold text-slate-600 dark:text-slate-300">
+                        Landed/Unit: <strong>₹{effUnitCost.toFixed(2)}</strong>
+                        {sellPrice > 0 && (
+                          <span className={`ml-2 font-bold ${parseFloat(estMarginPct || 0) >= 10 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                            • Sell ₹{sellPrice.toFixed(0)} (Margin {estMarginPct}%)
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  )}
+
                   {intel?.latest_rate != null && (
                     <div className={`text-[11px] px-2.5 py-1 rounded-lg flex flex-wrap items-center justify-between gap-2 ${
                       isHike
@@ -513,7 +624,7 @@ export const PurchaseBuilderModal = ({
                     }`}>
                       <span>
                         {isHike
-                          ? `⚠️ Price Hike: Last ₹${prevRate} → ₹${enteredRate} (+${hikePct}%)`
+                          ? `⚠️ Price Hike: Last ₹${prevRate} → ₹${effUnitCost.toFixed(2)} (+${hikePct}%)`
                           : `✓ Historical Rate: Last ₹${prevRate} • Min ₹${intel.lowest_rate} • Max ₹${intel.highest_rate}`}
                       </span>
                       {isHike && (
@@ -530,6 +641,24 @@ export const PurchaseBuilderModal = ({
               );
             })}
           </div>
+
+          {/* Inventory & Cost Sync Controls */}
+          {isAdmin && (
+            <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/60 flex flex-wrap gap-4 text-xs">
+              <label className="inline-flex items-center gap-2 font-bold text-emerald-800 dark:text-emerald-300 cursor-pointer">
+                <input type="checkbox" checked={syncStock} onChange={(e) => setSyncStock(e.target.checked)} className="rounded accent-emerald-600" />
+                <span>Add Qty to Depot Inventory Stock (Real Stock Sync)</span>
+              </label>
+              <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input type="checkbox" checked={updateCost} onChange={(e) => setUpdateCost(e.target.checked)} className="rounded accent-emerald-600" />
+                <span>Update Catalogue Cost (purchase_cost)</span>
+              </label>
+              <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input type="checkbox" checked={rememberAliases} onChange={(e) => setRememberAliases(e.target.checked)} className="rounded accent-emerald-600" />
+                <span>Remember Vendor Item Names</span>
+              </label>
+            </div>
+          )}
 
           {/* Notes & Summary */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -564,23 +693,47 @@ export const PurchaseBuilderModal = ({
           >
             Cancel
           </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => handleSave(false)}
-            className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 dark:bg-slate-700 text-white hover:bg-slate-700 disabled:opacity-50"
-          >
-            Save Draft
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => handleSave(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50"
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            {saving ? 'Saving...' : 'Save & Submit for Approval'}
-          </button>
+          {isEditMode ? (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => handleSave('edit')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              {saving ? 'Updating...' : 'Save Changes & Sync'}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSave('draft')}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 dark:bg-slate-700 text-white hover:bg-slate-700 disabled:opacity-50"
+              >
+                Save Draft
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSave('submit')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white shadow-sm disabled:opacity-50"
+              >
+                {saving ? 'Saving...' : 'Save & Submit'}
+              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleSave('approve')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  {saving ? 'Processing...' : (syncStock ? 'Approve & Add to Stock' : 'Save & Approve')}
+                </button>
+              )}
+            </>
+          )}
         </div>
       </div>
     </div>

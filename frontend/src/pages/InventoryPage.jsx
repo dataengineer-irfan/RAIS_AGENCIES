@@ -50,6 +50,7 @@ import {
   Edit3
 } from 'lucide-react';
 import { inventoryApi, catalogueApi, billingApi, clearApiCache } from '../services/api';
+import { onDataUpdated } from '../utils/eventBus';
 import { useAuth } from '../context/AuthContext';
 import { ProductModal } from '../components/ProductModal';
 import { ReceiveStockModal } from '../components/ReceiveStockModal';
@@ -121,6 +122,67 @@ export const InventoryPage = () => {
   const [costInputValue, setCostInputValue] = useState('');
   const [costSaving, setCostSaving] = useState(false);
   const [costError, setCostError] = useState('');
+
+  // Physical Stock Count / Baseline Audit Modal State
+  const [auditModalOpen, setAuditModalOpen] = useState(false);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditCounts, setAuditCounts] = useState({});
+  const [auditSaving, setAuditSaving] = useState(false);
+  const [auditMsg, setAuditMsg] = useState('');
+
+  const handleOpenPhysicalAudit = () => {
+    const init = {};
+    (stockItems || []).forEach((it) => {
+      init[it.product_id] = String(it.current_stock ?? 0);
+    });
+    setAuditCounts(init);
+    setAuditSearch('');
+    setAuditMsg('');
+    setAuditModalOpen(true);
+  };
+
+  const handleResetDummyHundredsToZero = () => {
+    setAuditCounts((prev) => {
+      const next = { ...prev };
+      (stockItems || []).forEach((it) => {
+        if (Math.abs(parseFloat(next[it.product_id] ?? it.current_stock) - 100) < 0.001) {
+          next[it.product_id] = '0';
+        }
+      });
+      return next;
+    });
+  };
+
+  const handleSavePhysicalAudit = async () => {
+    const changed = [];
+    (stockItems || []).forEach((it) => {
+      const targetVal = parseFloat(auditCounts[it.product_id]);
+      const currVal = parseFloat(it.current_stock ?? 0);
+      if (!isNaN(targetVal) && targetVal >= 0 && Math.abs(targetVal - currVal) >= 0.01) {
+        changed.push({ product_id: it.product_id, actual_stock: targetVal });
+      }
+    });
+    if (changed.length === 0) {
+      setAuditModalOpen(false);
+      return;
+    }
+    setAuditSaving(true);
+    setAuditMsg('');
+    try {
+      await inventoryApi.bulkAuditStock({
+        items: changed,
+        reason: 'PHYSICAL_COUNT',
+        notes: 'Real depot physical stock count baseline',
+      });
+      clearApiCache();
+      await loadInventory(true);
+      setAuditModalOpen(false);
+    } catch (err) {
+      setAuditMsg(err?.response?.data?.detail || 'Failed to save physical stock counts.');
+    } finally {
+      setAuditSaving(false);
+    }
+  };
 
   const handleOpenEditCost = (prod) => {
     if (!prod) return;
@@ -213,6 +275,11 @@ export const InventoryPage = () => {
   useEffect(() => {
     loadInventory();
     loadDemandRadar();
+    const unsubscribe = onDataUpdated('purchase-saved', () => {
+      clearApiCache();
+      loadInventory(true);
+    });
+    return () => unsubscribe();
   }, []);
 
   const loadInventory = async (keepSelection = true) => {
@@ -644,6 +711,13 @@ export const InventoryPage = () => {
                 <Camera className="w-4 h-4" />
               </button>
               <button
+                onClick={handleOpenPhysicalAudit}
+                className="p-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 rounded-xl text-xs font-bold"
+                title="Physical Stock Audit / Set Real Opening Counts"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+              </button>
+              <button
                 onClick={() => setUploadInvoiceModalOpen(true)}
                 className="p-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs shadow-md shadow-amber-500/20"
                 title="Upload Purchase Invoice"
@@ -840,6 +914,15 @@ export const InventoryPage = () => {
                 >
                   <Camera className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Scan</span>
+                </button>
+
+                <button
+                  onClick={handleOpenPhysicalAudit}
+                  className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 font-bold rounded-lg text-xs transition-all shrink-0"
+                  title="Set Real Physical Stock Counts (Clears Dummy 100s in 1 Click)"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Physical Audit</span>
                 </button>
 
                 <button
@@ -2454,6 +2537,100 @@ export const InventoryPage = () => {
                   {costSaving ? 'Saving...' : 'Save Cost'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Physical Stock Audit / Reset Baseline Modal */}
+      {auditModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/80 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-black text-white flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-emerald-400" />
+                  Physical Depot Stock Audit (Set Real Stock)
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Update actual shelf counts in 1 batched save. Future Purchases (+) & Invoices (-) track live from here.
+                </p>
+              </div>
+              <button onClick={() => setAuditModalOpen(false)} className="text-slate-400 hover:text-white p-1">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-950/40">
+              <input
+                type="text"
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+                placeholder="Filter SKU or item name..."
+                className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+              />
+              <button
+                type="button"
+                onClick={handleResetDummyHundredsToZero}
+                className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-bold"
+              >
+                Zero Out Default 100s
+              </button>
+            </div>
+
+            {auditMsg && (
+              <div className="mx-3 mt-2 p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-semibold">
+                {auditMsg}
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+              {(stockItems || [])
+                .filter((it) => {
+                  if (!auditSearch.trim()) return true;
+                  const q = auditSearch.toLowerCase();
+                  return (it.name || '').toLowerCase().includes(q) || (it.sku || '').toLowerCase().includes(q);
+                })
+                .map((it) => {
+                  const rawVal = auditCounts[it.product_id] ?? String(it.current_stock ?? 0);
+                  const changed = Math.abs((parseFloat(rawVal) || 0) - parseFloat(it.current_stock ?? 0)) >= 0.01;
+                  return (
+                    <div key={it.product_id} className={`p-2 rounded-xl border flex items-center justify-between gap-3 text-xs ${changed ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950/60 border-slate-800'}`}>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-white truncate">{it.name}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {it.sku} • Current: <strong className="text-slate-200">{it.current_stock}</strong> {it.packaging_unit}
+                        </div>
+                      </div>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={rawVal}
+                        onChange={(e) => setAuditCounts((prev) => ({ ...prev, [it.product_id]: e.target.value }))}
+                        className="w-24 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-right font-mono font-bold text-emerald-300 text-xs focus:outline-none focus:border-emerald-400"
+                      />
+                    </div>
+                  );
+                })}
+            </div>
+
+            <div className="px-4 py-3 border-t border-slate-800 bg-slate-950/80 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAuditModalOpen(false)}
+                className="px-3.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={auditSaving}
+                onClick={handleSavePhysicalAudit}
+                className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {auditSaving ? 'Saving Counts...' : 'Save Physical Stock Counts'}
+              </button>
             </div>
           </div>
         </div>

@@ -8,7 +8,8 @@ from app.schemas.inventory import (
     StockOverviewItem, 
     ReceiveStockRequest, 
     BatchReceiveStockRequest,
-    AdjustStockRequest, 
+    AdjustStockRequest,
+    BulkAuditStockRequest,
     StockMovementResponse
 )
 from app.services.inventory_service import InventoryService
@@ -72,6 +73,15 @@ def adjust_stock(
     """Adjust inventory stock for damage, expiry, wastage, or count corrections."""
     return InventoryService.adjust_stock(db, data, user_id=current_user.id)
 
+@router.post("/bulk-audit")
+def bulk_physical_audit(
+    data: BulkAuditStockRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_operator_or_admin)
+):
+    """Set real physical depot counts for multiple SKUs in one batched transaction."""
+    return InventoryService.bulk_physical_audit(db, data, user_id=current_user.id)
+
 @router.get("/movements", response_model=List[StockMovementResponse])
 def get_stock_movements(
     product_id: Optional[str] = Query(None),
@@ -85,16 +95,18 @@ def get_stock_movements(
 @router.post("/parse-supplier-invoice")
 async def parse_supplier_invoice(
     file: UploadFile = File(...),
+    vendor_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_operator_or_admin)
 ):
     """
     Parse uploaded supplier purchase invoice (PDF, CSV, Image, TXT),
-    extract line items, and perform intelligent catalogue fuzzy SKU matching.
+    extract line items, and match ProductAlias + catalogue SKUs.
     """
     content = await file.read()
     return InvoiceParserService.parse_invoice_file(
         file_bytes=content,
         filename=file.filename or "uploaded_invoice.pdf",
-        db=db
+        db=db,
+        vendor_id=vendor_id,
     )
