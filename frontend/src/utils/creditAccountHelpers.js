@@ -196,3 +196,71 @@ export const resolvePaymentOverallDue = (payment, customer) => {
   }
   return null;
 };
+
+export const cleanPaymentNoteText = (rawNote) => {
+  if (!rawNote) return '';
+  let text = String(rawNote).replace(/__ALLOW_RAPID_DUPLICATE__/g, ' ').trim();
+  if (text.includes('Settlement Cash Discount of ₹')) {
+    text = text.split('Settlement Cash Discount of ₹')[0].replace(/[\s.|•-]+$/g, '').trim();
+  }
+  if (/^(cash account - direct settlement|auto-settled)$/i.test(text)) return '';
+  return text;
+};
+
+/**
+ * Resolves owner / shop display name, phone, and address for payment receipts & WhatsApp shares.
+ * Ensures Walk-in Cash (CUST-0044) & CASH Account - Credit (CUST-0051) payments display
+ * the actual party/owner/shop name rather than hiding behind 'Cash account'.
+ */
+export const resolvePaymentBuyerInfo = (payment, customer) => {
+  const acctBusiness = (payment?.customer_name || customer?.business_name || '').trim();
+  const isCashBucket =
+    isWalkInCashCustomer(customer) ||
+    isWalkInCashCustomer(payment) ||
+    isCreditCashAccount(customer) ||
+    isCreditCashAccount(payment);
+
+  const allocParty = (payment?.allocations || [])
+    .map((a) => (a?.party_name || a?.walkin_name || '').trim())
+    .find(Boolean) || '';
+  const cleanNote = cleanPaymentNoteText(payment?.notes);
+  const walkinOrParty = (payment?.walkin_name || payment?.party_name || allocParty || cleanNote || '').trim();
+
+  if (isCashBucket && walkinOrParty) {
+    return {
+      isCashBucket: true,
+      hasWalkInOrParty: true,
+      businessName: walkinOrParty,
+      contactPerson: '',
+      accountLabel: acctBusiness || 'Cash / Credit Account',
+      phone: (payment?.walkin_phone || '').trim(),
+      address: (payment?.walkin_address || '').trim(),
+      extraNotes: (cleanNote && cleanNote.toLowerCase() !== walkinOrParty.toLowerCase()) ? cleanNote : '',
+    };
+  }
+
+  if (isCashBucket) {
+    return {
+      isCashBucket: true,
+      hasWalkInOrParty: false,
+      businessName: acctBusiness || 'Walk-in Cash Customer',
+      contactPerson: '',
+      accountLabel: acctBusiness || '',
+      phone: '',
+      address: '',
+      extraNotes: '',
+    };
+  }
+
+  const baseName = customer?.business_name || payment?.customer_name || 'Valued Customer';
+  return {
+    isCashBucket: false,
+    hasWalkInOrParty: false,
+    businessName: baseName,
+    contactPerson: customer?.contact_person || payment?.customer_contact || '',
+    accountLabel: '',
+    phone: customer?.phone || payment?.customer_phone || '',
+    address: customer?.address || payment?.customer_address || '',
+    extraNotes: (cleanNote && !baseName.toLowerCase().includes(cleanNote.toLowerCase())) ? cleanNote : '',
+  };
+};

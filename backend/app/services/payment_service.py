@@ -366,20 +366,67 @@ class PaymentService:
         return allocation
 
     @staticmethod
+    def _clean_payment_note(notes: Optional[str]) -> Optional[str]:
+        if not notes:
+            return None
+        cleaned = str(notes).replace("__ALLOW_RAPID_DUPLICATE__", " ").strip()
+        if not cleaned:
+            return None
+        if "Settlement Cash Discount of ₹" in cleaned:
+            cleaned = cleaned.split("Settlement Cash Discount of ₹")[0].strip(" .|-•")
+        if cleaned.lower() in ("cash account - direct settlement", "auto-settled"):
+            return None
+        return cleaned or None
+
+    @staticmethod
+    def _extract_invoice_party_name(inv: Optional[Invoice]) -> Optional[str]:
+        if not inv:
+            return None
+        wname = (getattr(inv, "walkin_name", None) or "").strip()
+        if wname:
+            return wname
+        inotes = (getattr(inv, "notes", None) or "").strip()
+        if inotes and inotes.lower() not in ("cash account - direct settlement",):
+            return inotes
+        return None
+
+    @staticmethod
     def _build_payment_response(p: Payment, cust_balance: Optional[Decimal] = None, is_list: bool = False) -> PaymentResponse:
         allocs = []
-        if not is_list and p.allocations:
+        resolved_walkin_name = None
+        resolved_walkin_phone = None
+        resolved_walkin_address = None
+        resolved_inv_party = None
+
+        if p.allocations:
             for a in p.allocations:
-                allocs.append(
-                    PaymentAllocationResponse(
-                        id=a.id,
-                        payment_id=a.payment_id,
-                        invoice_id=a.invoice_id,
-                        invoice_number=a.invoice.invoice_number if a.invoice else None,
-                        allocated_amount=a.allocated_amount,
-                        allocated_at=a.allocated_at
+                inv = a.invoice
+                inv_party = PaymentService._extract_invoice_party_name(inv)
+                if inv:
+                    wname = (getattr(inv, "walkin_name", None) or "").strip()
+                    wphone = (getattr(inv, "walkin_phone", None) or "").strip()
+                    waddr = (getattr(inv, "walkin_address", None) or "").strip()
+                    if wname and not resolved_walkin_name:
+                        resolved_walkin_name = wname
+                    if wphone and not resolved_walkin_phone:
+                        resolved_walkin_phone = wphone
+                    if waddr and not resolved_walkin_address:
+                        resolved_walkin_address = waddr
+                if inv_party and not resolved_inv_party:
+                    resolved_inv_party = inv_party
+
+                if not is_list:
+                    allocs.append(
+                        PaymentAllocationResponse(
+                            id=a.id,
+                            payment_id=a.payment_id,
+                            invoice_id=a.invoice_id,
+                            invoice_number=inv.invoice_number if inv else None,
+                            party_name=inv_party,
+                            allocated_amount=a.allocated_amount,
+                            allocated_at=a.allocated_at
+                        )
                     )
-                )
 
         cust_address = None
         if p.customer:
@@ -432,6 +479,9 @@ class PaymentService:
                 except Exception:
                     restock_sugg = None
 
+        clean_pay_note = PaymentService._clean_payment_note(p.notes)
+        resolved_party_name = resolved_walkin_name or resolved_inv_party or clean_pay_note
+
         return PaymentResponse(
             id=p.id,
             payment_number=p.payment_number,
@@ -441,6 +491,10 @@ class PaymentService:
             customer_code=p.customer.customer_code if p.customer else None,
             customer_phone=p.customer.phone if p.customer else None,
             customer_address=cust_address,
+            walkin_name=resolved_walkin_name,
+            walkin_phone=resolved_walkin_phone,
+            walkin_address=resolved_walkin_address,
+            party_name=resolved_party_name,
             customer_outstanding_balance=cust_balance,
             payment_date=p.payment_date,
             amount=p.amount,

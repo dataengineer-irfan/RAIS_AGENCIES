@@ -497,5 +497,80 @@ def test_walkin_cash_buyer_fields_and_directory(test_db):
     assert inv2.invoice_number == buyers[0]["last_invoice_number"]
 
 
+def test_payment_resolves_walkin_and_credit_party_shop_name(test_db):
+    """
+    Verifies that payments on Cash Account (CUST-0044) & CASH Account - Credit (CUST-0051)
+    resolve and expose the actual shop / owner name (walkin_name / party_name / phone / address)
+    in both PaymentResponse (list & detail) and printable HTML voucher without extra queries.
+    """
+    from app.services.payment_service import PaymentService
+    from app.schemas.payment import PaymentCreate, PaymentAllocationCreate
+    from app.api.payments import get_printable_payment
+
+    prod = test_db.query(Product).first()
+    cash_cust = Customer(
+        customer_code="CUST-0044",
+        business_name="Cash account",
+        contact_person="Walk-in",
+        phone="9573261696",
+        address_line1="Reddys colony, Rayachoty"
+    )
+    credit_cust = Customer(
+        customer_code="CUST-0051",
+        business_name="CASH Account - Credit",
+        contact_person="CASH CREDIT",
+        phone="9347453135",
+        address_line1="Rayachoty Depot"
+    )
+    test_db.add_all([cash_cust, credit_cust])
+    test_db.commit()
+
+    # 1. Walk-in cash invoice with walkin_name/phone/address auto-creates payment
+    inv_cash = BillingService.create_invoice(test_db, InvoiceCreate(
+        customer_id=cash_cust.id,
+        auto_issue=True,
+        mark_as_paid=True,
+        walkin_name="Srinivas Fast Food (Srinu)",
+        walkin_phone="9848011223",
+        walkin_address="Madanapalle Road, Rayachoty",
+        items=[InvoiceItemCreate(product_id=prod.id, quantity=Decimal("1.00"))]
+    ))
+
+    # 2. Shared credit bucket invoice with party name in notes, settled via explicit payment
+    inv_credit = BillingService.create_invoice(test_db, InvoiceCreate(
+        customer_id=credit_cust.id,
+        auto_issue=True,
+        mark_as_paid=False,
+        payment_terms="Net 7 Days",
+        notes="Royal Bakery",
+        items=[InvoiceItemCreate(product_id=prod.id, quantity=Decimal("2.00"))]
+    ))
+    pmt_credit = PaymentService.record_payment(test_db, PaymentCreate(
+        customer_id=credit_cust.id,
+        amount=Decimal("600.00"),
+        payment_method="UPI",
+        allocations=[PaymentAllocationCreate(invoice_id=inv_credit.id, amount=Decimal("600.00"))]
+    ))
+    test_db.commit()
+
+    listed = PaymentService.list_payments(test_db)
+    credit_item = next(x for x in listed if x.id == pmt_credit.id)
+    assert credit_item.party_name == "Royal Bakery"
+
+    cash_listed = next(x for x in listed if x.customer_id == cash_cust.id)
+    assert cash_listed.walkin_name == "Srinivas Fast Food (Srinu)"
+    assert cash_listed.walkin_phone == "9848011223"
+    assert cash_listed.walkin_address == "Madanapalle Road, Rayachoty"
+    assert cash_listed.party_name == "Srinivas Fast Food (Srinu)"
+
+    html_cash = get_printable_payment(cash_listed.id, db=test_db).body.decode("utf-8")
+    assert "Srinivas Fast Food (Srinu)" in html_cash
+    assert "9848011223" in html_cash
+
+    html_credit = get_printable_payment(pmt_credit.id, db=test_db).body.decode("utf-8")
+    assert "Royal Bakery" in html_credit
+
+
+
 
 

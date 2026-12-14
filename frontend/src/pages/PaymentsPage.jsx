@@ -27,6 +27,7 @@ import {
 import { paymentApi, catalogueApi, getLocalCachedSnapshot } from '../services/api';
 import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileHelpers';
 import { sharePaymentOnWhatsApp, sharePaymentImageFile } from '../utils/whatsappShare';
+import { resolvePaymentBuyerInfo } from '../utils/creditAccountHelpers';
 import { useAuth } from '../context/AuthContext';
 import { EditPaymentModal } from '../components/EditPaymentModal';
 
@@ -407,6 +408,8 @@ export const PaymentsPage = ({ onOpenPaymentModal, onNavigate }) => {
         (p.payment_number || '').toLowerCase().includes(term) ||
         (p.customer_name && p.customer_name.toLowerCase().includes(term)) ||
         (p.customer_contact && p.customer_contact.toLowerCase().includes(term)) ||
+        (p.party_name && p.party_name.toLowerCase().includes(term)) ||
+        (p.walkin_name && p.walkin_name.toLowerCase().includes(term)) ||
         (p.reference_number && p.reference_number.toLowerCase().includes(term)) ||
         (p.payment_method && p.payment_method.toLowerCase().includes(term)) ||
         (p.notes && p.notes.toLowerCase().includes(term))
@@ -911,10 +914,20 @@ export const PaymentsPage = ({ onOpenPaymentModal, onNavigate }) => {
                         </span>
                       </div>
                       <h4 className="font-bold text-slate-900 dark:text-white text-xs truncate mt-0.5">
-                        {p?.customer_name || 'Customer'}
-                        {p?.customer_contact && p.customer_contact.toLowerCase() !== (p.customer_name || '').toLowerCase() && (
-                          <span className="text-amber-700 dark:text-amber-300 font-semibold ml-1">({p.customer_contact})</span>
-                        )}
+                        {(() => {
+                          const pb = resolvePaymentBuyerInfo(p, null);
+                          return (
+                            <>
+                              <span>{pb.businessName || 'Customer'}</span>
+                              {pb.hasWalkInOrParty && pb.accountLabel && (
+                                <span className="text-emerald-400/85 font-semibold ml-1">• {pb.accountLabel}</span>
+                              )}
+                              {pb.contactPerson && pb.contactPerson.toLowerCase() !== (pb.businessName || '').toLowerCase() && (
+                                <span className="text-amber-700 dark:text-amber-300 font-semibold ml-1">({pb.contactPerson})</span>
+                              )}
+                            </>
+                          );
+                        })()}
                       </h4>
                       {(() => {
                         const dt = formatPaymentDateTime(p?.payment_date, p?.created_at);
@@ -1079,10 +1092,20 @@ export const PaymentsPage = ({ onOpenPaymentModal, onNavigate }) => {
                     </div>
                     
                     <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white mt-1.5 leading-snug break-words">
-                      {selectedPayment.customer_name}
-                      {selectedPayment.customer_contact && selectedPayment.customer_contact.toLowerCase() !== (selectedPayment.customer_name || '').toLowerCase() && (
-                        <span className="text-amber-700 dark:text-amber-300 font-semibold text-sm ml-1.5">({selectedPayment.customer_contact})</span>
-                      )}
+                      {(() => {
+                        const pb = resolvePaymentBuyerInfo(selectedPayment, null);
+                        return (
+                          <>
+                            <span>{pb.businessName}</span>
+                            {pb.hasWalkInOrParty && pb.accountLabel && (
+                              <span className="text-emerald-400 font-semibold text-xs ml-2">({pb.accountLabel})</span>
+                            )}
+                            {pb.contactPerson && pb.contactPerson.toLowerCase() !== (pb.businessName || '').toLowerCase() && (
+                              <span className="text-amber-700 dark:text-amber-300 font-semibold text-sm ml-1.5">({pb.contactPerson})</span>
+                            )}
+                          </>
+                        );
+                      })()}
                     </h2>
                   </div>
 

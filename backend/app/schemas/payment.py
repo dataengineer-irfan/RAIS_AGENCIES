@@ -30,6 +30,7 @@ class PaymentAllocationResponse(BaseModel):
     payment_id: str
     invoice_id: str
     invoice_number: Optional[str] = None
+    party_name: Optional[str] = None
     allocated_amount: Decimal
     allocated_at: datetime
 
@@ -44,6 +45,10 @@ class PaymentResponse(BaseModel):
     customer_code: Optional[str] = None
     customer_phone: Optional[str] = None
     customer_address: Optional[str] = None
+    walkin_name: Optional[str] = None
+    walkin_phone: Optional[str] = None
+    walkin_address: Optional[str] = None
+    party_name: Optional[str] = None
     customer_outstanding_balance: Optional[Decimal] = None
     payment_date: date
     amount: Decimal

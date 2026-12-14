@@ -7,8 +7,9 @@
 import { formatInvoiceDateTime, formatCustomerDisplayName, deriveRestockSuggestion } from './invoiceImageGenerator.js';
 import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
 import { saveOrShareBlob } from './mobileHelpers.js';
-import { resolvePaymentOverallDue } from './creditAccountHelpers.js';
+import { resolvePaymentOverallDue, resolvePaymentBuyerInfo } from './creditAccountHelpers.js';
 import {
+  cleanDisplayText,
   formatDisplayTitleCase,
   getDynamicSkuLabel,
   polishTeluguText,
@@ -28,10 +29,13 @@ export const generatePaymentCanvas = ({
   preloadedSuggestionImage = null
 }) => {
   const pNumber = payment?.payment_number || 'PAY-RECEIPT';
-  const bName = customer?.business_name || payment?.customer_name || 'Valued Customer';
-  const cPerson = customer?.contact_person || payment?.customer_contact;
+  const buyer = resolvePaymentBuyerInfo(payment, customer);
+  const bName = buyer.businessName;
+  const cPerson = buyer.contactPerson;
   const custName = formatDisplayTitleCase(formatCustomerDisplayName(bName, cPerson));
-  const custPhone = customer?.phone || payment?.customer_phone || '';
+  const custPhone = cleanDisplayText(buyer.phone || '');
+  const custAddress = cleanDisplayText(buyer.address || '');
+  const extraPayNote = cleanDisplayText(buyer.extraNotes || '');
   const custCode = customer?.customer_code || payment?.customer_code || '';
   const method = (payment?.payment_method || 'CASH').toUpperCase();
   const fallbackRef = method === 'CASH' ? 'Direct Cash Settlement' : method === 'UPI' ? 'UPI Transfer' : 'Direct Bank Settlement';
@@ -88,7 +92,7 @@ export const generatePaymentCanvas = ({
   const scale = 2; // 2x Retina / Mobile High-DPI
   const width = 800;
   const headerHeight = 155;
-  const custBoxHeight = 80;
+  const custBoxHeight = extraPayNote ? 96 : 80;
   const heroBoxHeight = 85;
   const tableHeaderHeight = 36;
   const rowHeight = 36;
@@ -170,16 +174,35 @@ export const generatePaymentCanvas = ({
 
   ctx.fillStyle = '#64748b';
   ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('RECEIVED FROM (CUSTOMER ACCOUNT):', 46, curY + 22);
+  ctx.fillText('RECEIVED FROM (CUSTOMER / SHOP ACCOUNT):', 46, curY + 22);
 
   ctx.fillStyle = '#0f172a';
   ctx.font = 'bold 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(custName, 46, curY + 44);
+  const fitCustName = ctx.measureText(custName).width > 700
+    ? (() => {
+        let s = custName;
+        while (s.length > 4 && ctx.measureText(s + '...').width > 700) s = s.slice(0, -1);
+        return s + '...';
+      })()
+    : custName;
+  ctx.fillText(fitCustName, 46, curY + 44);
 
   ctx.fillStyle = '#475569';
   ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  const metaText = `Phone: ${custPhone || '-'}  •  Customer Code: ${custCode || '-'}  •  Depot Ledger Account`;
+  const metaParts = [
+    `Phone: ${custPhone || '-'}`,
+    `Code: ${custCode || '-'}`,
+    buyer.hasWalkInOrParty && buyer.accountLabel ? `Account: ${buyer.accountLabel}` : (custAddress || 'Depot Ledger Account'),
+  ];
+  if (buyer.hasWalkInOrParty && custAddress) metaParts.push(custAddress);
+  const metaText = metaParts.join('  •  ');
   ctx.fillText(metaText, 46, curY + 64);
+
+  if (extraPayNote) {
+    ctx.fillStyle = '#92400e';
+    ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(`Party / Notes: ${extraPayNote.slice(0, 74)}`, 46, curY + 84);
+  }
 
   // 3. Hero Amount Received Box
   curY += custBoxHeight + 15;

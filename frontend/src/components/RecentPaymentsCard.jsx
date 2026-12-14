@@ -1,6 +1,7 @@
 import React from 'react';
 import { CreditCard, CheckCircle2, ArrowRight, MessageSquare } from 'lucide-react';
 import { sharePaymentOnWhatsApp } from '../utils/whatsappShare';
+import { resolvePaymentBuyerInfo } from '../utils/creditAccountHelpers';
 import { getLocalCachedSnapshot } from '../services/api';
 
 export const RecentPaymentsCard = ({ payments = [], onNavigateToPayments }) => {
@@ -74,7 +75,14 @@ export const RecentPaymentsCard = ({ payments = [], onNavigateToPayments }) => {
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-300 font-medium mt-0.5 truncate">{p?.customer_name || 'Customer'}</p>
+                  <p className="text-[11px] text-slate-300 font-medium mt-0.5 truncate">
+                    {(() => {
+                      const pb = resolvePaymentBuyerInfo(p, null);
+                      return pb.hasWalkInOrParty && pb.accountLabel
+                        ? `${pb.businessName} (${pb.accountLabel})`
+                        : (pb.contactPerson ? `${pb.businessName} (${pb.contactPerson})` : pb.businessName || 'Customer');
+                    })()}
+                  </p>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">

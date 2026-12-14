@@ -56,6 +56,34 @@ def get_payment(
 ):
     return PaymentService.get_payment_by_id(db, payment_id)
 
+def _resolve_payment_buyer_display(p: PaymentResponse):
+    """
+    Resolves owner/shop display name, contact, phone, and address for payment receipts.
+    Prioritizes walkin_name / party_name on Cash Account (CUST-0044) & CASH Account - Credit (CUST-0051)
+    so the actual buyer/shop name is always printed instead of just 'Cash account'.
+    """
+    bname = (p.customer_name or "Valued Customer").strip()
+    ccode = (p.customer_code or "").upper().strip()
+    cperson = (p.customer_contact or "").strip()
+    is_cash_bucket = ccode in ("CUST-0044", "CUST-0051") or ("cash" in bname.lower())
+    party_or_walkin = (getattr(p, "walkin_name", None) or getattr(p, "party_name", None) or "").strip()
+
+    if is_cash_bucket and party_or_walkin:
+        display_name = party_or_walkin
+        account_label = bname
+        contact_line = ""
+        phone = (getattr(p, "walkin_phone", None) or "").strip() or "-"
+        address = (getattr(p, "walkin_address", None) or "").strip() or "Cash / Walk-in Account"
+        return display_name, contact_line, phone, address, account_label
+
+    display_name = bname
+    contact_line = cperson if (cperson and cperson.lower() != bname.lower() and cperson.lower() not in bname.lower()) else ""
+    phone = p.customer_phone or "-"
+    address = p.customer_address or "Rayachoty Market"
+    account_label = party_or_walkin if (party_or_walkin and party_or_walkin.lower() not in bname.lower()) else ""
+    return display_name, contact_line, phone, address, account_label
+
+
 @router.get("/{payment_id}/print-html", response_class=HTMLResponse)
 def get_printable_payment(
     payment_id: str,
@@ -72,10 +100,9 @@ def get_printable_payment(
         except Exception:
             created_str = str(p.payment_date)
 
-    cust_display = p.customer_name or "Customer"
-    contact_person_str = ""
-    if p.customer_contact and p.customer_contact.strip() and p.customer_contact.strip().lower() != (p.customer_name or "").strip().lower() and p.customer_contact.strip().lower() not in (p.customer_name or "").lower():
-        contact_person_str = f'<p class="text-xs font-semibold text-gray-700 mt-0.5">Contact Person: <strong class="text-gray-900">{p.customer_contact}</strong></p>'
+    cust_display, contact_person_val, cust_phone_val, cust_address_val, account_tag = _resolve_payment_buyer_display(p)
+    contact_person_str = f'<p class="text-xs font-semibold text-gray-700 mt-0.5">Owner / Contact: <strong class="text-gray-900">{contact_person_val}</strong></p>' if contact_person_val else ""
+    account_tag_str = f'<p class="text-[11px] font-semibold text-emerald-700 mt-0.5">Account / Party: {account_tag}</p>' if account_tag else ""
 
     method = (p.payment_method or "CASH").upper()
     fallback_ref = "Direct Cash Settlement" if method == "CASH" else ("UPI Transfer" if method == "UPI" else "Bank Settlement")
@@ -261,11 +288,12 @@ def get_printable_payment(
             <!-- Customer Details & Reference -->
             <div class="grid grid-cols-2 gap-6 my-6 p-4 bg-gray-50 rounded border border-gray-200 text-xs">
                 <div>
-                    <h3 class="font-bold text-gray-500 uppercase tracking-wider mb-1">Received From (Customer):</h3>
-                    <p class="text-base font-bold text-gray-900">{p.customer_name or 'Valued Customer'}</p>
+                    <h3 class="font-bold text-gray-500 uppercase tracking-wider mb-1">Received From (Customer / Shop):</h3>
+                    <p class="text-base font-bold text-gray-900">{cust_display}</p>
                     {contact_person_str}
-                    <p class="text-gray-600 mt-0.5">{p.customer_address or 'Rayachoty Market'}</p>
-                    <p class="text-gray-600 mt-0.5">Phone: <span class="font-medium text-gray-800">{p.customer_phone or '-'}</span></p>
+                    {account_tag_str}
+                    <p class="text-gray-600 mt-0.5">{cust_address_val}</p>
+                    <p class="text-gray-600 mt-0.5">Phone: <span class="font-medium text-gray-800">{cust_phone_val}</span></p>
                 </div>
                 <div class="text-right flex flex-col justify-center">
                     <p class="text-gray-500">Customer Code: <span class="font-mono font-bold text-gray-800">{p.customer_code or '-'}</span></p>
@@ -456,10 +484,17 @@ def get_payment_image(
 
     # 2. Customer Info Card
     draw.rectangle([(30, 145), (width - 30, 225)], fill=(248, 250, 252), outline=(226, 232, 240))
-    draw.text((45, 155), "RECEIVED FROM (CUSTOMER ACCOUNT):", fill=(100, 116, 139), font=f_small)
-    cust_display = p.customer_name or "Valued Customer"
+    draw.text((45, 155), "RECEIVED FROM (CUSTOMER / SHOP ACCOUNT):", fill=(100, 116, 139), font=f_small)
+    cust_display, contact_val, phone_val, addr_val, acct_val = _resolve_payment_buyer_display(p)
     draw.text((45, 172), cust_display, fill=(15, 23, 42), font=f_bold)
-    contact_info = f"Phone: {p.customer_phone or '-'}  •  Code: {p.customer_code or '-'}  •  Contact: {p.customer_contact or '-'}"
+    meta_parts = [f"Phone: {phone_val}", f"Code: {p.customer_code or '-'}"]
+    if contact_val:
+        meta_parts.append(f"Owner: {contact_val}")
+    elif acct_val:
+        meta_parts.append(acct_val)
+    elif addr_val:
+        meta_parts.append(addr_val[:34])
+    contact_info = "  •  ".join(meta_parts)
     draw.text((45, 194), contact_info, fill=(71, 85, 105), font=f_regular)
 
     # 3. Hero Amount & Method Banner

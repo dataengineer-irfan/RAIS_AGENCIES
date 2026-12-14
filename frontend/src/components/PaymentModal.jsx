@@ -4,7 +4,7 @@ import { customerApi, billingApi, paymentApi, getApiErrorMessage } from '../serv
 import { SearchableCustomerSelect } from './SearchableCustomerSelect';
 import { emitDataUpdated } from '../utils/eventBus';
 import { playSoundboxChime } from '../utils/soundbox';
-import { isCreditCashAccount } from '../utils/creditAccountHelpers';
+import { isCreditCashAccount, isWalkInCashCustomer } from '../utils/creditAccountHelpers';
 
 export const PaymentModal = ({ 
   isOpen, 
@@ -42,6 +42,7 @@ export const PaymentModal = ({
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [referenceNumber, setReferenceNumber] = useState('');
   const [notes, setNotes] = useState('');
+  const [partyOwnerName, setPartyOwnerName] = useState('');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
   const [isAmountManuallyEdited, setIsAmountManuallyEdited] = useState(false);
 
@@ -57,6 +58,7 @@ export const PaymentModal = ({
     setError('');
     setSuccessMsg('');
     setDiscountAmount('');
+    setPartyOwnerName('');
     try {
       const custList = await customerApi.list();
       const safeCustomers = Array.isArray(custList) ? custList : (custList?.items || []);
@@ -76,6 +78,7 @@ export const PaymentModal = ({
       if (activeInvoice) {
         setSelectedInvoiceId(activeInvoice?.id || '');
         setAmount(String(activeInvoice?.outstanding_amount ?? '0'));
+        setPartyOwnerName((activeInvoice?.walkin_name || activeInvoice?.notes || '').trim());
         setIsAmountManuallyEdited(false);
       }
     } catch (err) {
@@ -101,6 +104,7 @@ export const PaymentModal = ({
         } else {
           setSelectedInvoiceId(open[0]?.id || '');
           setAmount(String(open[0]?.outstanding_amount ?? '0'));
+          setPartyOwnerName((open[0]?.walkin_name || open[0]?.notes || '').trim());
           setIsAmountManuallyEdited(false);
         }
       } else if (open.length === 0) {
@@ -120,6 +124,7 @@ export const PaymentModal = ({
     setCustomerId(cId);
     setSelectedInvoiceId('');
     setDiscountAmount('');
+    setPartyOwnerName('');
     setIsAmountManuallyEdited(false);
     if (cId) {
       await loadCustomerInvoices(cId);
@@ -141,6 +146,7 @@ export const PaymentModal = ({
   // Determine active outstanding due balance for this transaction
   const currentCustomer = (customers || []).find(c => String(c?.id) === String(customerId));
   const isSharedCreditCustomer = isCreditCashAccount(currentCustomer);
+  const isWalkInBucketCustomer = isSharedCreditCustomer || isWalkInCashCustomer(currentCustomer);
   const custOutstanding = isSharedCreditCustomer ? 0 : parseFloat(currentCustomer?.outstanding_balance || 0);
   const selectedInvoice = (openInvoices || []).find(i => i?.id === selectedInvoiceId);
   const invOutstanding = selectedInvoice ? parseFloat(selectedInvoice.outstanding_amount || 0) : 0;
@@ -190,13 +196,19 @@ export const PaymentModal = ({
         ? [{ invoice_id: selectedInvoiceId, amount: allocatedAmount }]
         : [];
 
+      const trimmedParty = partyOwnerName.trim();
+      const trimmedNotes = notes.trim();
+      const combinedNotes = trimmedParty && trimmedNotes && !trimmedNotes.toLowerCase().includes(trimmedParty.toLowerCase())
+        ? `${trimmedParty} — ${trimmedNotes}`
+        : (trimmedNotes || trimmedParty);
+
       const payload = {
         customer_id: customerId,
         amount: amtNum,
         discount_amount: discNum > 0 ? discNum : 0,
         payment_method: paymentMethod,
         reference_number: referenceNumber.trim() || undefined,
-        notes: notes.trim() || undefined,
+        notes: combinedNotes || undefined,
         allocations: allocations,
         idempotency_key: getOrGenerateSubmissionKey()
       };
@@ -306,10 +318,13 @@ export const PaymentModal = ({
                 const inv = (openInvoices || []).find(i => i?.id === e.target.value);
                 if (inv) {
                   setAmount(String(inv?.outstanding_amount ?? '0'));
+                  setPartyOwnerName((inv?.walkin_name || inv?.notes || '').trim());
                 } else if (!isSharedCreditCustomer && custOutstanding > 0) {
                   setAmount(String(custOutstanding));
+                  setPartyOwnerName('');
                 } else if (isSharedCreditCustomer) {
                   setAmount('');
+                  setPartyOwnerName('');
                 }
               }}
               className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-medium"
@@ -319,12 +334,29 @@ export const PaymentModal = ({
               ) : (
                 <option value="" className="bg-slate-900 text-slate-400">-- No Direct Allocation (Add to Unallocated Pool) --</option>
               )}
-              {(openInvoices || []).map((inv) => (
-                <option key={inv?.id} value={inv?.id} className="bg-slate-900 text-white py-1">
-                  {inv?.invoice_number || 'INV'}{inv?.notes ? ` — ${inv.notes}` : ''} ({inv?.invoice_date || '-'}) — Due: ₹{parseFloat(inv?.outstanding_amount || 0).toFixed(2)}
-                </option>
-              ))}
+              {(openInvoices || []).map((inv) => {
+                const partyTag = [inv?.walkin_name, inv?.notes].filter(Boolean).join(' • ');
+                return (
+                  <option key={inv?.id} value={inv?.id} className="bg-slate-900 text-white py-1">
+                    {inv?.invoice_number || 'INV'}{partyTag ? ` — ${partyTag}` : ''} ({inv?.invoice_date || '-'}) — Due: ₹{parseFloat(inv?.outstanding_amount || 0).toFixed(2)}
+                  </option>
+                );
+              })}
             </select>
+            {isWalkInBucketCustomer && (
+              <div className="mt-2.5">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-amber-400 mb-1">
+                  Owner / Shop Name (Printed on Receipt)
+                </label>
+                <input
+                  type="text"
+                  value={partyOwnerName}
+                  onChange={(e) => setPartyOwnerName(e.target.value)}
+                  placeholder="e.g. Royal Bakery / Moti Studio / Owner Name"
+                  className="w-full bg-slate-900 border border-amber-500/40 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400 placeholder:text-slate-500"
+                />
+              </div>
+            )}
             {isSharedCreditCustomer && (openInvoices || []).length > 0 && (
               <p className="mt-1 text-[11px] text-amber-300/90 font-medium">
                 Shared walk-in credit account: select the exact party bill so another party&apos;s balance (e.g. Moti Studio vs Royal Bakery) is never mixed.

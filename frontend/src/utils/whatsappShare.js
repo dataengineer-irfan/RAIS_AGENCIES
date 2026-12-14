@@ -7,7 +7,7 @@ import {
   deriveRestockSuggestion
 } from './invoiceImageGenerator.js';
 import { generatePaymentFile, downloadPaymentImage } from './paymentImageGenerator.js';
-import { resolvePaymentOverallDue, summarizeInvoiceSettlement, resolveInvoiceBuyerInfo } from './creditAccountHelpers.js';
+import { resolvePaymentOverallDue, summarizeInvoiceSettlement, resolveInvoiceBuyerInfo, resolvePaymentBuyerInfo } from './creditAccountHelpers.js';
 import { formatDisplayTitleCase } from './receiptCanvasHelpers.js';
 
 export { formatCustomerDisplayName };
@@ -447,10 +447,11 @@ export const sharePaymentOnWhatsApp = async ({
   mode = 'direct'
 }) => {
   const pNumber = payment?.payment_number || 'RECEIPT';
-  const bName = customer?.business_name || payment?.customer_name || 'Valued Customer';
-  const cPerson = customer?.contact_person || payment?.customer_contact;
+  const buyer = resolvePaymentBuyerInfo(payment, customer);
+  const bName = buyer.businessName;
+  const cPerson = buyer.contactPerson;
   const custName = formatDisplayTitleCase(formatCustomerDisplayName(bName, cPerson));
-  const custPhone = customer?.phone || payment?.customer_phone || '';
+  const custPhone = buyer.phone || '';
   const payAmt = parseFloat(payment?.amount || 0);
   const payAmtFormatted = payAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 });
   const method = (payment?.payment_method || 'CASH').toUpperCase();
@@ -528,11 +529,16 @@ ${ledgerSection}${restockSection}${getCompactQuickLinks(cleanPayUrl, 'Download V
   const hasDirectCustomer = cleanPhone.length >= 10;
 
   try {
+    const resolvedPayCustomer = {
+      ...(customer || {}),
+      ...(custPhone ? { phone: custPhone } : {}),
+      ...(buyer.address ? { address: buyer.address } : {}),
+    };
     let paymentFile = null;
     try {
       paymentFile = await generatePaymentFile({
         payment,
-        customer: { ...(customer || {}), business_name: bName, contact_person: cPerson, phone: custPhone },
+        customer: resolvedPayCustomer,
         products,
         restockSuggestion: finalSuggestion,
         includeRestockSuggestion: showRestock
@@ -566,7 +572,7 @@ ${ledgerSection}${restockSection}${getCompactQuickLinks(cleanPayUrl, 'Download V
         try {
           await downloadPaymentImage({
             payment,
-            customer: { ...(customer || {}), business_name: bName, contact_person: cPerson, phone: custPhone },
+            customer: resolvedPayCustomer,
             products,
             restockSuggestion: finalSuggestion,
             includeRestockSuggestion: showRestock
@@ -585,7 +591,7 @@ ${ledgerSection}${restockSection}${getCompactQuickLinks(cleanPayUrl, 'Download V
         try {
           await downloadPaymentImage({
             payment,
-            customer: { ...(customer || {}), business_name: bName, contact_person: cPerson, phone: custPhone },
+            customer: resolvedPayCustomer,
             products,
             restockSuggestion: finalSuggestion,
             includeRestockSuggestion: showRestock
@@ -621,7 +627,7 @@ ${ledgerSection}${restockSection}${getCompactQuickLinks(cleanPayUrl, 'Download V
       try {
         await downloadPaymentImage({
           payment,
-          customer: { ...(customer || {}), business_name: bName, contact_person: cPerson, phone: custPhone },
+          customer: resolvedPayCustomer,
           products,
           restockSuggestion: finalSuggestion,
           includeRestockSuggestion: showRestock
