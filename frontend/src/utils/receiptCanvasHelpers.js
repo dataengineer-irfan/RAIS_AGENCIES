@@ -224,7 +224,7 @@ export const drawQuickLinksAndQrBanner = (
     qrLabelColor = '#047857',
   }
 ) => {
-  const bannerHeight = 148;
+  const bannerHeight = 152;
   ctx.fillStyle = '#0f172a';
   if (ctx.roundRect) {
     ctx.beginPath();
@@ -240,52 +240,145 @@ export const drawQuickLinksAndQrBanner = (
   // Hero Heading (English + Telugu)
   ctx.fillStyle = '#f8fafc';
   ctx.font = 'bold 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Scan once: order, rate, follow', 50, curY + 34);
+  ctx.fillText('Scan once: order, rate, follow', 50, curY + 32);
 
   ctx.fillStyle = '#e5b84b';
   ctx.font = 'bold 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('ఒకే స్కాన్: ఆర్డర్  •  రేటింగ్  •  ఫాలో  •  కేటలాగ్', 50, curY + 56);
+  ctx.fillText('ఒకే స్కాన్: ఆర్డర్  •  రేటింగ్  •  ఫాలో  •  కేటలాగ్', 50, curY + 54);
 
-  // 6 Vector Standee Icon Pills (WhatsApp, Google, Instagram, YouTube, Facebook, Catalogue)
+  // 6 Authentic Vector Brand Icons + Larger Crisp White Labels
   const channels = [
-    { label: 'WhatsApp', bg: '#22c55e', glyph: 'W' },
-    { label: 'Google', bg: '#ea4335', glyph: 'G' },
-    { label: 'Instagram', bg: '#e1306c', glyph: 'IG' },
-    { label: 'YouTube', bg: '#ff0000', glyph: '▶' },
-    { label: 'Facebook', bg: '#1877f2', glyph: 'f' },
-    { label: '100+ SKUs', bg: '#0284c7', glyph: '⊞' },
+    { id: 'wa', label: 'WhatsApp' },
+    { id: 'gg', label: 'Google' },
+    { id: 'ig', label: 'Instagram' },
+    { id: 'yt', label: 'YouTube' },
+    { id: 'fb', label: 'Facebook' },
+    { id: 'cat', label: '100+ SKUs' },
   ];
   channels.forEach((ch, idx) => {
-    const cx = 66 + idx * 84;
+    const cx = 68 + idx * 84;
     const cy = curY + 86;
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, 13, 0, Math.PI * 2);
-    ctx.fillStyle = ch.bg;
-    ctx.fill();
+    if (ch.id === 'wa') {
+      // Green WhatsApp bubble + white handset arc
+      ctx.beginPath();
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+      ctx.fillStyle = '#25D366';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx - 8, cy + 8);
+      ctx.lineTo(cx - 12, cy + 13);
+      ctx.lineTo(cx - 4, cy + 11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx + 1, cy - 1, 6, 0.35 * Math.PI, 1.3 * Math.PI);
+      ctx.stroke();
+    } else if (ch.id === 'gg') {
+      // White disc + 4-color Google G arcs
+      ctx.beginPath();
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      const segs = [
+        ['#EA4335', -0.85 * Math.PI, -0.15 * Math.PI],
+        ['#FBBC05', 0.85 * Math.PI, 1.15 * Math.PI],
+        ['#34A853', 0.15 * Math.PI, 0.85 * Math.PI],
+        ['#4285F4', -0.1 * Math.PI, 0.25 * Math.PI],
+      ];
+      segs.forEach(([col, a0, a1]) => {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 8, a0, a1);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+      });
+      ctx.strokeStyle = '#4285F4';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(cx + 1, cy);
+      ctx.lineTo(cx + 9, cy);
+      ctx.stroke();
+    } else if (ch.id === 'ig') {
+      // Instagram pink-amber rounded camera frame + lens ring
+      ctx.fillStyle = '#E1306C';
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(cx - 13, cy - 13, 26, 26, 7);
+      else ctx.rect(cx - 13, cy - 13, 26, 26);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(cx - 8, cy - 8, 16, 16, 4);
+      else ctx.rect(cx - 8, cy - 8, 16, 16);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3.8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx + 4.8, cy - 4.8, 1.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (ch.id === 'yt') {
+      // YouTube red rounded rect + white play triangle
+      ctx.fillStyle = '#FF0000';
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(cx - 15, cy - 11, 30, 22, 6);
+      else ctx.rect(cx - 15, cy - 11, 30, 22);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(cx - 3.5, cy - 5);
+      ctx.lineTo(cx - 3.5, cy + 5);
+      ctx.lineTo(cx + 5.5, cy);
+      ctx.closePath();
+      ctx.fill();
+    } else if (ch.id === 'fb') {
+      // Facebook blue circle + white crisp f
+      ctx.beginPath();
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+      ctx.fillStyle = '#1877F2';
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 18px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('f', cx + 1, cy + 7);
+    } else {
+      // Sky Store 2x2 Grid Icon
+      ctx.beginPath();
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+      ctx.fillStyle = '#0284c7';
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      [[-5, -5], [1, -5], [-5, 1], [1, 1]].forEach(([dx, dy]) => {
+        ctx.fillRect(cx + dx, cy + dy, 4.5, 4.5);
+      });
+    }
+
+    // 30% Larger Crisp Pure-White Label
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(ch.glyph, cx, cy + 4);
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = '600 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(ch.label, cx, cy + 25);
+    ctx.fillText(ch.label, cx, cy + 29);
     ctx.restore();
   });
   ctx.textAlign = 'left';
 
   // Short clean website URL beneath icons
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(WEBSITE_DISPLAY_URL, 50, curY + 134);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText(WEBSITE_DISPLAY_URL, 50, curY + 139);
 
-  // Right Hero White ALL-IN-1 QR box (~136px white frame, 120px target -> 4px modules = 116px crisp QR)
+  // Right Hero White ALL-IN-1 QR box (136x140 white frame, 116x116 crisp 4px-module QR)
   drawCanvasQrBox(ctx, {
     data: qrData,
     x: width - 30 - 146,
-    y: curY + 5,
+    y: curY + 6,
     boxWidth: 136,
-    boxHeight: 138,
+    boxHeight: 140,
     qrSize: 120,
     label: qrLabel,
     labelColor: qrLabelColor,
