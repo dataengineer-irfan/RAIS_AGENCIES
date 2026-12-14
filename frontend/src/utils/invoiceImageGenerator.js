@@ -10,6 +10,8 @@ import { summarizeInvoiceSettlement, resolveInvoiceBuyerInfo } from './creditAcc
 import {
   cleanDisplayText,
   formatDisplayTitleCase,
+  formatCrossSellDisplayName,
+  formatCrossSellUnit,
   getDynamicSkuLabel,
   polishTeluguText,
   drawRaisBrandHeaderLeft,
@@ -18,6 +20,33 @@ import {
   numberToIndianWords,
   CATALOGUE_QR_URL
 } from './receiptCanvasHelpers.js';
+
+const SANS_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+const deriveNextDispatchLabel = (invoiceDate, createdAt) => {
+  try {
+    const now = new Date();
+    const todayIst = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const invDateStr = invoiceDate ? String(invoiceDate).slice(0, 10) : todayIst;
+    if (invDateStr !== todayIst) return '';
+
+    let ref = now;
+    if (createdAt) {
+      let iso = String(createdAt).trim();
+      if (!iso.endsWith('Z') && !iso.includes('+') && iso.includes('T')) iso += 'Z';
+      const parsed = new Date(iso);
+      if (!isNaN(parsed.getTime())) ref = parsed;
+    }
+    const hourStr = ref.toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hour12: false });
+    const hour = parseInt(hourStr, 10);
+    if (isNaN(hour)) return '';
+    if (hour < 11) return 'Next dispatch: Today 11 AM • Reorder before 10:30 AM';
+    if (hour < 17) return 'Next dispatch: Today 5 PM • Reorder before 4:30 PM';
+    return 'Next dispatch: Tomorrow 11 AM • Fresh cold-chain batch';
+  } catch {
+    return '';
+  }
+};
 
 export const formatInvoiceDateTime = (invoiceDate, createdAt) => {
   let datePart = invoiceDate || '';
@@ -885,7 +914,7 @@ export const generateInvoiceCanvas = ({
   // Brand Header Left
   drawRaisBrandHeaderLeft(ctx, {
     accentColor: '#e5b84b',
-    contactLine: 'Order Desk: +91 9347453135 | 9573261696  •  Email: Rais.frozenfoods@gmail.com',
+    contactLine: 'Order Desk: +91 93474 53135 • 95732 61696  •  Email: Rais.frozenfoods@gmail.com',
   });
 
   // Right Side Header Badge
@@ -901,33 +930,37 @@ export const generateInvoiceCanvas = ({
   }
 
   ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.font = `bold 12px ${SANS_FONT}`;
   ctx.fillText(docBadgeLabel, width - 225, 48);
 
   ctx.fillStyle = '#e5b84b';
-  ctx.font = 'bold 14.5px monospace';
+  ctx.font = `bold 14.5px ${SANS_FONT}`;
   ctx.fillText(`#${invNumber}`, width - 225, 68);
 
   ctx.fillStyle = '#cbd5e1';
-  ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.font = `500 11px ${SANS_FONT}`;
   ctx.fillText(`Date: ${invoiceDateTimeStr}`, width - 225, 88);
+
+  const itemCount = processedItems.length;
+  const totalUnitsRaw = processedItems.reduce((sum, itm) => sum + parseFloat(itm?.quantity || 1), 0);
+  const totalUnitsStr = Number.isInteger(totalUnitsRaw) ? String(totalUnitsRaw) : totalUnitsRaw.toFixed(2).replace(/\.00$/, '');
 
   if (!isFullyClearedStamp) {
     if (headerDueAmount > 0.01) {
       ctx.fillStyle = '#fbbf24';
-      ctx.font = '900 17px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `900 17px ${SANS_FONT}`;
       const dueStr = `DUE ₹${headerDueAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
       ctx.fillText(fitTextToWidth(ctx, dueStr, 185), width - 225, 117);
     } else {
       const statusColor = status === 'OVERDUE' ? '#ef4444' : '#60a5fa';
       ctx.fillStyle = statusColor;
-      ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `bold 11.5px ${SANS_FONT}`;
       ctx.fillText(`STATUS: ${status}`, width - 225, 115);
     }
   } else {
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(`Code: ${custCode || 'WHOLESALE'}`, width - 225, 116);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `600 11px ${SANS_FONT}`;
+    ctx.fillText(`${itemCount} ${itemCount === 1 ? 'Item' : 'Items'}  •  ${totalUnitsStr} Units`, width - 225, 116);
   }
 
   // Slanted Header Status Stamp: PAID / PARTIAL PAID / ISSUED
@@ -1075,16 +1108,16 @@ export const generateInvoiceCanvas = ({
     ctx.fillText(fitTextToWidth(ctx, unit, 82), 425, curY + 22);
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.font = `bold 12px ${SANS_FONT}`;
     ctx.textAlign = 'right';
     ctx.fillText(`${qty}`, 535, curY + 22);
 
     ctx.fillStyle = '#334155';
-    ctx.font = '500 11px monospace';
+    ctx.font = `500 11.5px ${SANS_FONT}`;
     ctx.fillText(`₹${rate}`, 635, curY + 22);
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 12px monospace';
+    ctx.font = `bold 12px ${SANS_FONT}`;
     ctx.fillText(`₹${lineTot}`, tableRightX, curY + 22);
     ctx.textAlign = 'left';
 
@@ -1122,14 +1155,14 @@ export const generateInvoiceCanvas = ({
       const csImg = preloadedImagesMap[cs.image_url] || (i === 0 ? preloadedSuggestionImage : null);
       _drawThumbOrBadge(ctx, csImg, cs.name, cx + 10, curY + 12, 38, cardColors[i % cardColors.length]);
 
-      const title = (cs.name || 'Depot Staple').trim();
+      const title = formatCrossSellDisplayName(cs.name || 'Depot Staple');
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `bold 11.5px ${SANS_FONT}`;
       ctx.fillText(fitTextToWidth(ctx, title, cardW - 66), cx + 56, curY + 26);
 
-      const unitStr = (cs.packaging_unit || 'PACKET').trim();
+      const unitStr = formatCrossSellUnit(cs.packaging_unit || 'Packet');
       ctx.fillStyle = '#334155';
-      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `600 10px ${SANS_FONT}`;
       ctx.fillText(fitTextToWidth(ctx, `${unitStr}  •  In stock`, cardW - 66), cx + 56, curY + 42);
 
       ctx.fillStyle = '#047857';
@@ -1156,18 +1189,25 @@ export const generateInvoiceCanvas = ({
       ctx.fillRect(30, curY, width - 60, boxHeight);
     }
 
-    // Left Half: Single crisp Paid line + Save UPI + Amount in Words
+    // Left Half: Single crisp Paid line + Save UPI + Dynamic Next Dispatch + Amount in Words
+    const dispatchMsg = deriveNextDispatchLabel(invoice?.invoice_date, invoice?.created_at);
     ctx.fillStyle = '#065f46';
-    ctx.font = 'bold 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(`Paid ₹${receivedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} via ${modeLabel}`, 48, curY + 30);
+    ctx.font = `bold 15px ${SANS_FONT}`;
+    ctx.fillText(`Paid ₹${receivedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} via ${modeLabel}`, 48, curY + 28);
 
     ctx.fillStyle = '#334155';
-    ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('Save UPI 9347453135@ybl for future digital orders', 48, curY + 54);
+    ctx.font = `500 11px ${SANS_FONT}`;
+    ctx.fillText('Save UPI 9347453135@ybl for future digital orders', 48, curY + 50);
+
+    if (dispatchMsg) {
+      ctx.fillStyle = '#047857';
+      ctx.font = `600 10.5px ${SANS_FONT}`;
+      ctx.fillText(dispatchMsg, 48, curY + 72);
+    }
 
     ctx.fillStyle = '#475569';
-    ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(fitTextToWidth(ctx, `Bill Total in words: ${numberToIndianWords(totalAmount)}`, 388), 48, curY + 86);
+    ctx.font = `600 10.5px ${SANS_FONT}`;
+    ctx.fillText(fitTextToWidth(ctx, `Bill Total in words: ${numberToIndianWords(totalAmount)}`, 388), 48, curY + (dispatchMsg ? 98 : 88));
 
     // Vertical divider
     ctx.strokeStyle = '#cbd5e1';
@@ -1176,28 +1216,28 @@ export const generateInvoiceCanvas = ({
     ctx.lineTo(450, curY + boxHeight - 12);
     ctx.stroke();
 
-    // Right Half: Clean Totals Table
+    // Right Half: Clean Totals Table (Hide redundant Subtotal unless discount > 0)
     const rX = width - 48;
-    ctx.fillStyle = '#475569';
-    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('Subtotal:', 470, curY + 26);
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 11.5px monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(`₹${subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, rX, curY + 26);
-    ctx.textAlign = 'left';
-
-    if (discountAmount > 0) {
-      ctx.fillStyle = '#15803d';
-      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('Discount:', 470, curY + 44);
-      ctx.font = 'bold 11px monospace';
+    if (discountAmount > 0.01) {
+      ctx.fillStyle = '#475569';
+      ctx.font = `600 11px ${SANS_FONT}`;
+      ctx.fillText('Subtotal:', 470, curY + 24);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `bold 11.5px ${SANS_FONT}`;
       ctx.textAlign = 'right';
-      ctx.fillText(`-₹${discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, rX, curY + 44);
+      ctx.fillText(`₹${subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, rX, curY + 24);
+      ctx.textAlign = 'left';
+
+      ctx.fillStyle = '#15803d';
+      ctx.font = `600 10.5px ${SANS_FONT}`;
+      ctx.fillText('Discount:', 470, curY + 42);
+      ctx.font = `bold 11px ${SANS_FONT}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(`-₹${discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, rX, curY + 42);
       ctx.textAlign = 'left';
     }
 
-    const bY = curY + (discountAmount > 0 ? 52 : 40);
+    const bY = curY + (discountAmount > 0.01 ? 52 : 28);
     ctx.fillStyle = '#0f172a';
     if (ctx.roundRect) {
       ctx.beginPath();
@@ -1207,20 +1247,28 @@ export const generateInvoiceCanvas = ({
       ctx.fillRect(468, bY, rX - 468, 28);
     }
     ctx.fillStyle = '#e5b84b';
-    ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.font = `bold 11.5px ${SANS_FONT}`;
     ctx.fillText('BILL TOTAL:', 480, bY + 18);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 13px monospace';
+    ctx.font = `bold 13.5px ${SANS_FONT}`;
     ctx.textAlign = 'right';
     ctx.fillText(`₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, rX - 10, bY + 18);
     ctx.textAlign = 'left';
 
+    if (discountAmount <= 0.01) {
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(468, curY + 74);
+      ctx.lineTo(rX, curY + 74);
+      ctx.stroke();
+    }
+
     ctx.fillStyle = '#065f46';
-    ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('Balance Due:', 470, curY + 106);
-    ctx.font = 'bold 12px monospace';
+    ctx.font = `bold 11.5px ${SANS_FONT}`;
+    ctx.fillText('Balance Due:', 470, curY + (discountAmount > 0.01 ? 106 : 98));
+    ctx.font = `bold 12.5px ${SANS_FONT}`;
     ctx.textAlign = 'right';
-    ctx.fillText('₹0.00', rX, curY + 106);
+    ctx.fillText('₹0.00', rX, curY + (discountAmount > 0.01 ? 106 : 98));
     ctx.textAlign = 'left';
 
     curY += boxHeight + 12;
@@ -1249,27 +1297,27 @@ export const generateInvoiceCanvas = ({
     }
 
     let sY = curY + 20;
-    ctx.fillStyle = '#475569';
-    ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('Subtotal:', summaryX + 18, sY);
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 11.5px monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(`₹${subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
-    ctx.textAlign = 'left';
+    if (discountAmount > 0.01) {
+      ctx.fillStyle = '#475569';
+      ctx.font = `500 11px ${SANS_FONT}`;
+      ctx.fillText('Subtotal:', summaryX + 18, sY);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `bold 11.5px ${SANS_FONT}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(`₹${subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
+      ctx.textAlign = 'left';
 
-    if (discountAmount > 0) {
       sY += 15;
       ctx.fillStyle = '#16a34a';
-      ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `500 10.5px ${SANS_FONT}`;
       ctx.fillText('Discount:', summaryX + 18, sY);
-      ctx.font = 'bold 11px monospace';
+      ctx.font = `bold 11px ${SANS_FONT}`;
       ctx.textAlign = 'right';
       ctx.fillText(`-₹${discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
       ctx.textAlign = 'left';
     }
 
-    const bannerY = discountAmount > 0 ? sY + 8 : curY + 34;
+    const bannerY = discountAmount > 0.01 ? sY + 8 : curY + 18;
     const bannerH = 28;
     ctx.fillStyle = '#0f172a';
     if (ctx.roundRect) {
@@ -1280,10 +1328,10 @@ export const generateInvoiceCanvas = ({
       ctx.fillRect(summaryX + 12, bannerY, summaryWidth - 24, bannerH);
     }
     ctx.fillStyle = '#e5b84b';
-    ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.font = `bold 11.5px ${SANS_FONT}`;
     ctx.fillText('BILL TOTAL:', summaryX + 22, bannerY + 18);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 13.5px monospace';
+    ctx.font = `bold 13.5px ${SANS_FONT}`;
     ctx.textAlign = 'right';
     ctx.fillText(`₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryBannerRightX, bannerY + 18);
     ctx.textAlign = 'left';
@@ -1295,36 +1343,36 @@ export const generateInvoiceCanvas = ({
   if (isSettled) {
     if (priorBalance > 0.01) {
       // ─── UNIFIED ACCOUNT WATERFALL (Overall Previous Due -> Total Payable -> Paid -> Current Balance) ───
-      sY = bannerY + bannerH + 15;
+      sY = bannerY + bannerH + 16;
       ctx.fillStyle = '#92400e';
-      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `600 10.5px ${SANS_FONT}`;
       ctx.textAlign = 'left';
       ctx.fillText('Previous Due (Overall):', summaryX + 18, sY);
-      ctx.font = 'bold 11px monospace';
+      ctx.font = `bold 11px ${SANS_FONT}`;
       ctx.textAlign = 'right';
       ctx.fillText(`+₹${priorBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
       ctx.textAlign = 'left';
 
-      sY += 16;
+      sY += 17;
       ctx.fillStyle = '#334155';
-      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `600 10.5px ${SANS_FONT}`;
       ctx.fillText('Total Payable:', summaryX + 18, sY);
-      ctx.font = 'bold 11px monospace';
+      ctx.font = `bold 11px ${SANS_FONT}`;
       ctx.fillStyle = '#0f172a';
       ctx.textAlign = 'right';
       ctx.fillText(`₹${totalObligation.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
       ctx.textAlign = 'left';
 
-      sY += 16;
+      sY += 17;
       ctx.fillStyle = '#15803d';
-      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `600 10.5px ${SANS_FONT}`;
       ctx.fillText(`Amount Paid (${modeBadgeText}):`, summaryX + 18, sY);
-      ctx.font = 'bold 11px monospace';
+      ctx.font = `bold 11px ${SANS_FONT}`;
       ctx.textAlign = 'right';
       ctx.fillText(`-₹${receivedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
       ctx.textAlign = 'left';
 
-      sY += 10;
+      sY += 11;
       ctx.strokeStyle = '#e2e8f0';
       ctx.beginPath();
       ctx.moveTo(summaryX + 14, sY);
@@ -1334,9 +1382,9 @@ export const generateInvoiceCanvas = ({
       sY = (settledHasDue && formattedDueDate) ? curY + 146 : curY + 152;
       const isDueCleared = !settledHasDue;
       ctx.fillStyle = isDueCleared ? '#15803d' : '#dc2626';
-      ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `bold 11.5px ${SANS_FONT}`;
       ctx.fillText('CURRENT BALANCE DUE:', summaryX + 18, sY);
-      ctx.font = isDueCleared ? 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' : 'bold 15px monospace';
+      ctx.font = isDueCleared ? `bold 11.5px ${SANS_FONT}` : `bold 15px ${SANS_FONT}`;
       ctx.textAlign = 'right';
       ctx.fillText(
         isDueCleared ? '₹0.00 (Cleared)' : `₹${closingBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
@@ -1346,17 +1394,17 @@ export const generateInvoiceCanvas = ({
       ctx.textAlign = 'left';
       if (settledHasDue && formattedDueDate) {
         ctx.fillStyle = '#dc2626';
-        ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.font = `bold 10px ${SANS_FONT}`;
         ctx.fillText(`Pay by: ${formattedDueDate}`, summaryX + 18, curY + 164);
       }
     } else {
       // Settled with NO prior dues (Current Bill -> Amount Paid -> Current Balance)
-      sY = bannerY + bannerH + 20;
+      sY = bannerY + bannerH + 22;
       ctx.fillStyle = '#15803d';
-      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `600 11px ${SANS_FONT}`;
       ctx.textAlign = 'left';
       ctx.fillText(`Amount Paid (${modeBadgeText}):`, summaryX + 18, sY);
-      ctx.font = 'bold 12px monospace';
+      ctx.font = `bold 12px ${SANS_FONT}`;
       ctx.textAlign = 'right';
       ctx.fillText(`-₹${receivedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
       ctx.textAlign = 'left';
@@ -1371,9 +1419,9 @@ export const generateInvoiceCanvas = ({
       sY = (settledHasDue && formattedDueDate) ? curY + 146 : curY + 152;
       const isDueCleared = !settledHasDue;
       ctx.fillStyle = isDueCleared ? '#15803d' : '#dc2626';
-      ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `bold 11.5px ${SANS_FONT}`;
       ctx.fillText('CURRENT BALANCE DUE:', summaryX + 18, sY);
-      ctx.font = isDueCleared ? 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' : 'bold 15px monospace';
+      ctx.font = isDueCleared ? `bold 11.5px ${SANS_FONT}` : `bold 15px ${SANS_FONT}`;
       ctx.textAlign = 'right';
       ctx.fillText(
         isDueCleared ? '₹0.00 (Cleared)' : `₹${closingBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
@@ -1383,28 +1431,28 @@ export const generateInvoiceCanvas = ({
       ctx.textAlign = 'left';
       if (settledHasDue && formattedDueDate) {
         ctx.fillStyle = '#dc2626';
-        ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.font = `bold 10px ${SANS_FONT}`;
         ctx.fillText(`Pay by: ${formattedDueDate}`, summaryX + 18, curY + 164);
       }
     }
   } else {
     // ─── UNSETTLED / DUE BILL SUMMARY ───
     const effectiveDue = (overallDue !== null && overallDue !== undefined) ? overallDue : outstandingAmount;
-    sY = bannerY + bannerH + 18;
+    sY = bannerY + bannerH + 20;
     if (priorBalance > 0.01) {
       ctx.fillStyle = '#92400e';
-      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `600 10.5px ${SANS_FONT}`;
       ctx.textAlign = 'left';
       ctx.fillText('Previous Due (Overall):', summaryX + 18, sY);
-      ctx.font = 'bold 11px monospace';
+      ctx.font = `bold 11.5px ${SANS_FONT}`;
       ctx.textAlign = 'right';
       ctx.fillText(`+₹${priorBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
       ctx.textAlign = 'left';
     } else {
       ctx.fillStyle = '#475569';
-      ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `500 11px ${SANS_FONT}`;
       ctx.fillText('Previous Due (Overall):', summaryX + 18, sY);
-      ctx.font = 'bold 11.5px monospace';
+      ctx.font = `bold 11.5px ${SANS_FONT}`;
       ctx.textAlign = 'right';
       ctx.fillText('₹0.00', summaryRightX, sY);
       ctx.textAlign = 'left';
@@ -1420,16 +1468,16 @@ export const generateInvoiceCanvas = ({
     const showPayBy = effectiveDue > 0.01 && Boolean(formattedDueDate);
     sY = showPayBy ? curY + 144 : curY + 150;
     ctx.fillStyle = effectiveDue > 0.01 ? '#dc2626' : '#15803d';
-    ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.font = `bold 11.5px ${SANS_FONT}`;
     ctx.fillText('CURRENT BALANCE DUE:', summaryX + 18, sY);
-    ctx.font = 'bold 15.5px monospace';
+    ctx.font = `bold 15.5px ${SANS_FONT}`;
     ctx.textAlign = 'right';
     ctx.fillText(`₹${effectiveDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
     ctx.textAlign = 'left';
 
     if (showPayBy) {
       ctx.fillStyle = '#dc2626';
-      ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `bold 10px ${SANS_FONT}`;
       ctx.fillText(`Pay by: ${formattedDueDate}`, summaryX + 18, curY + 163);
     }
   }
@@ -1538,15 +1586,15 @@ export const generateInvoiceCanvas = ({
       ctx.stroke();
 
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 14.5px monospace';
+      ctx.font = `bold 14.5px ${SANS_FONT}`;
       ctx.fillText('Balance UPI: 9347453135@ybl', leftBoxTextX, curY + 95);
 
       ctx.fillStyle = '#334155';
-      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `600 10.5px ${SANS_FONT}`;
       ctx.fillText('Payee: RAIS AGENCIES (Rayachoty Depot)', leftBoxTextX, curY + 118);
 
       ctx.fillStyle = '#059669';
-      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `600 10.5px ${SANS_FONT}`;
       ctx.fillText('GPay • PhonePe • Paytm • BHIM: 9347453135', leftBoxTextX, curY + 139);
     }
 
@@ -1565,7 +1613,7 @@ export const generateInvoiceCanvas = ({
     }
 
     ctx.fillStyle = '#15803d';
-    ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.font = `bold 11.5px ${SANS_FONT}`;
     ctx.fillText('💳 OFFICIAL UPI SETTLEMENT', leftBoxTextX, curY + 22);
 
     // Subtle header divider
@@ -1577,7 +1625,7 @@ export const generateInvoiceCanvas = ({
     ctx.stroke();
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 18px monospace';
+    ctx.font = `bold 18px ${SANS_FONT}`;
     ctx.fillText('9347453135@ybl', leftBoxTextX, curY + 62);
 
     ctx.fillStyle = '#334155';
@@ -1624,11 +1672,16 @@ export const generateInvoiceCanvas = ({
 
   curY += linksBannerH + 12;
 
-  // 5. Practical Cold-Chain & Delivery Footer
+  // 5. Practical Cold-Chain & Delivery Footer (Personal thank-you for named customers)
+  const isGenericWalkIn = /^(Valued Customer|Walk-in Cash Customer|Cash Account)$/i.test((bName || '').trim());
+  const personalThankYou = !isGenericWalkIn && bName
+    ? fitTextToWidth(ctx, `Thank you, ${formatDisplayTitleCase(bName)} — We value your business!`, width - 90)
+    : 'Thank you for partnering with RAIS AGENCIES — We value your business!';
   drawThankYouFooter(ctx, {
     curY,
     width,
     footerHeight,
+    thankYouText: personalThankYou,
     generatedLine: `Generated electronically on ${invoiceDateTimeStr}. Computer generated bill — no physical signature required.`,
   });
 

@@ -124,7 +124,7 @@ export const generatePaymentCanvas = ({
   // Brand Header Left (Logo Badge + Depot Address + Accounts Desk & Email + Website)
   drawRaisBrandHeaderLeft(ctx, {
     accentColor: '#10b981',
-    contactLine: 'Accounts Desk: +91 9347453135 | 9573261696  •  Email: Rais.frozenfoods@gmail.com',
+    contactLine: 'Accounts Desk: +91 93474 53135 • 95732 61696  •  Email: Rais.frozenfoods@gmail.com',
   });
 
   // Right Side Header Badge

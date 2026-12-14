@@ -37,6 +37,48 @@ export const formatDisplayTitleCase = (str) => {
     .join(' ');
 };
 
+const CROSS_SELL_TYPO_MAP = [
+  [/\bBLUECURCO\b/gi, 'Blue Curacao Syrup'],
+  [/\bMOZEROLLA\b/gi, 'Mozzarella'],
+  [/\bMAYONIES\b/gi, 'Mayonnaise'],
+  [/\bBUKETS?\b/gi, 'Buckets'],
+  [/\bVENIGER\b/gi, 'Vinegar'],
+  [/\bKECHUP\b/gi, 'Ketchup'],
+  [/\bBARBIQUE\b/gi, 'Barbeque'],
+  [/\bMARINDE\b/gi, 'Marinade'],
+];
+
+export const formatCrossSellDisplayName = (str) => {
+  let raw = cleanDisplayText(str);
+  if (!raw) return 'Depot Staple';
+  for (const [pat, rep] of CROSS_SELL_TYPO_MAP) {
+    raw = raw.replace(pat, rep);
+  }
+  const keepUpper = new Set(['VKL', 'ITC', 'KFC', 'BBQ', 'OGR', 'NOS']);
+  return raw
+    .split(/\s+/)
+    .map((word) => {
+      const stripped = word.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      if (keepUpper.has(stripped)) return word.toUpperCase();
+      return word.toLowerCase().replace(/(^|[(\-\/])([a-z])/g, (_, prefix, ch) => prefix + ch.toUpperCase());
+    })
+    .join(' ');
+};
+
+export const formatCrossSellUnit = (unit) => {
+  const raw = cleanDisplayText(unit || 'Packet');
+  return raw
+    .replace(/\bGRAMS?\b/gi, 'g')
+    .replace(/\bKG\b/gi, 'kg')
+    .replace(/\bML\b/gi, 'ml')
+    .replace(/\bNOS\b/gi, 'Nos')
+    .replace(/\bPKT\b/gi, 'Pkt')
+    .replace(/\bPACKETS?\b/gi, 'Packet')
+    .replace(/\bBOTTLES?\b/gi, 'Bottle')
+    .replace(/\bSHEETS?\b/gi, 'Sheets')
+    .replace(/\s+(g)\b/g, '$1');
+};
+
 /**
  * Resolves live SKU count text from loaded/cached products without extra DB egress.
  */
@@ -67,7 +109,7 @@ export const drawRaisBrandHeaderLeft = (
   ctx,
   {
     accentColor = '#e5b84b',
-    contactLine = 'Order Desk: +91 9347453135 | 9573261696  •  Email: Rais.frozenfoods@gmail.com',
+    contactLine = 'Order Desk: +91 93474 53135 • 95732 61696  •  Email: Rais.frozenfoods@gmail.com',
     websiteUrl = WEBSITE_DISPLAY_URL,
   } = {}
 ) => {
@@ -257,7 +299,7 @@ export const drawQuickLinksAndQrBanner = (
     { id: 'cat', label: '100+ SKUs' },
   ];
   channels.forEach((ch, idx) => {
-    const cx = 64 + idx * 78;
+    const cx = 76 + idx * 76;
     const cy = curY + 100;
     ctx.save();
     if (ch.id === 'wa') {
