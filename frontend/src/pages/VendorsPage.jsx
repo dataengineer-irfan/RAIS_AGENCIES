@@ -64,14 +64,15 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
   const loadCore = async () => {
     setLoading(true);
     try {
+      const safeGet = (url) => api.get(url).catch((e) => { console.warn('Optional vendor fetch failed:', url, e?.response?.status); return { data: [] }; });
       const [vRes, pRes, payRes, cRes, rRes, aRes, oRes, prodData] = await Promise.all([
         api.get('/vendors?party_type=SUPPLIER&limit=200'),
-        api.get('/purchases?limit=100'),
-        api.get('/vendor-accounting/payments?limit=100'),
-        api.get('/vendor-accounting/contra?limit=100'),
-        api.get('/vendor-accounting/returns?limit=100'),
-        api.get('/price-intelligence/anomalies?limit=50'),
-        api.get('/price-intelligence/overview?limit=50'),
+        safeGet('/purchases?limit=100'),
+        safeGet('/vendor-accounting/payments?limit=100'),
+        safeGet('/vendor-accounting/contra?limit=100'),
+        safeGet('/vendor-accounting/returns?limit=100'),
+        safeGet('/price-intelligence/anomalies?limit=50'),
+        safeGet('/price-intelligence/overview?limit=50'),
         catalogueApi.getProducts(null, true).catch(() => []),
       ]);
       const vList = vRes.data || [];
