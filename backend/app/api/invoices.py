@@ -238,7 +238,7 @@ def get_printable_invoice(
     # Build single smart All-in-1 Store QR code cleanly offline
     import base64
     qr_target_url = settings.PUBLIC_CONNECT_URL
-    qr_badge_label = "1 QR • ALL-IN-1"
+    qr_badge_label = "SCAN ME"
     qr_data_uri = ""
     try:
         import qrcode
@@ -441,7 +441,7 @@ def get_printable_invoice(
                              <span class="font-mono text-sm font-black text-rose-700">₹{total_customer_due:.2f}</span>
                          </div>
                      </div>
-                     <p class="mt-2 italic text-gray-600 font-semibold">🙏 Thank you for partnering with RAIS Agencies! Quality frozen food products delivered fresh.</p>
+                     <p class="mt-2 italic text-gray-600 font-semibold">{f"Thank you, {str(inv.notes).strip() if (inv.customer_name or '').strip().lower() == 'cash account' and getattr(inv, 'notes', None) and str(inv.notes).strip() else (inv.customer_name or 'Valued Customer')} — We value your business!"}</p>
                      </div>'''}
                 </div>
 
@@ -498,7 +498,7 @@ def get_printable_invoice(
                         <span class="inline-flex items-center gap-1"><span class="w-5 h-5 rounded-full bg-pink-600 text-white inline-flex items-center justify-center">IG</span>Instagram</span>
                         <span class="inline-flex items-center gap-1"><span class="w-5 h-5 rounded-full bg-red-600 text-white inline-flex items-center justify-center">▶</span>YouTube</span>
                         <span class="inline-flex items-center gap-1"><span class="w-5 h-5 rounded-full bg-blue-600 text-white inline-flex items-center justify-center">f</span>Facebook</span>
-                        <span class="inline-flex items-center gap-1"><span class="w-5 h-5 rounded-full bg-sky-600 text-white inline-flex items-center justify-center">⊞</span>100+ SKUs</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-5 h-5 rounded-full bg-sky-600 text-white inline-flex items-center justify-center">⊞</span>100+ Items</span>
                     </div>
                     <div class="text-xs font-bold text-slate-300">{settings.PUBLIC_WEBSITE_URL.replace('https://', '')}</div>
                 </div>
@@ -839,7 +839,13 @@ def get_invoice_image(
     # 5. Thank You & Footer
     cur_y += links_h + 10
     draw.line([(0, cur_y), (width, cur_y)], fill=(226, 232, 240))
-    draw.text((30, cur_y + 8), "Thank You for Your Business! • RAIS AGENCIES Rayachoty (-18°C Deep Cold-Chain Depot)", fill=(6, 95, 70), font=f_bold)
+    _ty_target = str(inv.notes).strip() if (c_biz.lower() == "cash account" and getattr(inv, "notes", None) and str(inv.notes).strip()) else c_display
+    _ty_line = (
+        f"Thank you, {_ty_target} — We value your business!"
+        if _ty_target and _ty_target.lower() not in ("cash account", "valued customer", "customer")
+        else "Thank you for partnering with RAIS AGENCIES — We value your business!"
+    )
+    draw.text((30, cur_y + 8), f"{_ty_line[:68]} • (-18°C Depot)", fill=(6, 95, 70), font=f_bold)
     draw.text((30, cur_y + 26), "Official Computer Generated Bill • Beside Indel Money Bank, Sundupalli Road", fill=(100, 116, 139), font=f_small)
 
     buf = io.BytesIO()

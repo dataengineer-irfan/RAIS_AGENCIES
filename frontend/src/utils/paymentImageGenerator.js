@@ -4,20 +4,57 @@
  * for direct WhatsApp image sharing and 1-click downloads.
  */
 
-import { formatInvoiceDateTime, formatCustomerDisplayName, deriveRestockSuggestion } from './invoiceImageGenerator.js';
-import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
+import {
+  formatInvoiceDateTime,
+  formatCustomerDisplayName,
+  deriveThreeCrossSells,
+  deriveNextDispatchLabel,
+} from './invoiceImageGenerator.js';
+import { getProductImageUrl, preloadImage } from './productMediaMap.js';
 import { saveOrShareBlob } from './mobileHelpers.js';
 import { resolvePaymentOverallDue, resolvePaymentBuyerInfo } from './creditAccountHelpers.js';
 import {
+  SANS_FONT,
   cleanDisplayText,
   formatDisplayTitleCase,
   getDynamicSkuLabel,
-  polishTeluguText,
   drawRaisBrandHeaderLeft,
   drawQuickLinksAndQrBanner,
   drawThankYouFooter,
+  fitTextToWidth,
+  buildPersonalThankYouText,
+  drawSlantedStatusStamp,
+  drawThreeCrossSellCardsStrip,
   CATALOGUE_QR_URL
 } from './receiptCanvasHelpers.js';
+
+const resolveEffectiveSettledItems = (payment, settledItems = []) => {
+  if (Array.isArray(settledItems) && settledItems.length > 0) return settledItems;
+  if (Array.isArray(payment?.settled_items) && payment.settled_items.length > 0) return payment.settled_items;
+  if (Array.isArray(payment?.items) && payment.items.length > 0) return payment.items;
+  const allocations = payment?.allocations || [];
+  const found = [];
+  try {
+    const cachedInvoices = JSON.parse(localStorage.getItem('rais_cached_invoices') || '[]');
+    const allocInvoiceIds = new Set(allocations.map(a => a.invoice_id).filter(Boolean));
+    const allocInvoiceNums = new Set(allocations.map(a => a.invoice_number).filter(Boolean));
+    cachedInvoices.forEach(inv => {
+      if ((allocInvoiceIds.has(inv.id) || allocInvoiceNums.has(inv.invoice_number)) && Array.isArray(inv.items)) {
+        found.push(...inv.items);
+      }
+    });
+  } catch (_) {}
+  return found;
+};
+
+const loadProductsWithCache = (products = []) => {
+  if (Array.isArray(products) && products.length > 0) return products;
+  try {
+    const cached = JSON.parse(localStorage.getItem('rais_cached_products') || '[]');
+    if (Array.isArray(cached) && cached.length > 0) return cached;
+  } catch (_) {}
+  return [];
+};
 
 export const generatePaymentCanvas = ({
   payment,
@@ -26,7 +63,8 @@ export const generatePaymentCanvas = ({
   settledItems = [],
   restockSuggestion = null,
   includeRestockSuggestion = true,
-  preloadedSuggestionImage = null
+  preloadedSuggestionImage = null,
+  preloadedImagesMap = {}
 }) => {
   const pNumber = payment?.payment_number || 'PAY-RECEIPT';
   const buyer = resolvePaymentBuyerInfo(payment, customer);
@@ -44,63 +82,50 @@ export const generatePaymentCanvas = ({
   const payAmt = parseFloat(payment?.amount || 0);
   const payAmtFormatted = payAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 });
   const unallocAmt = parseFloat(payment?.unallocated_amount || 0);
-
-  let overallDue = resolvePaymentOverallDue(payment, customer);
-
+  const overallDue = resolvePaymentOverallDue(payment, customer);
+  const hasDueBalance = overallDue !== null && overallDue > 0.01;
   const { fullText: paymentDateTimeStr } = formatInvoiceDateTime(payment?.payment_date, payment?.created_at);
-
   const allocations = payment?.allocations || [];
 
-  // Collect all items from the settled invoices to strictly exclude them from cross-sell
-  const effectiveSettledItems = [];
-  if (Array.isArray(settledItems) && settledItems.length > 0) {
-    effectiveSettledItems.push(...settledItems);
-  } else if (Array.isArray(payment?.settled_items) && payment.settled_items.length > 0) {
-    effectiveSettledItems.push(...payment.settled_items);
-  } else if (Array.isArray(payment?.items) && payment.items.length > 0) {
-    effectiveSettledItems.push(...payment.items);
-  } else {
-    try {
-      const cachedInvoices = JSON.parse(localStorage.getItem('rais_cached_invoices') || '[]');
-      const allocInvoiceIds = new Set((allocations || []).map(a => a.invoice_id).filter(Boolean));
-      const allocInvoiceNums = new Set((allocations || []).map(a => a.invoice_number).filter(Boolean));
-      cachedInvoices.forEach(inv => {
-        if (allocInvoiceIds.has(inv.id) || allocInvoiceNums.has(inv.invoice_number)) {
-          if (Array.isArray(inv.items)) {
-            effectiveSettledItems.push(...inv.items);
-          }
-        }
-      });
-    } catch (_) {}
-  }
+  const effectiveSettledItems = resolveEffectiveSettledItems(payment, settledItems);
+  const effectiveProducts = loadProductsWithCache(products);
+  const custContext = bName || customer?.business_name || payment?.customer_name || '';
 
-  // Derive companion restock suggestion (strictly ZERO PRICES & NEVER recommend settled items)
-  let effectiveProducts = products;
-  if (!effectiveProducts || !effectiveProducts.length) {
-    try {
-      const cached = JSON.parse(localStorage.getItem('rais_cached_products') || '[]');
-      if (Array.isArray(cached) && cached.length > 0) effectiveProducts = cached;
-    } catch (_) {}
-  }
-  const custContext = customer?.business_name || payment?.customer_name || '';
-  const suggestion = includeRestockSuggestion !== false
-    ? (restockSuggestion || payment?.restock_suggestion || deriveRestockSuggestion(effectiveSettledItems, effectiveProducts || [], null, custContext))
-    : null;
-  const restockStripHeight = suggestion ? 84 : 0;
+  const crossSells = includeRestockSuggestion !== false
+    ? deriveThreeCrossSells(
+        effectiveSettledItems,
+        effectiveProducts,
+        restockSuggestion || payment?.restock_suggestion,
+        custContext,
+        customer?.recent_purchases || customer?.customerPricingHistory,
+        `${pNumber}|${custContext}`
+      )
+    : [];
 
-  // Canvas Sizing
-  const scale = 2; // 2x Retina / Mobile High-DPI
+  // Exact Pixel-Tight Canvas Sizing
+  const scale = 2;
   const width = 800;
-  const headerHeight = 155;
-  const custBoxHeight = extraPayNote ? 96 : 80;
-  const heroBoxHeight = 85;
-  const tableHeaderHeight = 36;
+  const headerHeight = 160;
+  const custBoxHeight = extraPayNote ? 92 : 76;
+  const heroBoxHeight = 84;
+  const tableHeaderHeight = 34;
   const rowHeight = 36;
-  const tableHeight = tableHeaderHeight + (Math.max(allocations.length, 1) * rowHeight) + 15;
-  const ledgerBoxHeight = 75;
-  const linksBoxHeight = 198;
+  const tableHeight = tableHeaderHeight + Math.max(allocations.length, 1) * rowHeight;
+  const unallocBannerH = unallocAmt > 0 ? 40 : 0;
+  const ledgerStatusH = overallDue !== null ? 52 : 0;
+  const crossSellHeight = crossSells.length > 0 ? 116 : 0;
+  const linksBoxHeight = 186;
   const footerHeight = 132;
-  const height = headerHeight + 20 + custBoxHeight + 15 + heroBoxHeight + 15 + tableHeight + ledgerBoxHeight + restockStripHeight + linksBoxHeight + footerHeight;
+  const height =
+    headerHeight + 14 +
+    custBoxHeight + 14 +
+    heroBoxHeight + 14 +
+    tableHeight + 12 +
+    unallocBannerH +
+    ledgerStatusH +
+    crossSellHeight + 12 +
+    linksBoxHeight + 12 +
+    footerHeight;
 
   const canvas = document.createElement('canvas');
   canvas.width = width * scale;
@@ -108,143 +133,174 @@ export const generatePaymentCanvas = ({
   const ctx = canvas.getContext('2d');
   ctx.scale(scale, scale);
 
-  // Background
+  // Background & Border
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
-
-  // Outer Border
-  ctx.strokeStyle = '#e2e8f0';
+  ctx.strokeStyle = '#cbd5e1';
   ctx.lineWidth = 1;
   ctx.strokeRect(1, 1, width - 2, height - 2);
 
-  // 1. Header Banner (Deep Navy #0f172a with Emerald Accent)
+  // 1. Header Banner (Deep Navy #0f172a with Standee Metallic Gold #e5b84b)
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(0, 0, width, headerHeight);
-
-  // Emerald accent bar
-  ctx.fillStyle = '#10b981';
+  ctx.fillStyle = '#e5b84b';
   ctx.fillRect(0, headerHeight - 4, width, 4);
 
-  // Brand Header Left (Logo Badge + Depot Address + Accounts Desk & Email + Website)
   drawRaisBrandHeaderLeft(ctx, {
-    accentColor: '#10b981',
+    accentColor: '#e5b84b',
     contactLine: 'Accounts Desk: +91 93474 53135 • 95732 61696  •  Email: Rais.frozenfoods@gmail.com',
   });
 
-  // Right Side Header Badge
+  // Right Header Badge
   ctx.fillStyle = '#1e293b';
   if (ctx.roundRect) {
     ctx.beginPath();
-    ctx.roundRect(width - 245, 18, 215, 105, 8);
+    ctx.roundRect(width - 240, 22, 210, 115, 8);
     ctx.fill();
     ctx.strokeStyle = '#334155';
     ctx.stroke();
   } else {
-    ctx.fillRect(width - 245, 18, 215, 105);
+    ctx.fillRect(width - 240, 22, 210, 115);
   }
 
   ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('SETTLEMENT RECEIPT', width - 230, 40);
+  ctx.font = `bold 11.5px ${SANS_FONT}`;
+  ctx.fillText('SETTLEMENT RECEIPT', width - 225, 48);
 
-  ctx.fillStyle = '#10b981';
-  ctx.font = 'bold 15px monospace';
-  ctx.fillText(`#${pNumber}`, width - 230, 62);
+  ctx.fillStyle = '#e5b84b';
+  ctx.font = `bold 14.5px ${SANS_FONT}`;
+  ctx.fillText(`#${pNumber}`, width - 225, 68);
 
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`Date: ${paymentDateTimeStr}`, width - 230, 82);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `500 11px ${SANS_FONT}`;
+  ctx.fillText(`Date: ${paymentDateTimeStr}`, width - 225, 88);
 
-  ctx.fillStyle = '#10b981';
-  ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('STATUS: CONFIRMED', width - 230, 104);
+  if (hasDueBalance) {
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = `900 16px ${SANS_FONT}`;
+    ctx.fillText(
+      fitTextToWidth(ctx, `DUE ₹${overallDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, 185),
+      width - 225,
+      117
+    );
+  } else {
+    const billSummary = allocations.length > 0
+      ? `${allocations.length} ${allocations.length === 1 ? 'Bill Settled' : 'Bills Settled'}  •  ${method}`
+      : `On-Account Receipt  •  ${method}`;
+    ctx.fillStyle = '#34d399';
+    ctx.font = `600 11px ${SANS_FONT}`;
+    ctx.fillText(fitTextToWidth(ctx, billSummary, 185), width - 225, 116);
+  }
+
+  // Slanted Status Stamp (PAID / PARTIAL DUE) matching invoices
+  drawSlantedStatusStamp(
+    ctx,
+    hasDueBalance
+      ? {
+          text: 'SETTLED',
+          w: 96,
+          font: `900 13.5px ${SANS_FONT}`,
+          border: '#f59e0b',
+          fill: 'rgba(245, 158, 11, 0.16)',
+          textCol: '#fbbf24',
+          cx: width - 302,
+          cy: 62,
+        }
+      : {
+          text: 'PAID',
+          w: 84,
+          font: `900 15px ${SANS_FONT}`,
+          border: '#10b981',
+          fill: 'rgba(16, 185, 129, 0.14)',
+          textCol: '#34d399',
+          cx: width - 296,
+          cy: 62,
+        }
+  );
 
   // 2. Customer Info Card
-  let curY = headerHeight + 15;
+  let curY = headerHeight + 14;
   ctx.fillStyle = '#f8fafc';
   if (ctx.roundRect) {
     ctx.beginPath();
     ctx.roundRect(30, curY, width - 60, custBoxHeight, 8);
     ctx.fill();
-    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeStyle = '#cbd5e1';
     ctx.stroke();
   } else {
     ctx.fillRect(30, curY, width - 60, custBoxHeight);
   }
 
-  ctx.fillStyle = '#64748b';
-  ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('RECEIVED FROM (CUSTOMER / SHOP ACCOUNT):', 46, curY + 22);
+  ctx.fillStyle = '#475569';
+  ctx.font = `bold 10px ${SANS_FONT}`;
+  ctx.fillText('RECEIVED FROM:', 46, curY + 20);
 
   ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  const fitCustName = ctx.measureText(custName).width > 700
-    ? (() => {
-        let s = custName;
-        while (s.length > 4 && ctx.measureText(s + '...').width > 700) s = s.slice(0, -1);
-        return s + '...';
-      })()
-    : custName;
-  ctx.fillText(fitCustName, 46, curY + 44);
+  ctx.font = `bold 15px ${SANS_FONT}`;
+  const topCustLine = [custName, custPhone].filter(Boolean).join('  •  ');
+  ctx.fillText(fitTextToWidth(ctx, topCustLine, width - 110), 46, curY + 41);
 
-  ctx.fillStyle = '#475569';
-  ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  const metaParts = [
-    `Phone: ${custPhone || '-'}`,
-    `Code: ${custCode || '-'}`,
-    buyer.hasWalkInOrParty && buyer.accountLabel ? `Account: ${buyer.accountLabel}` : (custAddress || 'Depot Ledger Account'),
-  ];
-  if (buyer.hasWalkInOrParty && custAddress) metaParts.push(custAddress);
-  const metaText = metaParts.join('  •  ');
-  ctx.fillText(metaText, 46, curY + 64);
+  ctx.fillStyle = '#334155';
+  ctx.font = `500 11.5px ${SANS_FONT}`;
+  const metaParts = [];
+  if (custCode) metaParts.push(`Code: ${custCode}`);
+  if (buyer.hasWalkInOrParty && buyer.accountLabel) metaParts.push(`Account: ${buyer.accountLabel}`);
+  if (custAddress) metaParts.push(custAddress);
+  ctx.fillText(fitTextToWidth(ctx, metaParts.join('  •  ') || 'Depot Ledger Account', width - 110), 46, curY + 60);
 
   if (extraPayNote) {
     ctx.fillStyle = '#92400e';
-    ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(`Party / Notes: ${extraPayNote.slice(0, 74)}`, 46, curY + 84);
+    ctx.font = `bold 11px ${SANS_FONT}`;
+    ctx.fillText(`Party / Notes: ${extraPayNote.slice(0, 74)}`, 46, curY + 79);
   }
 
   // 3. Hero Amount Received Box
-  curY += custBoxHeight + 15;
+  curY += custBoxHeight + 14;
   ctx.fillStyle = '#ecfdf5';
   if (ctx.roundRect) {
     ctx.beginPath();
     ctx.roundRect(30, curY, width - 60, heroBoxHeight, 8);
     ctx.fill();
-    ctx.strokeStyle = '#a7f3d0';
+    ctx.strokeStyle = '#86efac';
     ctx.stroke();
   } else {
     ctx.fillRect(30, curY, width - 60, heroBoxHeight);
   }
 
   ctx.fillStyle = '#047857';
-  ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('TOTAL AMOUNT SETTLED & RECEIVED:', 48, curY + 26);
+  ctx.font = `bold 11px ${SANS_FONT}`;
+  ctx.fillText('TOTAL AMOUNT SETTLED & RECEIVED:', 48, curY + 25);
 
   ctx.fillStyle = '#065f46';
-  ctx.font = 'bold 28px monospace';
-  ctx.fillText(`₹${payAmtFormatted}`, 48, curY + 62);
+  ctx.font = `800 28px ${SANS_FONT}`;
+  ctx.fillText(`₹${payAmtFormatted}`, 48, curY + 61);
 
-  // Right details in Hero box
   ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`Payment Mode: ${method}`, width - 320, curY + 30);
+  ctx.font = `bold 12px ${SANS_FONT}`;
+  ctx.fillText(`Payment Mode: ${method}`, width - 320, curY + 28);
 
-  ctx.fillStyle = '#475569';
-  ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`Ref / UTR: ${refStr}`, width - 320, curY + 54);
+  ctx.fillStyle = '#334155';
+  ctx.font = `500 11px ${SANS_FONT}`;
+  ctx.fillText(`Ref / UTR: ${refStr}`, width - 320, curY + 50);
+
+  const dispatchMsg = deriveNextDispatchLabel(payment?.payment_date, payment?.created_at);
+  if (dispatchMsg) {
+    ctx.fillStyle = '#047857';
+    ctx.font = `600 10.5px ${SANS_FONT}`;
+    ctx.fillText(dispatchMsg, width - 320, curY + 70);
+  }
 
   // 4. Allocations Table
-  curY += heroBoxHeight + 15;
+  curY += heroBoxHeight + 14;
   const payTableX = 30;
-  const payTableWidth = width - 60; // 740px
-  const payTableRightX = payTableX + payTableWidth - 18; // 752px
+  const payTableWidth = width - 60;
+  const payTableRightX = payTableX + payTableWidth - 18;
 
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(payTableX, curY, payTableWidth, tableHeaderHeight);
 
   ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.font = `bold 11px ${SANS_FONT}`;
   ctx.textAlign = 'left';
   ctx.fillText('#', 44, curY + 22);
   ctx.fillText('ALLOCATED INVOICE #', 80, curY + 22);
@@ -254,10 +310,9 @@ export const generatePaymentCanvas = ({
   ctx.textAlign = 'left';
 
   curY += tableHeaderHeight;
-  if (allocations && allocations.length > 0) {
+  if (allocations.length > 0) {
     allocations.forEach((a, idx) => {
-      const bg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
-      ctx.fillStyle = bg;
+      ctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
       ctx.fillRect(payTableX, curY, payTableWidth, rowHeight);
 
       ctx.strokeStyle = '#f1f5f9';
@@ -267,13 +322,13 @@ export const generatePaymentCanvas = ({
       ctx.stroke();
 
       ctx.fillStyle = '#64748b';
-      ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = `500 11px ${SANS_FONT}`;
       ctx.textAlign = 'left';
       ctx.fillText(String(idx + 1), 44, curY + 22);
 
       const invNum = a.invoice_number || `INV-${a.invoice_id?.slice(0, 8) || idx + 1}`;
       ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 11px monospace';
+      ctx.font = `bold 12px ${SANS_FONT}`;
       ctx.fillText(`Bill #${invNum}`, 80, curY + 22);
 
       let allocDate = payment?.payment_date || '-';
@@ -283,13 +338,13 @@ export const generatePaymentCanvas = ({
           allocDate = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
         } catch {}
       }
-      ctx.fillStyle = '#64748b';
-      ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillStyle = '#475569';
+      ctx.font = `500 11px ${SANS_FONT}`;
       ctx.fillText(allocDate, 440, curY + 22);
 
       const allocAmtFormatted = parseFloat(a.allocated_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 });
       ctx.fillStyle = '#047857';
-      ctx.font = 'bold 12px monospace';
+      ctx.font = `bold 12px ${SANS_FONT}`;
       ctx.textAlign = 'right';
       ctx.fillText(`₹${allocAmtFormatted}`, payTableRightX, curY + 22);
       ctx.textAlign = 'left';
@@ -299,14 +354,14 @@ export const generatePaymentCanvas = ({
   } else {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(payTableX, curY, payTableWidth, rowHeight);
-    ctx.fillStyle = '#64748b';
-    ctx.font = 'italic 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#475569';
+    ctx.font = `italic 11.5px ${SANS_FONT}`;
     ctx.fillText('Direct credit settlement recorded against customer account ledger.', 80, curY + 22);
     curY += rowHeight;
   }
 
   // 5. Ledger Balance & Advance Credit Notes
-  curY += 15;
+  curY += 12;
   if (unallocAmt > 0) {
     ctx.fillStyle = '#fef3c7';
     if (ctx.roundRect) {
@@ -319,153 +374,62 @@ export const generatePaymentCanvas = ({
       ctx.fillRect(30, curY, width - 60, 32);
     }
     ctx.fillStyle = '#b45309';
-    ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.font = `bold 11px ${SANS_FONT}`;
     ctx.fillText(`Advance / On-Account Credit Retained: ₹${unallocAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, 46, curY + 20);
     curY += 40;
   }
 
   if (overallDue !== null) {
-    if (overallDue > 0) {
+    if (overallDue > 0.01) {
       ctx.fillStyle = '#fff1f2';
       if (ctx.roundRect) {
         ctx.beginPath();
-        ctx.roundRect(30, curY, width - 60, 44, 8);
+        ctx.roundRect(30, curY, width - 60, 42, 8);
         ctx.fill();
         ctx.strokeStyle = '#fecdd3';
         ctx.stroke();
       } else {
-        ctx.fillRect(30, curY, width - 60, 44);
+        ctx.fillRect(30, curY, width - 60, 42);
       }
       ctx.fillStyle = '#9f1239';
-      ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('CURRENT REMAINING LEDGER DUE BALANCE:', 46, curY + 26);
+      ctx.font = `bold 11.5px ${SANS_FONT}`;
+      ctx.fillText('CURRENT REMAINING LEDGER DUE BALANCE:', 46, curY + 25);
 
-      ctx.fillStyle = '#be123c';
-      ctx.font = 'bold 16px monospace';
-      ctx.fillText(`₹${overallDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, width - 220, curY + 28);
+      ctx.fillStyle = '#dc2626';
+      ctx.font = `bold 16px ${SANS_FONT}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(`₹${overallDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, width - 48, curY + 26);
+      ctx.textAlign = 'left';
     } else {
       ctx.fillStyle = '#ecfdf5';
       if (ctx.roundRect) {
         ctx.beginPath();
-        ctx.roundRect(30, curY, width - 60, 44, 8);
+        ctx.roundRect(30, curY, width - 60, 42, 8);
         ctx.fill();
-        ctx.strokeStyle = '#a7f3d0';
+        ctx.strokeStyle = '#86efac';
         ctx.stroke();
       } else {
-        ctx.fillRect(30, curY, width - 60, 44);
+        ctx.fillRect(30, curY, width - 60, 42);
       }
       ctx.fillStyle = '#047857';
-      ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('✅ CURRENT LEDGER STATUS: ALL DUES FULLY CLEARED (₹0.00)', 46, curY + 27);
+      ctx.font = `bold 12px ${SANS_FONT}`;
+      ctx.fillText('✓ CURRENT LEDGER STATUS: ALL DUES FULLY CLEARED (₹0.00)', 46, curY + 25);
     }
-    curY += 55;
+    curY += 52;
   }
 
-  // 5a. High-Impact Visual Companion Spotlight Card on Payment Receipt (strictly NO PRICES)
-  if (suggestion) {
-    const stripH = 72;
-    const pillX = 30;
-    const pillW = width - 60;
+  // 5a. 3-Card Smart Cross-Sell Strip (Matches Invoice Design — Zero Prices)
+  curY += drawThreeCrossSellCardsStrip(ctx, {
+    curY,
+    width,
+    crossSells,
+    preloadedImagesMap,
+    preloadedSuggestionImage,
+  });
 
-    // Card background: warm emerald/amber tinted card
-    ctx.fillStyle = '#ecfdf5';
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(pillX, curY, pillW, stripH, 8);
-      ctx.fill();
-      ctx.strokeStyle = '#10b981';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    } else {
-      ctx.fillRect(pillX, curY, pillW, stripH);
-    }
-
-    // Thumbnail container: white rounded frame
-    const thumbSize = 58;
-    const thumbX = pillX + 7;
-    const thumbY = curY + 7;
-
-    ctx.fillStyle = '#ffffff';
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(thumbX, thumbY, thumbSize, thumbSize, 6);
-      ctx.fill();
-      ctx.strokeStyle = '#a7f3d0';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    } else {
-      ctx.fillRect(thumbX, thumbY, thumbSize, thumbSize);
-    }
-
-    if (preloadedSuggestionImage && preloadedSuggestionImage.complete && preloadedSuggestionImage.naturalWidth > 0) {
-      const imgW = preloadedSuggestionImage.naturalWidth;
-      const imgH = preloadedSuggestionImage.naturalHeight;
-      const scaleFit = Math.min((thumbSize - 6) / imgW, (thumbSize - 6) / imgH);
-      const drawW = imgW * scaleFit;
-      const drawH = imgH * scaleFit;
-      const drawX = thumbX + (thumbSize - drawW) / 2;
-      const drawY = thumbY + (thumbSize - drawH) / 2;
-
-      ctx.save();
-      if (ctx.roundRect) {
-        ctx.beginPath();
-        ctx.roundRect(thumbX + 2, thumbY + 2, thumbSize - 4, thumbSize - 4, 4);
-        ctx.clip();
-      }
-      ctx.drawImage(preloadedSuggestionImage, drawX, drawY, drawW, drawH);
-      ctx.restore();
-    } else {
-      ctx.font = '26px -apple-system, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('📦', thumbX + thumbSize / 2, thumbY + thumbSize / 2 + 9);
-      ctx.textAlign = 'start';
-    }
-
-    // Text content next to image
-    const textX = thumbX + thumbSize + 14;
-    const ctxTag = (suggestion.context_note || 'Ready for Next Order').toUpperCase();
-    const pName = suggestion.name || 'Packaging & Food Solutions';
-    const pUnit = suggestion.packaging_unit || 'PACKET';
-    const teNote = polishTeluguText(suggestion.telugu_note || getTeluguCompanionPhrase(pName));
-
-    ctx.fillStyle = '#065f46';
-    ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(`🔥 READY FOR YOUR NEXT ORDER • ${ctxTag}`, textX, curY + 18);
-
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    const hasUnitInName = pUnit && pName.toUpperCase().includes(pUnit.toUpperCase());
-    const fullSuggTitle = hasUnitInName ? pName : `${pName} (${pUnit})`;
-    const truncSuggTitle = fullSuggTitle.length > 46 ? fullSuggTitle.substring(0, 44) + '...' : fullSuggTitle;
-    ctx.fillText(truncSuggTitle, textX, curY + 37);
-
-    ctx.fillStyle = '#059669';
-    ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(`✓ 100% In Depot Stock • ${teNote}`, textX, curY + 56);
-
-    // Right side: In Depot Stock Green Button
-    const badgeW = 145;
-    const badgeH = 26;
-    const badgeX = pillX + pillW - badgeW - 10;
-    const badgeY = curY + 23;
-
-    ctx.fillStyle = '#059669';
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 6);
-      ctx.fill();
-    } else {
-      ctx.fillRect(badgeX, badgeY, badgeW, badgeH);
-    }
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('● IN DEPOT STOCK', badgeX + 16, badgeY + 17);
-
-    curY += stripH + 12;
-  }
-
-  // 5b. Bold Green Quick Links Banner + Smart QR
-  const qrData = (overallDue !== null && overallDue > 0.01)
+  // 5b. Dark Navy Hero 1-QR All-in-1 Banner
+  curY += 12;
+  const qrData = hasDueBalance
     ? `upi://pay?pa=9347453135@ybl&pn=RAIS%20AGENCIES&am=${overallDue.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Balance ' + pNumber)}`
     : CATALOGUE_QR_URL;
   const linksBannerH = drawQuickLinksAndQrBanner(ctx, {
@@ -473,19 +437,19 @@ export const generatePaymentCanvas = ({
     width,
     skuLabel: getDynamicSkuLabel(effectiveProducts),
     qrData,
-    qrLabel: (overallDue !== null && overallDue > 0.01) ? 'SCAN TO PAY' : 'LIVE CATALOGUE',
-    qrLabelColor: (overallDue !== null && overallDue > 0.01) ? '#b45309' : '#047857',
+    qrLabel: hasDueBalance ? 'SCAN TO PAY' : 'SCAN ME',
+    qrLabelColor: hasDueBalance ? '#b45309' : '#047857',
   });
 
   curY += linksBannerH + 12;
 
-  // 6. Warm Thank You Strip + Cold-Chain Depot Footer
+  // 6. Personalized Warm Thank You Strip + Cold-Chain Depot Footer
   drawThankYouFooter(ctx, {
     curY,
     width,
     footerHeight,
     generatedLine: `Generated electronically on ${paymentDateTimeStr}. Computer generated settlement receipt — no physical signature required.`,
-    thankYouText: '🙏 Thank you for your prompt payment & partnership! — RAIS AGENCIES',
+    thankYouText: buildPersonalThankYouText(bName, ctx, width - 90),
   });
 
   return canvas;
@@ -493,36 +457,45 @@ export const generatePaymentCanvas = ({
 
 export const generatePaymentBlob = async (data) => {
   let preloadedImg = null;
+  const preloadedImagesMap = {};
   try {
-    let effectiveProducts = data?.products;
-    if (!effectiveProducts || !effectiveProducts.length) {
-      try {
-        const cached = JSON.parse(localStorage.getItem('rais_cached_products') || '[]');
-        if (Array.isArray(cached) && cached.length > 0) effectiveProducts = cached;
-      } catch (_) {}
-    }
-    const custContext = data?.customer?.business_name || data?.payment?.customer_name || '';
-    const effectiveSettled = (Array.isArray(data?.settledItems) && data.settledItems.length > 0)
-      ? data.settledItems
-      : (Array.isArray(data?.payment?.settled_items) && data.payment.settled_items.length > 0)
-      ? data.payment.settled_items
-      : (Array.isArray(data?.payment?.items) && data.payment.items.length > 0)
-      ? data.payment.items
+    const effectiveProducts = loadProductsWithCache(data?.products);
+    const buyer = resolvePaymentBuyerInfo(data?.payment, data?.customer);
+    const custContext = buyer.businessName || data?.customer?.business_name || data?.payment?.customer_name || '';
+    const effectiveSettled = resolveEffectiveSettledItems(data?.payment, data?.settledItems);
+    const pNumber = data?.payment?.payment_number || 'PAY-RECEIPT';
+
+    const crossSells = data?.includeRestockSuggestion !== false
+      ? deriveThreeCrossSells(
+          effectiveSettled,
+          effectiveProducts,
+          data?.restockSuggestion || data?.payment?.restock_suggestion,
+          custContext,
+          data?.customer?.recent_purchases || data?.customer?.customerPricingHistory,
+          `${pNumber}|${custContext}`
+        )
       : [];
-    const suggestion = data?.includeRestockSuggestion !== false
-      ? (data?.restockSuggestion || data?.payment?.restock_suggestion || deriveRestockSuggestion(effectiveSettled, effectiveProducts || [], null, custContext))
-      : null;
-    if (suggestion) {
-      const imgUrl = suggestion.image_url || getProductImageUrl(suggestion);
-      preloadedImg = await preloadImage(imgUrl, 4000);
+
+    const urls = Array.from(
+      new Set(crossSells.map((cs) => cs.image_url || getProductImageUrl(cs)).filter(Boolean))
+    );
+    await Promise.all(
+      urls.map(async (u) => {
+        const img = await preloadImage(u, 2000);
+        if (img) preloadedImagesMap[u] = img;
+      })
+    );
+    if (crossSells[0]?.image_url) {
+      preloadedImg = preloadedImagesMap[crossSells[0].image_url] || null;
     }
   } catch (err) {
-    console.warn('Payment suggestion image preload failed gracefully:', err);
+    console.warn('Payment cross-sell preload failed gracefully:', err);
   }
 
   const canvas = generatePaymentCanvas({
     ...data,
-    preloadedSuggestionImage: preloadedImg
+    preloadedSuggestionImage: preloadedImg,
+    preloadedImagesMap
   });
 
   return new Promise((resolve, reject) => {

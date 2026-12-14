@@ -531,3 +531,153 @@ export const drawThankYouFooter = (
   ctx.fillText('For RAIS AGENCIES — Authorised Signatory', width - 30, curY + 114);
   ctx.textAlign = 'left';
 };
+
+export const SANS_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+export const fitTextToWidth = (ctx, text, maxWidth) => {
+  const raw = String(text || '').trim();
+  if (!raw || maxWidth <= 0) return raw;
+  if (ctx.measureText(raw).width <= maxWidth) return raw;
+  const suffix = '...';
+  let lo = 0;
+  let hi = raw.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(raw.slice(0, mid) + suffix).width <= maxWidth) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return raw.slice(0, Math.max(1, lo)).trimEnd() + suffix;
+};
+
+export const buildPersonalThankYouText = (bName, ctx, maxWidth = 710) => {
+  const trimmed = String(bName || '').trim();
+  const isGenericWalkIn = /^(Valued Customer|Walk-in Cash Customer|Cash Account)$/i.test(trimmed);
+  if (!isGenericWalkIn && trimmed) {
+    const msg = `Thank you, ${formatDisplayTitleCase(trimmed)} — We value your business!`;
+    return ctx ? fitTextToWidth(ctx, msg, maxWidth) : msg;
+  }
+  return 'Thank you for partnering with RAIS AGENCIES — We value your business!';
+};
+
+export const drawSlantedStatusStamp = (ctx, stampCfg) => {
+  if (!stampCfg) return;
+  ctx.save();
+  ctx.translate(stampCfg.cx, stampCfg.cy ?? 62);
+  ctx.rotate(-0.14);
+  ctx.strokeStyle = stampCfg.border;
+  ctx.lineWidth = 2.5;
+  ctx.fillStyle = stampCfg.fill;
+  if (ctx.roundRect) {
+    ctx.beginPath();
+    ctx.roundRect(-stampCfg.w / 2, -16, stampCfg.w, 30, 5);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    ctx.fillRect(-stampCfg.w / 2, -16, stampCfg.w, 30);
+    ctx.strokeRect(-stampCfg.w / 2, -16, stampCfg.w, 30);
+  }
+  ctx.fillStyle = stampCfg.textCol;
+  ctx.font = stampCfg.font;
+  ctx.textAlign = 'center';
+  ctx.fillText(stampCfg.text, 0, 5);
+  ctx.restore();
+  ctx.textAlign = 'left';
+};
+
+export const drawThumbOrBadge = (ctx, img, title, x, y, size, bgColor) => {
+  if (img && img.complete && img.naturalWidth > 0) {
+    ctx.save();
+    ctx.fillStyle = '#ffffff';
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, size, size, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(x + 2, y + 2, size - 4, size - 4, 4);
+      ctx.clip();
+    } else {
+      ctx.fillRect(x, y, size, size);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, y, size, size);
+    }
+    const pad = 2;
+    const scale = Math.min((size - pad * 2) / img.naturalWidth, (size - pad * 2) / img.naturalHeight);
+    const dw = img.naturalWidth * scale;
+    const dh = img.naturalHeight * scale;
+    ctx.drawImage(img, x + (size - dw) / 2, y + (size - dh) / 2, dw, dh);
+    ctx.restore();
+    return;
+  }
+  ctx.fillStyle = bgColor;
+  if (ctx.roundRect) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, size, size, 6);
+    ctx.fill();
+  } else {
+    ctx.fillRect(x, y, size, size);
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold ${Math.round(size * 0.46)}px ${SANS_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.fillText(((title || 'R').trim()[0] || 'R').toUpperCase(), x + size / 2, y + size * 0.67);
+  ctx.textAlign = 'left';
+};
+
+export const drawThreeCrossSellCardsStrip = (
+  ctx,
+  { curY, width = 800, crossSells = [], preloadedImagesMap = {}, preloadedSuggestionImage = null }
+) => {
+  if (!Array.isArray(crossSells) || crossSells.length === 0) return 0;
+  let y = curY + 12;
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `bold 11.5px ${SANS_FONT}`;
+  ctx.fillText('Shops like yours also order  •  మీకు ఉపయోగపడేవి', 30, y + 13);
+  y += 22;
+
+  const gap = 12;
+  const totalW = width - 60;
+  const cardW = (totalW - gap * 2) / 3;
+  const cardH = 82;
+  const cardColors = ['#d97706', '#dc2626', '#059669'];
+
+  crossSells.forEach((cs, i) => {
+    const cx = 30 + i * (cardW + gap);
+    ctx.fillStyle = '#f8fafc';
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(cx, y, cardW, cardH, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    } else {
+      ctx.fillRect(cx, y, cardW, cardH);
+    }
+
+    const csImg = preloadedImagesMap[cs.image_url] || (i === 0 ? preloadedSuggestionImage : null);
+    drawThumbOrBadge(ctx, csImg, cs.name, cx + 10, y + 12, 38, cardColors[i % cardColors.length]);
+
+    const title = formatCrossSellDisplayName(cs.name || 'Depot Staple');
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `bold 11.5px ${SANS_FONT}`;
+    ctx.fillText(fitTextToWidth(ctx, title, cardW - 66), cx + 56, y + 26);
+
+    const unitStr = formatCrossSellUnit(cs.packaging_unit || 'Packet');
+    ctx.fillStyle = '#334155';
+    ctx.font = `600 10px ${SANS_FONT}`;
+    ctx.fillText(fitTextToWidth(ctx, `${unitStr}  •  In stock`, cardW - 66), cx + 56, y + 42);
+
+    ctx.fillStyle = '#047857';
+    ctx.font = `bold 10px ${SANS_FONT}`;
+    ctx.fillText('Ask on WhatsApp →', cx + 56, y + 66);
+  });
+
+  return 116; // 12 + 22 + 82
+};

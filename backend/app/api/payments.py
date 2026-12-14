@@ -596,8 +596,8 @@ def get_payment_image(
         if (bal is not None and bal > 0.01)
         else settings.PUBLIC_STORE_URL
     )
-    qr_caption_pay = "SCAN TO PAY" if (bal is not None and bal > 0.01) else "CATALOGUE"
-    draw.text((45, cur_y + 50), f"• 100+ Frozen & Packaging SKUs • Scan QR → ({qr_caption_pay})", fill=(4, 120, 87), font=f_bold)
+    qr_caption_pay = "SCAN TO PAY" if (bal is not None and bal > 0.01) else "SCAN ME"
+    draw.text((45, cur_y + 50), f"• 100+ Items • Scan QR → ({qr_caption_pay})", fill=(4, 120, 87), font=f_bold)
     try:
         import qrcode
         qr_p = qrcode.QRCode(version=1, box_size=2, border=1)
@@ -612,7 +612,13 @@ def get_payment_image(
 
     # 6. Footer
     draw.line([(0, cur_y), (width, cur_y)], fill=(226, 232, 240))
-    draw.text((30, cur_y + 8), "Thank You for Your Prompt Payment! • RAIS AGENCIES Rayachoty (-18°C Cold-Chain Depot)", fill=(6, 95, 70), font=f_bold)
+    _pay_cust = (getattr(p, "customer_name", None) or "").strip()
+    _pay_ty = (
+        f"Thank you, {_pay_cust} — We value your business!"
+        if _pay_cust and _pay_cust.lower() not in ("cash account", "valued customer", "customer")
+        else "Thank you for partnering with RAIS AGENCIES — We value your business!"
+    )
+    draw.text((30, cur_y + 8), f"{_pay_ty[:68]} • (-18°C Depot)", fill=(6, 95, 70), font=f_bold)
     draw.text((30, cur_y + 26), "Official Settlement Receipt • Beside Indel Money Bank, Sundupalli Road", fill=(100, 116, 139), font=f_small)
 
     buf = io.BytesIO()

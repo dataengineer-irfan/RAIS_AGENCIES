@@ -8,6 +8,7 @@ import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './pr
 import { saveOrShareBlob } from './mobileHelpers.js';
 import { summarizeInvoiceSettlement, resolveInvoiceBuyerInfo } from './creditAccountHelpers.js';
 import {
+  SANS_FONT,
   cleanDisplayText,
   formatDisplayTitleCase,
   formatCrossSellDisplayName,
@@ -18,12 +19,14 @@ import {
   drawQuickLinksAndQrBanner,
   drawThankYouFooter,
   numberToIndianWords,
+  fitTextToWidth,
+  buildPersonalThankYouText,
+  drawSlantedStatusStamp,
+  drawThreeCrossSellCardsStrip,
   CATALOGUE_QR_URL
 } from './receiptCanvasHelpers.js';
 
-const SANS_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-
-const deriveNextDispatchLabel = (invoiceDate, createdAt) => {
+export const deriveNextDispatchLabel = (invoiceDate, createdAt) => {
   try {
     const now = new Date();
     const todayIst = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -508,24 +511,6 @@ const _sanitizeCrossSellUnit = (p) => {
   return cleanUnit;
 };
 
-const fitTextToWidth = (ctx, text, maxWidth) => {
-  const raw = String(text || '').trim();
-  if (!raw || maxWidth <= 0) return raw;
-  if (ctx.measureText(raw).width <= maxWidth) return raw;
-  const suffix = '...';
-  let lo = 0;
-  let hi = raw.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (ctx.measureText(raw.slice(0, mid) + suffix).width <= maxWidth) {
-      lo = mid;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return raw.slice(0, Math.max(1, lo)).trimEnd() + suffix;
-};
-
 const formatShortDueDate = (dateInput) => {
   if (!dateInput) return '';
   try {
@@ -729,8 +714,9 @@ export const deriveThreeCrossSells = (
   });
 
   const effectiveSeed = billSeed || `${customerContextText}|${itemsUpper.slice(0, 60)}`;
+  const effectiveMenuContext = itemsUpper || String(customerContextText || '').toUpperCase();
   const scoredPool = [...inStockPool]
-    .map((p) => ({ p, score: _scoreCrossSellCandidate(p, itemsUpper, effectiveSeed) }))
+    .map((p) => ({ p, score: _scoreCrossSellCandidate(p, effectiveMenuContext, effectiveSeed) }))
     .sort((a, b) => b.score - a.score)
     .map((x) => x.p);
 
@@ -857,49 +843,6 @@ export const deriveThreeCrossSells = (
     ...p,
     image_url: p.image_url || getProductImageUrl(p),
   }));
-};
-
-const _drawThumbOrBadge = (ctx, img, title, x, y, size, bgColor) => {
-  if (img && img.complete && img.naturalWidth > 0) {
-    ctx.save();
-    ctx.fillStyle = '#ffffff';
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(x, y, size, size, 6);
-      ctx.fill();
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.roundRect(x + 2, y + 2, size - 4, size - 4, 4);
-      ctx.clip();
-    } else {
-      ctx.fillRect(x, y, size, size);
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(x, y, size, size);
-    }
-    const pad = 2;
-    const scale = Math.min((size - pad * 2) / img.naturalWidth, (size - pad * 2) / img.naturalHeight);
-    const dw = img.naturalWidth * scale;
-    const dh = img.naturalHeight * scale;
-    ctx.drawImage(img, x + (size - dw) / 2, y + (size - dh) / 2, dw, dh);
-    ctx.restore();
-    return;
-  }
-  ctx.fillStyle = bgColor;
-  if (ctx.roundRect) {
-    ctx.beginPath();
-    ctx.roundRect(x, y, size, size, 6);
-    ctx.fill();
-  } else {
-    ctx.fillRect(x, y, size, size);
-  }
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `bold ${Math.round(size * 0.46)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.fillText(((title || 'R').trim()[0] || 'R').toUpperCase(), x + size / 2, y + size * 0.67);
-  ctx.textAlign = 'left';
 };
 
 export const generateInvoiceCanvas = ({
@@ -1077,27 +1020,7 @@ export const generateInvoiceCanvas = ({
             textCol: status === 'OVERDUE' ? '#fca5a5' : '#93c5fd',
             cx: width - 302,
           };
-    ctx.save();
-    ctx.translate(stampCfg.cx, 62);
-    ctx.rotate(-0.14);
-    ctx.strokeStyle = stampCfg.border;
-    ctx.lineWidth = 2.5;
-    ctx.fillStyle = stampCfg.fill;
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(-stampCfg.w / 2, -16, stampCfg.w, 30, 5);
-      ctx.fill();
-      ctx.stroke();
-    } else {
-      ctx.fillRect(-stampCfg.w / 2, -16, stampCfg.w, 30);
-      ctx.strokeRect(-stampCfg.w / 2, -16, stampCfg.w, 30);
-    }
-    ctx.fillStyle = stampCfg.textCol;
-    ctx.font = stampCfg.font;
-    ctx.textAlign = 'center';
-    ctx.fillText(stampCfg.text, 0, 5);
-    ctx.restore();
-    ctx.textAlign = 'left';
+    drawSlantedStatusStamp(ctx, stampCfg);
   }
 
   // 2. Compact Customer Info Section (Darker readable typography)
@@ -1226,53 +1149,13 @@ export const generateInvoiceCanvas = ({
   });
 
   // 3b. 3-Card Smart Cross-Sell Strip (No prices — "Ask on WhatsApp" + Real Thumbnails)
-  if (crossSells.length > 0) {
-    curY += 12;
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('Shops like yours also order  •  మీకు ఉపయోగపడేవి', 30, curY + 13);
-    curY += 22;
-
-    const gap = 12;
-    const totalW = width - 60;
-    const cardW = (totalW - gap * 2) / 3;
-    const cardH = 82;
-    const cardColors = ['#d97706', '#dc2626', '#059669'];
-
-    crossSells.forEach((cs, i) => {
-      const cx = 30 + i * (cardW + gap);
-      ctx.fillStyle = '#f8fafc';
-      if (ctx.roundRect) {
-        ctx.beginPath();
-        ctx.roundRect(cx, curY, cardW, cardH, 8);
-        ctx.fill();
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      } else {
-        ctx.fillRect(cx, curY, cardW, cardH);
-      }
-
-      const csImg = preloadedImagesMap[cs.image_url] || (i === 0 ? preloadedSuggestionImage : null);
-      _drawThumbOrBadge(ctx, csImg, cs.name, cx + 10, curY + 12, 38, cardColors[i % cardColors.length]);
-
-      const title = formatCrossSellDisplayName(cs.name || 'Depot Staple');
-      ctx.fillStyle = '#0f172a';
-      ctx.font = `bold 11.5px ${SANS_FONT}`;
-      ctx.fillText(fitTextToWidth(ctx, title, cardW - 66), cx + 56, curY + 26);
-
-      const unitStr = formatCrossSellUnit(cs.packaging_unit || 'Packet');
-      ctx.fillStyle = '#334155';
-      ctx.font = `600 10px ${SANS_FONT}`;
-      ctx.fillText(fitTextToWidth(ctx, `${unitStr}  •  In stock`, cardW - 66), cx + 56, curY + 42);
-
-      ctx.fillStyle = '#047857';
-      ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('Ask on WhatsApp →', cx + 56, curY + 66);
-    });
-
-    curY += cardH;
-  }
+  curY += drawThreeCrossSellCardsStrip(ctx, {
+    curY,
+    width,
+    crossSells,
+    preloadedImagesMap,
+    preloadedSuggestionImage,
+  });
 
   // 4. Financial Summary Card (Merged Clean Single Card when Cleared, 2-Card UPI + Due Waterfall when Unpaid/Prior Due)
   curY += 14;
@@ -1774,10 +1657,7 @@ export const generateInvoiceCanvas = ({
   curY += linksBannerH + 12;
 
   // 5. Practical Cold-Chain & Delivery Footer (Personal thank-you for named customers)
-  const isGenericWalkIn = /^(Valued Customer|Walk-in Cash Customer|Cash Account)$/i.test((bName || '').trim());
-  const personalThankYou = !isGenericWalkIn && bName
-    ? fitTextToWidth(ctx, `Thank you, ${formatDisplayTitleCase(bName)} — We value your business!`, width - 90)
-    : 'Thank you for partnering with RAIS AGENCIES — We value your business!';
+  const personalThankYou = buildPersonalThankYouText(bName, ctx, width - 90);
   drawThankYouFooter(ctx, {
     curY,
     width,
