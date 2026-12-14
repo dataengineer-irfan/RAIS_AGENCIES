@@ -66,7 +66,7 @@ export const polishTeluguText = (text) => {
 export const drawRaisBrandHeaderLeft = (
   ctx,
   {
-    accentColor = '#f59e0b',
+    accentColor = '#e5b84b',
     contactLine = 'Order Desk: +91 9347453135 | 9573261696  •  Email: Rais.frozenfoods@gmail.com',
     websiteUrl = WEBSITE_DISPLAY_URL,
   } = {}
@@ -106,27 +106,27 @@ export const drawRaisBrandHeaderLeft = (
   ctx.restore();
   ctx.textAlign = 'left';
 
-  // Brand Name next to crest
+  // Brand Name next to crest (Standee Metallic Gold)
   ctx.fillStyle = accentColor;
   ctx.font = 'bold 27px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.fillText('RAIS AGENCIES', 80, 46);
 
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('❄️ FROZEN FOODS & 📦 RESTAURANT PACKAGING SOLUTIONS', 30, 76);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('FROZEN FOODS & RESTAURANT PACKAGING SOLUTIONS', 30, 76);
 
   ctx.fillStyle = '#cbd5e1';
   ctx.font = '400 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`📍 ${DEPOT_ADDRESS_LINE}`, 30, 96);
+  ctx.fillText(DEPOT_ADDRESS_LINE, 30, 96);
   ctx.fillText(contactLine, 30, 114);
 
   if (websiteUrl) {
-    const prefix = '🌐 Website: ';
+    const prefix = 'Website: ';
     ctx.fillStyle = '#cbd5e1';
-    ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
+    ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.fillText(prefix, 30, 132);
     const prefixWidth = ctx.measureText(prefix).width;
-    ctx.fillStyle = '#7dd3fc';
+    ctx.fillStyle = '#e5b84b';
     ctx.font = 'bold 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.fillText(websiteUrl, 30 + prefixWidth, 132);
   }
@@ -155,7 +155,7 @@ export const drawCanvasQrBox = (ctx, { data, x, y, boxWidth = 74, boxHeight = 74
     const modulePx = Math.max(1, Math.floor(qrSize / count));
     const renderedSize = modulePx * count;
     const startX = Math.floor(x + (boxWidth - renderedSize) / 2);
-    const startY = Math.floor(y + 5);
+    const startY = Math.floor(y + Math.max(4, (boxHeight - 16 - renderedSize) / 2));
 
     ctx.fillStyle = '#0f172a';
     for (let r = 0; r < count; r++) {
@@ -224,40 +224,69 @@ export const drawQuickLinksAndQrBanner = (
     qrLabelColor = '#047857',
   }
 ) => {
-  const bannerHeight = 128;
+  const bannerHeight = 148;
   ctx.fillStyle = '#0f172a';
   if (ctx.roundRect) {
     ctx.beginPath();
     ctx.roundRect(30, curY, width - 60, bannerHeight, 10);
     ctx.fill();
-    ctx.strokeStyle = '#334155';
+    ctx.strokeStyle = '#d4a238';
     ctx.lineWidth = 1.5;
     ctx.stroke();
   } else {
     ctx.fillRect(30, curY, width - 60, bannerHeight);
   }
 
-  // Left high-contrast links on dark navy
-  ctx.fillStyle = '#34d399';
-  ctx.font = 'bold 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('🟢 Reorder on WhatsApp: 9347453135 (wa.me/919347453135)', 48, curY + 33);
-
+  // Hero Heading (English + Telugu)
   ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`🌐 All-in-1 Hub & Store: ${WEBSITE_DISPLAY_URL}/connect.html`, 48, curY + 65);
+  ctx.font = 'bold 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('Scan once: order, rate, follow', 50, curY + 34);
 
-  ctx.fillStyle = '#fbbf24';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`📖 ${skuLabel} • మళ్లీ ఆర్డర్ & పూర్తి కేటలాగ్ కోసం స్కాన్ చేయండి →`, 48, curY + 97);
+  ctx.fillStyle = '#e5b84b';
+  ctx.font = 'bold 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('ఒకే స్కాన్: ఆర్డర్  •  రేటింగ్  •  ఫాలో  •  కేటలాగ్', 50, curY + 56);
 
-  // Right single crisp white ALL-IN-1 QR box
+  // 6 Vector Standee Icon Pills (WhatsApp, Google, Instagram, YouTube, Facebook, Catalogue)
+  const channels = [
+    { label: 'WhatsApp', bg: '#22c55e', glyph: 'W' },
+    { label: 'Google', bg: '#ea4335', glyph: 'G' },
+    { label: 'Instagram', bg: '#e1306c', glyph: 'IG' },
+    { label: 'YouTube', bg: '#ff0000', glyph: '▶' },
+    { label: 'Facebook', bg: '#1877f2', glyph: 'f' },
+    { label: '100+ SKUs', bg: '#0284c7', glyph: '⊞' },
+  ];
+  channels.forEach((ch, idx) => {
+    const cx = 66 + idx * 84;
+    const cy = curY + 86;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+    ctx.fillStyle = ch.bg;
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(ch.glyph, cx, cy + 4);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '600 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(ch.label, cx, cy + 25);
+    ctx.restore();
+  });
+  ctx.textAlign = 'left';
+
+  // Short clean website URL beneath icons
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText(WEBSITE_DISPLAY_URL, 50, curY + 134);
+
+  // Right Hero White ALL-IN-1 QR box (~136px white frame, 120px target -> 4px modules = 116px crisp QR)
   drawCanvasQrBox(ctx, {
     data: qrData,
-    x: width - 30 - 124,
+    x: width - 30 - 146,
     y: curY + 5,
-    boxWidth: 116,
-    boxHeight: 118,
-    qrSize: 100,
+    boxWidth: 136,
+    boxHeight: 138,
+    qrSize: 120,
     label: qrLabel,
     labelColor: qrLabelColor,
   });
@@ -266,56 +295,60 @@ export const drawQuickLinksAndQrBanner = (
 };
 
 /**
- * Draws a warm highlighted Thank You banner with symbol + cold-chain depot footer.
+ * Draws a clean, dark-readable cold-chain depot & delivery footer.
  */
 export const drawThankYouFooter = (
   ctx,
   {
     curY,
     width = 800,
-    footerHeight = 104,
+    footerHeight = 118,
     generatedLine,
-    thankYouText = '🙏 Thank you for partnering with RAIS AGENCIES — We value your business!',
+    thankYouText = 'Thank you for partnering with RAIS AGENCIES — We value your business!',
   }
 ) => {
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(0, curY, width, footerHeight);
-  ctx.strokeStyle = '#e2e8f0';
+  ctx.strokeStyle = '#cbd5e1';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, curY);
   ctx.lineTo(width, curY);
   ctx.stroke();
 
-  // Warm Thank You pill strip
-  ctx.fillStyle = '#fffbeb';
+  // Warm Gold Thank You strip
+  ctx.fillStyle = '#fefce8';
   if (ctx.roundRect) {
     ctx.beginPath();
-    ctx.roundRect(30, curY + 10, width - 60, 28, 6);
+    ctx.roundRect(30, curY + 8, width - 60, 26, 6);
     ctx.fill();
-    ctx.strokeStyle = '#fde68a';
+    ctx.strokeStyle = '#e5b84b';
     ctx.lineWidth = 1;
     ctx.stroke();
   } else {
-    ctx.fillRect(30, curY + 10, width - 60, 28);
+    ctx.fillRect(30, curY + 8, width - 60, 26);
   }
-  ctx.fillStyle = '#92400e';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+  ctx.fillStyle = '#78350f';
+  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(thankYouText, width / 2, curY + 28);
+  ctx.fillText(thankYouText, width / 2, curY + 25);
   ctx.textAlign = 'left';
 
-  ctx.fillStyle = '#64748b';
-  ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Rayachoty Central Cold-Chain Depot • Certified -18°C Deep-Freeze Storage • Fresh Daily Delivery (11 AM & 5 PM)', 30, curY + 56);
+  ctx.fillStyle = '#334155';
+  ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('Rayachoty Central Cold-Chain Depot • -18°C Deep-Freeze Storage • Daily Dispatch (11 AM & 5 PM)', 30, curY + 52);
 
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '400 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(generatedLine, 30, curY + 75);
+  ctx.fillStyle = '#334155';
+  ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('Delivered by: ______________________     Received by: ______________________', 30, curY + 74);
 
   ctx.fillStyle = '#475569';
+  ctx.font = '500 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('Report damaged or thawed goods at delivery / within 2 hours.', 30, curY + 96);
+
+  ctx.fillStyle = '#1e293b';
   ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText('For RAIS AGENCIES — Authorised Signatory', width - 30, curY + 75);
+  ctx.fillText('For RAIS AGENCIES — Authorised Signatory', width - 30, curY + 96);
   ctx.textAlign = 'left';
 };

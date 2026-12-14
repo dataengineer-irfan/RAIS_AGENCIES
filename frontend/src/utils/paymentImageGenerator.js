@@ -94,8 +94,8 @@ export const generatePaymentCanvas = ({
   const rowHeight = 36;
   const tableHeight = tableHeaderHeight + (Math.max(allocations.length, 1) * rowHeight) + 15;
   const ledgerBoxHeight = 75;
-  const linksBoxHeight = 140;
-  const footerHeight = 104;
+  const linksBoxHeight = 160;
+  const footerHeight = 118;
   const height = headerHeight + 20 + custBoxHeight + 15 + heroBoxHeight + 15 + tableHeight + ledgerBoxHeight + restockStripHeight + linksBoxHeight + footerHeight;
 
   const canvas = document.createElement('canvas');

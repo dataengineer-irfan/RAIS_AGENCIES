@@ -485,39 +485,37 @@ def get_printable_invoice(
 
             {restock_banner}
 
-            <!-- Dark Navy Quick Links Banner & Single 1 QR • ALL-IN-1 Hub -->
-            <div class="mt-8 p-4 rounded-xl bg-slate-900 text-white border border-slate-700 flex items-center justify-between gap-4">
-                <div class="space-y-1.5">
-                    <div class="text-xs font-bold text-amber-400">🙏 Thank you for partnering with RAIS AGENCIES — We value your business!</div>
-                    <div class="text-[11px] font-semibold text-emerald-300">
-                        🟢 <strong>Reorder on WhatsApp:</strong> 9347453135 &nbsp;•&nbsp; 🌐 <strong>All-in-1 Hub:</strong> <a href="{settings.PUBLIC_CONNECT_URL}" target="_blank" rel="noopener noreferrer" class="underline text-white">rais-agencies-rct.github.io/connect.html</a>
+            <!-- Dark Navy Hero 1-QR Bar -->
+            <div class="mt-8 p-4 rounded-xl bg-slate-900 text-white border border-amber-400/70 flex items-center justify-between gap-4">
+                <div class="space-y-2">
+                    <div>
+                        <div class="text-base font-extrabold text-white tracking-tight">Scan once: order, rate, follow</div>
+                        <div class="text-xs font-bold text-amber-300">ఒకే స్కాన్: ఆర్డర్ &nbsp;•&nbsp; రేటింగ్ &nbsp;•&nbsp; ఫాలో &nbsp;•&nbsp; కేటలాగ్</div>
                     </div>
-                    <div class="text-[11px] font-semibold text-amber-300">
-                        📖 <strong>100+ Frozen & Packaging SKUs:</strong> <a href="{settings.PUBLIC_STORE_URL}" target="_blank" rel="noopener noreferrer" class="underline text-white">rais-agencies-rct.github.io/#/products</a> &nbsp;•&nbsp; మళ్లీ ఆర్డర్ &amp; పూర్తి కేటలాగ్ కోసం స్కాన్ చేయండి
+                    <div class="flex flex-wrap items-center gap-3 pt-0.5 text-[10px] font-bold text-slate-300">
+                        <span class="inline-flex items-center gap-1"><span class="w-5 h-5 rounded-full bg-green-500 text-white inline-flex items-center justify-center">W</span>WhatsApp</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-5 h-5 rounded-full bg-red-500 text-white inline-flex items-center justify-center">G</span>Google</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-5 h-5 rounded-full bg-pink-600 text-white inline-flex items-center justify-center">IG</span>Instagram</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-5 h-5 rounded-full bg-red-600 text-white inline-flex items-center justify-center">▶</span>YouTube</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-5 h-5 rounded-full bg-blue-600 text-white inline-flex items-center justify-center">f</span>Facebook</span>
+                        <span class="inline-flex items-center gap-1"><span class="w-5 h-5 rounded-full bg-sky-600 text-white inline-flex items-center justify-center">⊞</span>100+ SKUs</span>
                     </div>
-                    <div class="no-print flex flex-wrap items-center gap-2 pt-1">
-                        <a href="https://wa.me/919347453135" target="_blank" rel="noopener noreferrer" 
-                           class="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors">
-                            <span>🟢 WhatsApp Orders</span>
-                        </a>
-                        <a href="{settings.PUBLIC_STORE_URL}" target="_blank" rel="noopener noreferrer" 
-                           class="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] shadow-xs transition-colors">
-                            <span>📖 Photo Catalogue</span>
-                        </a>
-                    </div>
+                    <div class="text-xs font-bold text-slate-300">{settings.PUBLIC_WEBSITE_URL.replace('https://', '')}</div>
                 </div>
                 {qr_box_html}
             </div>
 
-            <!-- Footer Signatures -->
-            <div class="flex justify-between items-end mt-10 pt-6 text-xs text-gray-500 border-t border-gray-200">
-                <div>
-                    <p class="font-bold text-gray-700">Customer Signature / Stamp</p>
-                </div>
-                <div class="text-right">
-                    <p class="font-bold text-gray-900">For RAIS AGENCIES</p>
-                    <div class="h-10"></div>
-                    <p class="text-gray-600">Authorized Signatory</p>
+            <!-- Footer Signatures & Cold-Chain Rule -->
+            <div class="mt-8 pt-4 text-xs text-gray-700 border-t border-gray-300 space-y-2">
+                <div class="font-semibold text-gray-700">-18°C Deep-Freeze Cold-Chain Depot • Daily Dispatch (11 AM &amp; 5 PM)</div>
+                <div class="flex justify-between items-end pt-1">
+                    <div>
+                        <p class="font-semibold text-gray-800">Delivered by: __________________ &nbsp;&nbsp; Received by: __________________</p>
+                        <p class="text-[11px] text-gray-600 mt-1">Report damaged or thawed goods at delivery / within 2 hours.</p>
+                    </div>
+                    <div class="text-right">
+                        <p class="font-bold text-gray-900">For RAIS AGENCIES — Authorised Signatory</p>
+                    </div>
                 </div>
             </div>
         </div>

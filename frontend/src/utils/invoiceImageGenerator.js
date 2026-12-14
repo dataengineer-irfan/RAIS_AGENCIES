@@ -546,20 +546,71 @@ export const deriveThreeCrossSells = (
     });
   }
 
-  // Fallback curated in-stock staples only when local catalogue cache wasn't populated yet
-  const curatedFallbacks = [
-    { sku: 'RAIS-BOX-8X8', name: 'Pizza Box 8x8 Printed', packaging_unit: '100 NOS' },
-    { sku: 'RAIS-SAU-06', name: 'Chilli Flakes & Oregano', packaging_unit: '1 PACKET' },
-    { sku: 'RAIS-SAU-PERI', name: 'VKL Peri Peri Powder', packaging_unit: '250G PACKET' },
-  ];
+  // Smarter curated in-stock staples fallback when local catalogue cache wasn't populated
+  const itemsText = (items || [])
+    .map((it) => `${it?.item_description || ''} ${it?.product_name || ''} ${it?.name || ''}`)
+    .join(' ')
+    .toUpperCase();
+  const isWrapOrPizza = /TORTILLA|WRAP|PIZZA|MOZZARELLA|CHEESE/i.test(itemsText);
+  const curatedFallbacks = isWrapOrPizza
+    ? [
+        { sku: 'RAIS-PAC-01', name: 'Butter Paper Pack', packaging_unit: '1 PACKET' },
+        { sku: 'RAIS-BRD-03', name: 'VKL Peri Peri Powder', packaging_unit: '250G PACKET' },
+        { sku: 'RAIS-BRD-04', name: 'Big Bell Oregano', packaging_unit: '1 PACKET' },
+      ]
+    : [
+        { sku: 'RAIS-BOX-02', name: 'Burger Box Printed', packaging_unit: '100 NOS' },
+        { sku: 'RAIS-BRD-03', name: 'VKL Peri Peri Powder', packaging_unit: '250G PACKET' },
+        { sku: 'RAIS-BRD-04', name: 'Big Bell Oregano', packaging_unit: '1 PACKET' },
+      ];
   for (const fb of curatedFallbacks) {
     if (picks.length >= 3) break;
     if (!usedSkus.has(fb.sku) && !picks.some((x) => x.name.toUpperCase() === fb.name.toUpperCase())) {
-      picks.push(fb);
+      picks.push({ ...fb, image_url: getProductImageUrl(fb) });
     }
   }
 
-  return picks.slice(0, 3);
+  return picks.slice(0, 3).map((p) => ({
+    ...p,
+    image_url: p.image_url || getProductImageUrl(p),
+  }));
+};
+
+const _drawThumbOrBadge = (ctx, img, title, x, y, size, bgColor) => {
+  if (img && img.complete && img.naturalWidth > 0) {
+    ctx.save();
+    ctx.fillStyle = '#ffffff';
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, size, size, 5);
+      ctx.fill();
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(x + 1, y + 1, size - 2, size - 2, 4);
+      ctx.clip();
+    }
+    const scale = Math.min((size - 2) / img.naturalWidth, (size - 2) / img.naturalHeight);
+    const dw = img.naturalWidth * scale;
+    const dh = img.naturalHeight * scale;
+    ctx.drawImage(img, x + (size - dw) / 2, y + (size - dh) / 2, dw, dh);
+    ctx.restore();
+    return;
+  }
+  ctx.fillStyle = bgColor;
+  if (ctx.roundRect) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, size, size, 5);
+    ctx.fill();
+  } else {
+    ctx.fillRect(x, y, size, size);
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold ${Math.round(size * 0.48)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText(((title || 'R').trim()[0] || 'R').toUpperCase(), x + size / 2, y + size * 0.68);
+  ctx.textAlign = 'left';
 };
 
 export const generateInvoiceCanvas = ({
@@ -570,7 +621,8 @@ export const generateInvoiceCanvas = ({
   recentPurchases = null,
   restockSuggestion = null,
   includeRestockSuggestion = true,
-  preloadedSuggestionImage = null
+  preloadedSuggestionImage = null,
+  preloadedImagesMap = {}
 }) => {
   const invNumber = invoice?.invoice_number || 'INV-DRAFT';
   const bName = customer?.business_name || invoice?.customer_name || 'Valued Customer';
@@ -615,22 +667,26 @@ export const generateInvoiceCanvas = ({
         recentPurchases || customer?.recent_purchases || customer?.customerPricingHistory || invoice?.recent_purchases
       )
     : [];
-  const restockStripHeight = crossSells.length > 0 ? 112 : 0;
+  const restockStripHeight = crossSells.length > 0 ? 116 : 0;
 
-  // Canvas Sizing
+  const isFullyClearedStamp = isPaid && (closingBalance === null || closingBalance <= 0.01);
+  const isClearedCleanly = isSettled && (closingBalance === null || closingBalance <= 0.01) && priorBalance <= 0.01 && advanceCredit <= 0.01;
+
+  // Exact Pixel-Tight Canvas Sizing (Zero empty bottom band)
   const invNotes = (invoice?.notes || '').trim();
-  const customerBoxExtra = invNotes ? 22 : 0;
+  const customerBoxExtra = invNotes ? 18 : 0;
+  const custBoxHeight = 68 + customerBoxExtra;
   const scale = 2; // 2x for Retina / Mobile High-DPI
   const width = 800;
   const headerHeight = 160;
-  const tableHeaderHeight = 36;
-  const rowHeight = 36;
-  const tableHeight = tableHeaderHeight + (processedItems.length * rowHeight) + 10;
-  const totalsHeight = 190;
-  const wordsStripHeight = 24;
-  const linksHeight = 140;
-  const footerHeight = 104;
-  const height = headerHeight + 110 + customerBoxExtra + tableHeight + restockStripHeight + totalsHeight + wordsStripHeight + linksHeight + footerHeight;
+  const tableHeaderHeight = 34;
+  const rowHeight = 38;
+  const tableHeight = tableHeaderHeight + (processedItems.length * rowHeight);
+  const boxHeight = isClearedCleanly ? 122 : 172;
+  const wordsStripHeight = isClearedCleanly ? 0 : 22;
+  const linksHeight = 148;
+  const footerHeight = 118;
+  const height = headerHeight + 14 + custBoxHeight + 14 + tableHeight + restockStripHeight + 14 + boxHeight + wordsStripHeight + 12 + linksHeight + 12 + footerHeight;
 
   const canvas = document.createElement('canvas');
   canvas.width = width * scale;
@@ -643,21 +699,21 @@ export const generateInvoiceCanvas = ({
   ctx.fillRect(0, 0, width, height);
 
   // Outer Border
-  ctx.strokeStyle = '#e2e8f0';
+  ctx.strokeStyle = '#cbd5e1';
   ctx.lineWidth = 1;
   ctx.strokeRect(1, 1, width - 2, height - 2);
 
-  // 1. Header Banner (Deep Navy #0f172a with Amber/Gold Accent)
+  // 1. Header Banner (Deep Navy #0f172a with Standee Metallic Gold #e5b84b)
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(0, 0, width, headerHeight);
 
   // Gold accent bar
-  ctx.fillStyle = '#f59e0b';
+  ctx.fillStyle = '#e5b84b';
   ctx.fillRect(0, headerHeight - 4, width, 4);
 
-  // Brand Header Left (Logo Badge + Depot Address Beside Indel Money Bank + Order Desk & Email + Website)
+  // Brand Header Left
   drawRaisBrandHeaderLeft(ctx, {
-    accentColor: '#f59e0b',
+    accentColor: '#e5b84b',
     contactLine: 'Order Desk: +91 9347453135 | 9573261696  •  Email: Rais.frozenfoods@gmail.com',
   });
 
@@ -675,24 +731,28 @@ export const generateInvoiceCanvas = ({
 
   ctx.fillStyle = '#f8fafc';
   ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(docBadgeLabel, width - 225, 46);
+  ctx.fillText(docBadgeLabel, width - 225, 48);
 
-  ctx.fillStyle = '#f59e0b';
+  ctx.fillStyle = '#e5b84b';
   ctx.font = 'bold 15px monospace';
-  ctx.fillText(`#${invNumber}`, width - 225, 68);
+  ctx.fillText(`#${invNumber}`, width - 225, 72);
 
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`Date: ${invoiceDateTimeStr}`, width - 225, 88);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText(`Date: ${invoiceDateTimeStr}`, width - 225, 94);
 
-  // Status Badge
-  const statusColor = status === 'PAID' ? '#10b981' : (status === 'OVERDUE' ? '#ef4444' : '#3b82f6');
-  ctx.fillStyle = statusColor;
-  ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`STATUS: ${status}`, width - 225, 112);
+  if (!isFullyClearedStamp) {
+    const statusColor = status === 'OVERDUE' ? '#ef4444' : '#60a5fa';
+    ctx.fillStyle = statusColor;
+    ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(`STATUS: ${status}`, width - 225, 116);
+  } else {
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(`Code: ${custCode || 'WHOLESALE'}`, width - 225, 116);
+  }
 
-  // Slanted PAID Stamp in Header when balance is cleared
-  const isFullyClearedStamp = isPaid && (closingBalance === null || closingBalance <= 0.01);
+  // Single Slanted PAID Stamp in Header when settled
   if (isFullyClearedStamp) {
     ctx.save();
     ctx.translate(width - 296, 62);
@@ -717,51 +777,49 @@ export const generateInvoiceCanvas = ({
     ctx.textAlign = 'left';
   }
 
-  // 2. Customer Info Section
-  let curY = headerHeight + 20;
-  const custBoxHeight = 90 + customerBoxExtra;
+  // 2. Compact Customer Info Section (Darker readable typography)
+  let curY = headerHeight + 14;
   ctx.fillStyle = '#f8fafc';
   if (ctx.roundRect) {
     ctx.beginPath();
     ctx.roundRect(30, curY, width - 60, custBoxHeight, 8);
     ctx.fill();
-    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeStyle = '#cbd5e1';
     ctx.stroke();
   } else {
     ctx.fillRect(30, curY, width - 60, custBoxHeight);
   }
 
-  ctx.fillStyle = '#64748b';
-  ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('BILLED TO (CUSTOMER):', 46, curY + 22);
+  ctx.fillStyle = '#475569';
+  ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('BILLED TO:', 46, curY + 20);
 
   ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(custName, 46, curY + 44);
+  ctx.font = 'bold 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  const topCustLine = [custName, custPhone].filter(Boolean).join('  •  ');
+  ctx.fillText(topCustLine, 46, curY + 40);
 
-  ctx.fillStyle = '#475569';
-  ctx.font = '400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = '#334155';
+  ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   let subInfo = [];
-  if (custPhone) subInfo.push(`Phone: ${custPhone}`);
   if (custCode) subInfo.push(`Code: ${custCode}`);
   if (custAddress) subInfo.push(custAddress);
-  ctx.fillText(subInfo.join('  •  ') || 'Wholesale Registered Outlet', 46, curY + 66);
+  ctx.fillText(subInfo.join('  •  ') || 'Wholesale Registered Outlet', 46, curY + 58);
 
   if (invNotes) {
-    ctx.fillStyle = '#b45309';
-    ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(`Party / Name: ${invNotes.slice(0, 68)}`, 46, curY + 88);
+    ctx.fillStyle = '#92400e';
+    ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(`Party / Notes: ${invNotes.slice(0, 72)}`, 46, curY + 76);
   }
 
-  // Payment terms (right-aligned neatly inside box border)
-  ctx.fillStyle = '#64748b';
-  ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = '#475569';
+  ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText(`Terms: ${terms}`, width - 46, curY + 44);
+  ctx.fillText(`Terms: ${terms}`, width - 46, curY + 20);
   ctx.textAlign = 'left';
 
   // 3. Line Items Table
-  curY += 105 + customerBoxExtra;
+  curY += custBoxHeight + 14;
   const tableX = 30;
   const tableWidth = width - 60; // 740px
   const tableRightX = tableX + tableWidth - 18; // 752px (18px clean padding inside table border)
@@ -816,61 +874,51 @@ export const generateInvoiceCanvas = ({
     ctx.textAlign = 'left';
     ctx.fillText(`${idx + 1}`, 42, curY + 22);
 
-    // Colored rounded initial badge
+    // Real 28x28 Product Thumbnail OR Colored Initial Fallback
     const badgePalette = ['#d97706', '#059669', '#dc2626', '#2563eb', '#7c3aed'];
     const badgeCol = badgePalette[idx % badgePalette.length];
-    ctx.fillStyle = badgeCol;
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(66, curY + 8, 20, 20, 4);
-      ctx.fill();
-    } else {
-      ctx.fillRect(66, curY + 8, 20, 20);
-    }
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText((name.trim()[0] || 'R').toUpperCase(), 76, curY + 22);
-    ctx.textAlign = 'left';
+    const imgKey = p?.sku || itm.sku || getProductImageUrl(p || { name });
+    const rowImg = preloadedImagesMap[imgKey] || preloadedImagesMap[getProductImageUrl(p || { name })] || null;
+    _drawThumbOrBadge(ctx, rowImg, name, 64, curY + 5, 28, badgeCol);
 
     ctx.fillStyle = '#1e293b';
     ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    const descText = name.length > 35 ? name.substring(0, 32) + '...' : name;
-    ctx.fillText(descText, 94, curY + 22);
+    const descText = name.length > 34 ? name.substring(0, 31) + '...' : name;
+    ctx.fillText(descText, 100, curY + 23);
 
-    ctx.fillStyle = '#64748b';
-    ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(unit, 425, curY + 22);
+    ctx.fillStyle = '#475569';
+    ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(unit, 425, curY + 23);
 
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`${qty}`, 535, curY + 22);
+    ctx.fillText(`${qty}`, 535, curY + 23);
 
-    ctx.fillStyle = '#475569';
-    ctx.font = '400 11px monospace';
-    ctx.fillText(`₹${rate}`, 635, curY + 22);
+    ctx.fillStyle = '#334155';
+    ctx.font = '500 11px monospace';
+    ctx.fillText(`₹${rate}`, 635, curY + 23);
 
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 12px monospace';
-    ctx.fillText(`₹${lineTot}`, tableRightX, curY + 22);
+    ctx.fillText(`₹${lineTot}`, tableRightX, curY + 23);
     ctx.textAlign = 'left';
 
     curY += rowHeight;
   });
 
-  // 3b. 3-Card Smart Cross-Sell Strip (Shops like yours also order · మీకు ఉపయోగపడేవి — In-Stock Only)
+  // 3b. 3-Card Smart Cross-Sell Strip (No prices — "Ask on WhatsApp" + Real Thumbnails)
   if (crossSells.length > 0) {
     curY += 12;
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('🔥 Shops like yours also order  •  మీకు ఉపయోగపడేవి', 30, curY + 13);
+    ctx.fillText('Shops like yours also order  •  మీకు ఉపయోగపడేవి', 30, curY + 13);
     curY += 22;
 
     const gap = 12;
-    const totalW = width - 60; // 740
-    const cardW = (totalW - gap * 2) / 3; // ~238.6
-    const cardH = 78;
+    const totalW = width - 60;
+    const cardW = (totalW - gap * 2) / 3;
+    const cardH = 82;
     const cardColors = ['#d97706', '#dc2626', '#059669'];
 
     crossSells.forEach((cs, i) => {
@@ -887,112 +935,175 @@ export const generateInvoiceCanvas = ({
         ctx.fillRect(cx, curY, cardW, cardH);
       }
 
-      // Colored initial square badge
-      ctx.fillStyle = cardColors[i % cardColors.length];
-      if (ctx.roundRect) {
-        ctx.beginPath();
-        ctx.roundRect(cx + 10, curY + 10, 24, 24, 5);
-        ctx.fill();
-      } else {
-        ctx.fillRect(cx + 10, curY + 10, 24, 24);
-      }
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(((cs.name || 'R').trim()[0] || 'R').toUpperCase(), cx + 22, curY + 26);
-      ctx.textAlign = 'left';
+      const csImg = preloadedImagesMap[cs.image_url] || (i === 0 ? preloadedSuggestionImage : null);
+      _drawThumbOrBadge(ctx, csImg, cs.name, cx + 10, curY + 12, 36, cardColors[i % cardColors.length]);
 
-      // Product Title
       const title = (cs.name || 'Depot Staple').trim();
-      const shortTitle = title.length > 26 ? title.substring(0, 24) + '...' : title;
+      const shortTitle = title.length > 21 ? title.substring(0, 19) + '...' : title;
       ctx.fillStyle = '#0f172a';
       ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText(shortTitle, cx + 10, curY + 50);
+      ctx.fillText(shortTitle, cx + 54, curY + 26);
 
-      // Pack unit + In stock
       const unitStr = (cs.packaging_unit || 'PACKET').trim();
+      ctx.fillStyle = '#334155';
+      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(`${unitStr}  •  In stock`, cx + 54, curY + 42);
+
       ctx.fillStyle = '#047857';
       ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText(`● ${unitStr}  •  In stock`, cx + 10, curY + 67);
+      ctx.fillText('Ask on WhatsApp →', cx + 54, curY + 66);
     });
 
     curY += cardH;
   }
 
-  // 4. Financial Summary Card & Settlement Box
-  curY += 15;
-  const summaryWidth = 320;
-  const summaryX = width - 30 - summaryWidth; // 450px
-  const summaryRightX = summaryX + summaryWidth - 18; // 752px (18px clean padding inside summary card)
-  const summaryBannerRightX = summaryX + summaryWidth - 24; // 746px (12px padding inside dark banner)
-  const boxHeight = 172;
+  // 4. Financial Summary Card (Merged Clean Single Card when Cleared, 2-Card UPI + Due Waterfall when Unpaid/Prior Due)
+  curY += 14;
+  if (isClearedCleanly) {
+    const modeLabel = (paymentMethod || 'UPI').toUpperCase();
+    ctx.fillStyle = '#f8fafc';
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(30, curY, width - 60, boxHeight, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    } else {
+      ctx.fillRect(30, curY, width - 60, boxHeight);
+    }
 
-  // Left Side: Payment Settlement Receipt OR UPI Payment Box
-  const upiWidth = width - 60 - summaryWidth - 20; // 400px
-  const leftBoxX = 30;
-  const leftBoxRightX = leftBoxX + upiWidth - 18; // 412px (18px clean right padding)
-  const leftBoxTextX = leftBoxX + 18; // 48px (18px clean left padding)
+    // Left Half: Single crisp Paid line + Save UPI + Amount in Words
+    ctx.fillStyle = '#065f46';
+    ctx.font = 'bold 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(`Paid ₹${receivedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} via ${modeLabel}`, 48, curY + 30);
 
-  // Derive Ledger & Settlement Waterfall figures (Option 1 — computed cleanly by summarizeInvoiceSettlement)
-  const totalObligation = totalAmount + priorBalance;
+    ctx.fillStyle = '#334155';
+    ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Save UPI 9347453135@ybl for future digital orders', 48, curY + 54);
 
-  // Right Box: Financial Summary Card (Option 1 Unified Waterfall)
-  ctx.fillStyle = '#f8fafc';
-  if (ctx.roundRect) {
+    ctx.fillStyle = '#475569';
+    ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(`Amount in words: ${numberToIndianWords(totalAmount)}`, 48, curY + 86);
+
+    // Vertical divider
+    ctx.strokeStyle = '#cbd5e1';
     ctx.beginPath();
-    ctx.roundRect(summaryX, curY, summaryWidth, boxHeight, 8);
-    ctx.fill();
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 1;
+    ctx.moveTo(450, curY + 12);
+    ctx.lineTo(450, curY + boxHeight - 12);
     ctx.stroke();
-  } else {
-    ctx.fillRect(summaryX, curY, summaryWidth, boxHeight);
-  }
 
-  let sY = curY + 20;
-  ctx.fillStyle = '#64748b';
-  ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('Subtotal:', summaryX + 18, sY);
-  ctx.fillStyle = '#1e293b';
-  ctx.font = 'bold 11.5px monospace';
-  ctx.textAlign = 'right';
-  ctx.fillText(`₹${subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
-  ctx.textAlign = 'left';
-
-  if (discountAmount > 0) {
-    sY += 15;
-    ctx.fillStyle = '#16a34a';
-    ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('Discount:', summaryX + 18, sY);
-    ctx.font = 'bold 11px monospace';
+    // Right Half: Clean Totals Table
+    const rX = width - 48;
+    ctx.fillStyle = '#475569';
+    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Subtotal:', 470, curY + 26);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 11.5px monospace';
     ctx.textAlign = 'right';
-    ctx.fillText(`-₹${discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
+    ctx.fillText(`₹${subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, rX, curY + 26);
     ctx.textAlign = 'left';
-  }
 
-  // Grand Total Banner inside summary
-  const bannerY = discountAmount > 0 ? sY + 8 : curY + 34;
-  const bannerH = 28;
-  ctx.fillStyle = '#0f172a';
-  if (ctx.roundRect) {
-    ctx.beginPath();
-    ctx.roundRect(summaryX + 12, bannerY, summaryWidth - 24, bannerH, 6);
-    ctx.fill();
+    if (discountAmount > 0) {
+      ctx.fillStyle = '#15803d';
+      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText('Discount:', 470, curY + 44);
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`-₹${discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, rX, curY + 44);
+      ctx.textAlign = 'left';
+    }
+
+    const bY = curY + (discountAmount > 0 ? 52 : 40);
+    ctx.fillStyle = '#0f172a';
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(468, bY, rX - 468, 28, 6);
+      ctx.fill();
+    } else {
+      ctx.fillRect(468, bY, rX - 468, 28);
+    }
+    ctx.fillStyle = '#e5b84b';
+    ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('BILL TOTAL:', 480, bY + 18);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 13px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, rX - 10, bY + 18);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = '#065f46';
+    ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Balance Due:', 470, curY + 106);
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('₹0.00', rX, curY + 106);
+    ctx.textAlign = 'left';
+
+    curY += boxHeight + 12;
   } else {
-    ctx.fillRect(summaryX + 12, bannerY, summaryWidth - 24, bannerH);
-  }
+    // Preserve full 2-box UPI Settlement + Prior Past Due + Balance Due Waterfall for Unpaid / Credit / Partial bills
+    const summaryWidth = 320;
+    const summaryX = width - 30 - summaryWidth;
+    const summaryRightX = summaryX + summaryWidth - 18;
+    const summaryBannerRightX = summaryX + summaryWidth - 24;
+    const upiWidth = width - 60 - summaryWidth - 20;
+    const leftBoxX = 30;
+    const leftBoxRightX = leftBoxX + upiWidth - 18;
+    const leftBoxTextX = leftBoxX + 18;
+    const totalObligation = totalAmount + priorBalance;
 
-  ctx.fillStyle = '#f59e0b';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText('INVOICE TOTAL:', summaryX + 22, bannerY + 18);
+    ctx.fillStyle = '#f8fafc';
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(summaryX, curY, summaryWidth, boxHeight, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    } else {
+      ctx.fillRect(summaryX, curY, summaryWidth, boxHeight);
+    }
 
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 13.5px monospace';
-  ctx.textAlign = 'right';
-  ctx.fillText(`₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryBannerRightX, bannerY + 18);
-  ctx.textAlign = 'left';
+    let sY = curY + 20;
+    ctx.fillStyle = '#475569';
+    ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Subtotal:', summaryX + 18, sY);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 11.5px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`₹${subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
+    ctx.textAlign = 'left';
+
+    if (discountAmount > 0) {
+      sY += 15;
+      ctx.fillStyle = '#16a34a';
+      ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText('Discount:', summaryX + 18, sY);
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`-₹${discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
+      ctx.textAlign = 'left';
+    }
+
+    const bannerY = discountAmount > 0 ? sY + 8 : curY + 34;
+    const bannerH = 28;
+    ctx.fillStyle = '#0f172a';
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(summaryX + 12, bannerY, summaryWidth - 24, bannerH, 6);
+      ctx.fill();
+    } else {
+      ctx.fillRect(summaryX + 12, bannerY, summaryWidth - 24, bannerH);
+    }
+    ctx.fillStyle = '#e5b84b';
+    ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('BILL TOTAL:', summaryX + 22, bannerY + 18);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 13.5px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryBannerRightX, bannerY + 18);
+    ctx.textAlign = 'left';
 
   if (isSettled) {
     if (priorBalance > 0.01) {
@@ -1326,14 +1437,15 @@ export const generateInvoiceCanvas = ({
     ctx.textAlign = 'left';
   }
 
-  // 4a. Amount in Words Line
+  // Amount in Words Line for Unpaid / Partial Waterfall
   curY += boxHeight + 6;
-  ctx.fillStyle = '#475569';
+  ctx.fillStyle = '#334155';
   ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`Amount in words: ${numberToIndianWords(totalAmount)}`, 32, curY + 11);
+  ctx.fillText(`Amount in words: ${numberToIndianWords(totalAmount)}`, 32, curY + 10);
+  curY += 28;
+  }
 
-  // 4b. Dark Navy Quick Links Banner + Single 1 QR • ALL-IN-1 Hub
-  curY += 22;
+  // 4b. Dark Navy Hero 1-QR All-in-1 Bar
   const qrPayload = CATALOGUE_QR_URL;
 
   const linksBannerH = drawQuickLinksAndQrBanner(ctx, {
@@ -1347,7 +1459,7 @@ export const generateInvoiceCanvas = ({
 
   curY += linksBannerH + 12;
 
-  // 5. Warm Thank You Strip + Cold-Chain Depot Footer
+  // 5. Practical Cold-Chain & Delivery Footer
   drawThankYouFooter(ctx, {
     curY,
     width,
@@ -1360,28 +1472,48 @@ export const generateInvoiceCanvas = ({
 
 export const generateInvoiceBlob = async (data) => {
   let preloadedImg = null;
+  const preloadedImagesMap = {};
   try {
     const processedItems = (data?.items && data.items.length > 0) ? data.items : [];
-    const suggestion = data?.includeRestockSuggestion !== false
-      ? deriveRestockSuggestion(
-          processedItems, 
-          data?.products || [], 
+    const prodList = data?.products || [];
+    const crossSells = data?.includeRestockSuggestion !== false
+      ? deriveThreeCrossSells(
+          processedItems,
+          prodList,
           data?.restockSuggestion || data?.invoice?.restock_suggestion,
           data?.customer?.business_name || '',
           data?.recentPurchases || data?.customer?.recent_purchases || data?.customerPricingHistory || data?.invoice?.recent_purchases
         )
-      : null;
-    if (suggestion) {
-      const imgUrl = suggestion.image_url || getProductImageUrl(suggestion);
-      preloadedImg = await preloadImage(imgUrl, 4000);
+      : [];
+
+    const urls = new Set();
+    processedItems.forEach((itm) => {
+      const p = prodList.find((x) => x.id === itm.product_id);
+      const u = getProductImageUrl(p || { sku: itm.sku, name: itm.item_description || itm.product_name });
+      if (u) urls.add(u);
+    });
+    crossSells.forEach((cs) => {
+      const u = cs.image_url || getProductImageUrl(cs);
+      if (u) urls.add(u);
+    });
+
+    await Promise.all(
+      Array.from(urls).map(async (u) => {
+        const img = await preloadImage(u, 2000);
+        if (img) preloadedImagesMap[u] = img;
+      })
+    );
+    if (crossSells[0]?.image_url) {
+      preloadedImg = preloadedImagesMap[crossSells[0].image_url] || null;
     }
   } catch (err) {
-    console.warn('Suggestion image preload failed gracefully:', err);
+    console.warn('Invoice image preload failed gracefully:', err);
   }
 
   const canvas = generateInvoiceCanvas({
     ...data,
-    preloadedSuggestionImage: preloadedImg
+    preloadedSuggestionImage: preloadedImg,
+    preloadedImagesMap
   });
 
   return new Promise((resolve, reject) => {
