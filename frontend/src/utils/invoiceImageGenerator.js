@@ -840,6 +840,8 @@ export const generateInvoiceCanvas = ({
       ? Math.max(0, closingBalance || 0)
       : Math.max(0, (overallDue !== null && overallDue !== undefined) ? overallDue : outstandingAmount);
 
+  const isPartialPaidStamp = !isFullyClearedStamp && receivedAmount > 0.01 && headerDueAmount > 0.01;
+
   // Exact Pixel-Tight Canvas Sizing (Zero empty bottom band)
   const invNotes = (invoice?.notes || '').trim();
   const customerBoxExtra = invNotes ? 18 : 0;
@@ -848,11 +850,11 @@ export const generateInvoiceCanvas = ({
   const width = 800;
   const headerHeight = 160;
   const tableHeaderHeight = 34;
-  const rowHeight = 50;
+  const rowHeight = 36;
   const tableHeight = tableHeaderHeight + (processedItems.length * rowHeight);
   const boxHeight = isClearedCleanly ? 122 : 176;
   const wordsStripHeight = isClearedCleanly ? 0 : 22;
-  const linksHeight = 152;
+  const linksHeight = 186;
   const footerHeight = 118;
   const height = headerHeight + 14 + custBoxHeight + 14 + tableHeight + restockStripHeight + 14 + boxHeight + wordsStripHeight + 12 + linksHeight + 12 + footerHeight;
 
@@ -927,27 +929,40 @@ export const generateInvoiceCanvas = ({
     ctx.fillText(`Code: ${custCode || 'WHOLESALE'}`, width - 225, 116);
   }
 
-  // Single Slanted PAID Stamp in Header when settled
-  if (isFullyClearedStamp) {
+  // Slanted Header Status Stamp: PAID / PARTIAL PAID / ISSUED
+  {
+    const stampCfg = isFullyClearedStamp
+      ? { text: 'PAID', w: 84, font: '900 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', border: '#10b981', fill: 'rgba(16, 185, 129, 0.14)', textCol: '#34d399', cx: width - 296 }
+      : isPartialPaidStamp
+        ? { text: 'PARTIAL PAID', w: 126, font: '900 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', border: '#f59e0b', fill: 'rgba(245, 158, 11, 0.16)', textCol: '#fbbf24', cx: width - 314 }
+        : {
+            text: status === 'OVERDUE' ? 'OVERDUE' : 'ISSUED',
+            w: 96,
+            font: '900 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+            border: status === 'OVERDUE' ? '#ef4444' : '#60a5fa',
+            fill: status === 'OVERDUE' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(96, 165, 250, 0.14)',
+            textCol: status === 'OVERDUE' ? '#fca5a5' : '#93c5fd',
+            cx: width - 302,
+          };
     ctx.save();
-    ctx.translate(width - 296, 62);
+    ctx.translate(stampCfg.cx, 62);
     ctx.rotate(-0.14);
-    ctx.strokeStyle = '#10b981';
+    ctx.strokeStyle = stampCfg.border;
     ctx.lineWidth = 2.5;
-    ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+    ctx.fillStyle = stampCfg.fill;
     if (ctx.roundRect) {
       ctx.beginPath();
-      ctx.roundRect(-42, -16, 84, 30, 5);
+      ctx.roundRect(-stampCfg.w / 2, -16, stampCfg.w, 30, 5);
       ctx.fill();
       ctx.stroke();
     } else {
-      ctx.fillRect(-42, -16, 84, 30);
-      ctx.strokeRect(-42, -16, 84, 30);
+      ctx.fillRect(-stampCfg.w / 2, -16, stampCfg.w, 30);
+      ctx.strokeRect(-stampCfg.w / 2, -16, stampCfg.w, 30);
     }
-    ctx.fillStyle = '#34d399';
-    ctx.font = '900 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = stampCfg.textCol;
+    ctx.font = stampCfg.font;
     ctx.textAlign = 'center';
-    ctx.fillText('PAID', 0, 5);
+    ctx.fillText(stampCfg.text, 0, 5);
     ctx.restore();
     ctx.textAlign = 'left';
   }
@@ -1047,35 +1062,28 @@ export const generateInvoiceCanvas = ({
     ctx.fillStyle = '#64748b';
     ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`${idx + 1}`, 42, curY + 29);
-
-    // Crisp 40x40 White-Framed Product Thumbnail OR Colored Initial Fallback
-    const badgePalette = ['#d97706', '#059669', '#dc2626', '#2563eb', '#7c3aed'];
-    const badgeCol = badgePalette[idx % badgePalette.length];
-    const imgKey = p?.sku || itm.sku || getProductImageUrl(p || { name });
-    const rowImg = preloadedImagesMap[imgKey] || preloadedImagesMap[getProductImageUrl(p || { name })] || null;
-    _drawThumbOrBadge(ctx, rowImg, name, 62, curY + 5, 40, badgeCol);
+    ctx.fillText(`${idx + 1}`, 42, curY + 22);
 
     ctx.fillStyle = '#1e293b';
     ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(fitTextToWidth(ctx, name, 300), 112, curY + 29);
+    ctx.fillText(fitTextToWidth(ctx, name, 348), 64, curY + 22);
 
     ctx.fillStyle = '#475569';
     ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(fitTextToWidth(ctx, unit, 82), 425, curY + 29);
+    ctx.fillText(fitTextToWidth(ctx, unit, 82), 425, curY + 22);
 
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`${qty}`, 535, curY + 29);
+    ctx.fillText(`${qty}`, 535, curY + 22);
 
     ctx.fillStyle = '#334155';
     ctx.font = '500 11px monospace';
-    ctx.fillText(`₹${rate}`, 635, curY + 29);
+    ctx.fillText(`₹${rate}`, 635, curY + 22);
 
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 12px monospace';
-    ctx.fillText(`₹${lineTot}`, tableRightX, curY + 29);
+    ctx.fillText(`₹${lineTot}`, tableRightX, curY + 22);
     ctx.textAlign = 'left';
 
     curY += rowHeight;
@@ -1278,46 +1286,42 @@ export const generateInvoiceCanvas = ({
     ctx.fillText(`₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryBannerRightX, bannerY + 18);
     ctx.textAlign = 'left';
 
-    const prevDueLabel = derivePreviousDueLabel(invoice, customer, invNumber);
+    const modeBadgeText = (paymentMethod || 'UPI').toUpperCase();
     const formattedDueDate = invoice?.due_date ? formatShortDueDate(invoice.due_date) : '';
     const settledHasDue = closingBalance !== null && closingBalance > 0.01;
 
   if (isSettled) {
     if (priorBalance > 0.01) {
-      // ─── OPTION 1: UNIFIED ACCOUNT WATERFALL ───
-      // Line 1: Previous Due (with bill refs when loaded)
+      // ─── UNIFIED ACCOUNT WATERFALL (Overall Previous Due -> Total Payable -> Paid -> Current Balance) ───
       sY = bannerY + bannerH + 15;
       ctx.fillStyle = '#92400e';
-      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(fitTextToWidth(ctx, prevDueLabel, summaryWidth - 115), summaryX + 18, sY);
+      ctx.fillText('Previous Due (Overall):', summaryX + 18, sY);
       ctx.font = 'bold 11px monospace';
       ctx.textAlign = 'right';
       ctx.fillText(`+₹${priorBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
       ctx.textAlign = 'left';
 
-      // Line 2: Total Account Obligation
       sY += 16;
       ctx.fillStyle = '#334155';
-      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('Total Account Obligation:', summaryX + 18, sY);
+      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText('Total Payable:', summaryX + 18, sY);
       ctx.font = 'bold 11px monospace';
       ctx.fillStyle = '#0f172a';
       ctx.textAlign = 'right';
       ctx.fillText(`₹${totalObligation.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
       ctx.textAlign = 'left';
 
-      // Line 3: Total Payment Received
       sY += 16;
       ctx.fillStyle = '#15803d';
-      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('Total Payment Received:', summaryX + 18, sY);
+      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(`Amount Paid (${modeBadgeText}):`, summaryX + 18, sY);
       ctx.font = 'bold 11px monospace';
       ctx.textAlign = 'right';
       ctx.fillText(`-₹${receivedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
       ctx.textAlign = 'left';
 
-      // Line Separator
       sY += 10;
       ctx.strokeStyle = '#e2e8f0';
       ctx.beginPath();
@@ -1325,12 +1329,11 @@ export const generateInvoiceCanvas = ({
       ctx.lineTo(summaryRightX, sY);
       ctx.stroke();
 
-      // Line 4: TOTAL BALANCE DUE
       sY = (settledHasDue && formattedDueDate) ? curY + 146 : curY + 152;
       const isDueCleared = !settledHasDue;
       ctx.fillStyle = isDueCleared ? '#15803d' : '#dc2626';
       ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('TOTAL BALANCE DUE:', summaryX + 18, sY);
+      ctx.fillText('CURRENT BALANCE DUE:', summaryX + 18, sY);
       ctx.font = isDueCleared ? 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' : 'bold 15px monospace';
       ctx.textAlign = 'right';
       ctx.fillText(
@@ -1345,18 +1348,17 @@ export const generateInvoiceCanvas = ({
         ctx.fillText(`Pay by: ${formattedDueDate}`, summaryX + 18, curY + 164);
       }
     } else {
-      // Settled with NO prior dues (Clean & direct)
+      // Settled with NO prior dues (Current Bill -> Amount Paid -> Current Balance)
       sY = bannerY + bannerH + 20;
       ctx.fillStyle = '#15803d';
       ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText('Total Payment Received:', summaryX + 18, sY);
+      ctx.fillText(`Amount Paid (${modeBadgeText}):`, summaryX + 18, sY);
       ctx.font = 'bold 12px monospace';
       ctx.textAlign = 'right';
       ctx.fillText(`-₹${receivedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
       ctx.textAlign = 'left';
 
-      // Line Separator
       sY += 18;
       ctx.strokeStyle = '#e2e8f0';
       ctx.beginPath();
@@ -1368,7 +1370,7 @@ export const generateInvoiceCanvas = ({
       const isDueCleared = !settledHasDue;
       ctx.fillStyle = isDueCleared ? '#15803d' : '#dc2626';
       ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('TOTAL BALANCE DUE:', summaryX + 18, sY);
+      ctx.fillText('CURRENT BALANCE DUE:', summaryX + 18, sY);
       ctx.font = isDueCleared ? 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' : 'bold 15px monospace';
       ctx.textAlign = 'right';
       ctx.fillText(
@@ -1386,37 +1388,27 @@ export const generateInvoiceCanvas = ({
   } else {
     // ─── UNSETTLED / DUE BILL SUMMARY ───
     const effectiveDue = (overallDue !== null && overallDue !== undefined) ? overallDue : outstandingAmount;
-    sY = bannerY + bannerH + 16;
+    sY = bannerY + bannerH + 18;
     if (priorBalance > 0.01) {
       ctx.fillStyle = '#92400e';
-      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(fitTextToWidth(ctx, prevDueLabel, summaryWidth - 115), summaryX + 18, sY);
+      ctx.fillText('Previous Due (Overall):', summaryX + 18, sY);
       ctx.font = 'bold 11px monospace';
       ctx.textAlign = 'right';
       ctx.fillText(`+₹${priorBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
       ctx.textAlign = 'left';
-
-      sY += 17;
-      ctx.fillStyle = '#475569';
-      ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('This Bill Balance Due:', summaryX + 18, sY);
-      ctx.font = 'bold 11px monospace';
-      ctx.textAlign = 'right';
-      ctx.fillText(`₹${outstandingAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
-      ctx.textAlign = 'left';
     } else {
       ctx.fillStyle = '#475569';
       ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('This Bill Balance Due:', summaryX + 18, sY);
+      ctx.fillText('Previous Due (Overall):', summaryX + 18, sY);
       ctx.font = 'bold 11.5px monospace';
       ctx.textAlign = 'right';
-      ctx.fillText(`₹${outstandingAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
+      ctx.fillText('₹0.00', summaryRightX, sY);
       ctx.textAlign = 'left';
     }
 
-    // Line Separator
-    sY += 14;
+    sY += 18;
     ctx.strokeStyle = '#e2e8f0';
     ctx.beginPath();
     ctx.moveTo(summaryX + 14, sY);
@@ -1427,7 +1419,7 @@ export const generateInvoiceCanvas = ({
     sY = showPayBy ? curY + 144 : curY + 150;
     ctx.fillStyle = effectiveDue > 0.01 ? '#dc2626' : '#15803d';
     ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('TOTAL BALANCE DUE:', summaryX + 18, sY);
+    ctx.fillText('CURRENT BALANCE DUE:', summaryX + 18, sY);
     ctx.font = 'bold 15.5px monospace';
     ctx.textAlign = 'right';
     ctx.fillText(`₹${effectiveDue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, summaryRightX, sY);
@@ -1455,13 +1447,14 @@ export const generateInvoiceCanvas = ({
       ctx.fillRect(leftBoxX, curY, upiWidth, boxHeight);
     }
 
+    const isCleared = (closingBalance !== null && closingBalance <= 0.01) || (isPaid && (closingBalance === null || closingBalance <= 0.01));
+
     // Top Header Badge Title
     ctx.fillStyle = '#15803d';
     ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('✓ PAYMENT RECEIVED & VERIFIED', leftBoxTextX, curY + 22);
+    ctx.fillText(isCleared ? '✓ PAYMENT RECEIVED & VERIFIED' : '✓ PARTIAL PAYMENT RECEIVED', leftBoxTextX, curY + 22);
 
-    // Mode Pill on Right of Header (Centered text, aligned to 18px inner padding)
-    const modeBadgeText = (paymentMethod || 'UPI').toUpperCase();
+    // Mode Pill on Right of Header
     ctx.font = 'bold 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const modeBadgeWidth = Math.max(54, ctx.measureText(modeBadgeText).width + 16);
     const modeBadgeX = leftBoxRightX - modeBadgeWidth;
@@ -1490,10 +1483,7 @@ export const generateInvoiceCanvas = ({
     ctx.lineTo(leftBoxRightX, curY + 34);
     ctx.stroke();
 
-    const isCleared = (closingBalance !== null && closingBalance <= 0.01) || (isPaid && (closingBalance === null || closingBalance <= 0.01));
-
     if (isCleared) {
-      // Cash / Cleared Receipt: confirm paid amount clearly without looking like an active UPI demand
       let lY = curY + 56;
       ctx.fillStyle = '#065f46';
       ctx.font = 'bold 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
@@ -1508,43 +1498,23 @@ export const generateInvoiceCanvas = ({
       ctx.fillStyle = '#64748b';
       ctx.font = '500 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.fillText('Save UPI 9347453135@ybl for future digital orders', leftBoxTextX, lY);
-    } else {
-      // Partial / Remaining Due: show active UPI details to clear remaining balance
-      let lY = curY + 54;
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 14px monospace';
-      ctx.fillText('9347453135@ybl', leftBoxTextX, lY);
 
-      lY = curY + 76;
-      ctx.fillStyle = '#334155';
-      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('Payee: RAIS AGENCIES (Rayachoty Depot)', leftBoxTextX, lY);
-
-      lY = curY + 96;
-      ctx.fillStyle = '#059669';
-      ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText('GPay • PhonePe • Paytm • BHIM | Instant Receipt Credit', leftBoxTextX, lY);
-    }
-
-    // Row 4: Account Status Pill (Bottom)
-    const pillY = curY + 124;
-    const pillH = 34;
-    const pillX = leftBoxX + 14;
-    const pillW = upiWidth - 28;
-
-    ctx.fillStyle = isCleared ? '#dcfce7' : '#fef3c7';
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(pillX, pillY, pillW, pillH, 6);
-      ctx.fill();
-      ctx.strokeStyle = isCleared ? '#86efac' : '#fde68a';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    } else {
-      ctx.fillRect(pillX, pillY, pillW, pillH);
-    }
-
-    if (isCleared) {
+      // Clean All-Dues-Cleared Pill
+      const pillY = curY + 124;
+      const pillH = 34;
+      const pillX = leftBoxX + 14;
+      const pillW = upiWidth - 28;
+      ctx.fillStyle = '#dcfce7';
+      if (ctx.roundRect) {
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, pillH, 6);
+        ctx.fill();
+        ctx.strokeStyle = '#86efac';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else {
+        ctx.fillRect(pillX, pillY, pillW, pillH);
+      }
       ctx.fillStyle = '#15803d';
       ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'center';
@@ -1554,16 +1524,28 @@ export const generateInvoiceCanvas = ({
       ctx.fillText(clearedMsg, pillX + pillW / 2, pillY + 21);
       ctx.textAlign = 'left';
     } else {
-      ctx.fillStyle = '#92400e';
-      ctx.font = 'bold 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText('Remaining Due for Next Settlement:', pillX + 12, pillY + 21);
+      // Partial Paid: highlight amount paid + UPI details for balance without repeating due bar
+      ctx.fillStyle = '#065f46';
+      ctx.font = 'bold 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(`Paid ₹${receivedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} via ${modeBadgeText}`, leftBoxTextX, curY + 58);
 
-      ctx.fillStyle = '#92400e';
-      ctx.font = 'bold 12.5px monospace';
-      ctx.textAlign = 'right';
-      ctx.fillText(`₹${(closingBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, pillX + pillW - 12, pillY + 21);
-      ctx.textAlign = 'left';
+      ctx.strokeStyle = '#bbf7d0';
+      ctx.beginPath();
+      ctx.moveTo(leftBoxX + 14, curY + 72);
+      ctx.lineTo(leftBoxRightX, curY + 72);
+      ctx.stroke();
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 14.5px monospace';
+      ctx.fillText('Balance UPI: 9347453135@ybl', leftBoxTextX, curY + 95);
+
+      ctx.fillStyle = '#334155';
+      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText('Payee: RAIS AGENCIES (Rayachoty Depot)', leftBoxTextX, curY + 118);
+
+      ctx.fillStyle = '#059669';
+      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText('GPay • PhonePe • Paytm • BHIM: 9347453135', leftBoxTextX, curY + 139);
     }
 
   } else {

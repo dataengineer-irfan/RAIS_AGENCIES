@@ -111,6 +111,36 @@ export function getProductImageFilename(sku, name = '') {
   const rawName = (name || '').trim();
 
   // 1. Check strong name keywords first to guarantee accurate image mapping
+  if (/BUCKET|KFC/i.test(rawName)) {
+    return 'fried_chicken_buckets_trio.jpg';
+  }
+  if (/TANDOORI\s*MAYO/i.test(rawName)) {
+    return 'delmonte_tandoori_mayo.jpg';
+  }
+  if (/EGGLESS\s*MAYO|CLASSIC\s*MAYO/i.test(rawName)) {
+    return 'delmonte_eggless_mayo_1kg.jpg';
+  }
+  if (/MAYO.*SACHET/i.test(rawName)) {
+    return 'foodrite_mayo_sachets.jpg';
+  }
+  if (/MAYO|MAYONNAISE/i.test(rawName)) {
+    return /FOODRITE|MEALTIME/i.test(rawName) ? 'mealtime_veg_mayo.jpg' : 'delmonte_tandoori_mayo.jpg';
+  }
+  if (/CREAMY\s*CHEESE/i.test(rawName)) {
+    return 'delmonte_creamy_cheese.jpg';
+  }
+  if (/BARBEQUE|BBQ/i.test(rawName)) {
+    return 'delmonte_barbeque_sauce.jpg';
+  }
+  if (/PIZZA\s*PASTA\s*SAUCE/i.test(rawName)) {
+    return 'delmonte_pizza_pasta_sauce.jpg';
+  }
+  if (/KETCHUP.*SACHET|SACHET.*KETCHUP/i.test(rawName)) {
+    return 'ketchup_sachets.jpg';
+  }
+  if (/KETCHUP/i.test(rawName)) {
+    return /FOODRITE/i.test(rawName) ? 'foodrite_tomato_ketchup.jpg' : 'delmonte_ketchup_1_1kg.jpg';
+  }
   if (/BUTTER\s*PAPER|GREASEPROOF|WRAPPING\s*PAPER/i.test(rawName) || /BUTTER\s*PAPER|GREASEPROOF|WRAPPING\s*PAPER/i.test(cleanSku)) {
     return 'butter_paper_pack.jpg';
   }
@@ -134,6 +164,24 @@ export function getProductImageFilename(sku, name = '') {
   }
   if (/OREGANO/i.test(rawName)) {
     return 'big_bell_oregano.jpg';
+  }
+  if (/NUGGET/i.test(rawName)) {
+    return 'itc_crunchy_chicken_nuggets.jpg';
+  }
+  if (/MOMO/i.test(rawName)) {
+    return /VEG/i.test(rawName) ? 'veg_momos.jpg' : 'triken_chicken_momos.jpg';
+  }
+  if (/BURGER\s*BOX/i.test(rawName)) {
+    return 'burger_box_printed.jpg';
+  }
+  if (/PIZZA\s*BOX/i.test(rawName)) {
+    return 'pizza_boxes_assortment.jpg';
+  }
+  if (/MOZZARELLA|MOZEROLLA/i.test(rawName)) {
+    return /1\s*KG/i.test(rawName) ? 'milky_mist_mozzarella_1kg.jpg' : 'milky_mist_mozzarella_2kg.jpg';
+  }
+  if (/FRIES|FRENCH\s*FRIES/i.test(rawName)) {
+    return /9\s*MM/i.test(rawName) ? 'amul_french_fries_9mm.jpg' : 'amul_french_fries_6mm.jpg';
   }
 
   // 2. Direct SKU mapping with verified depot catalog

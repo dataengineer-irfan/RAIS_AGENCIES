@@ -154,8 +154,9 @@ export const drawCanvasQrBox = (ctx, { data, x, y, boxWidth = 74, boxHeight = 74
     const count = modules.size;
     const modulePx = Math.max(1, Math.floor(qrSize / count));
     const renderedSize = modulePx * count;
+    const labelReserve = boxWidth >= 180 ? 22 : 16;
     const startX = Math.floor(x + (boxWidth - renderedSize) / 2);
-    const startY = Math.floor(y + Math.max(4, (boxHeight - 16 - renderedSize) / 2));
+    const startY = Math.floor(y + Math.max(4, (boxHeight - labelReserve - renderedSize) / 2));
 
     ctx.fillStyle = '#0f172a';
     for (let r = 0; r < count; r++) {
@@ -178,9 +179,9 @@ export const drawCanvasQrBox = (ctx, { data, x, y, boxWidth = 74, boxHeight = 74
   }
 
   ctx.fillStyle = labelColor;
-  ctx.font = 'bold 8.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.font = `bold ${boxWidth >= 180 ? 10 : 8.5}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
   ctx.textAlign = 'center';
-  ctx.fillText(label, x + boxWidth / 2, y + boxHeight - 4);
+  ctx.fillText(label, x + boxWidth / 2, y + boxHeight - (boxWidth >= 180 ? 6 : 4));
   ctx.textAlign = 'left';
 };
 
@@ -224,7 +225,7 @@ export const drawQuickLinksAndQrBanner = (
     qrLabelColor = '#047857',
   }
 ) => {
-  const bannerHeight = 152;
+  const bannerHeight = 186;
   ctx.fillStyle = '#0f172a';
   if (ctx.roundRect) {
     ctx.beginPath();
@@ -239,12 +240,12 @@ export const drawQuickLinksAndQrBanner = (
 
   // Hero Heading (English + Telugu)
   ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('Scan once: order, rate, follow', 50, curY + 32);
+  ctx.font = 'bold 18.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('Scan once: order, rate, follow', 50, curY + 34);
 
   ctx.fillStyle = '#e5b84b';
   ctx.font = 'bold 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('ఒకే స్కాన్: ఆర్డర్  •  రేటింగ్  •  ఫాలో  •  కేటలాగ్', 50, curY + 54);
+  ctx.fillText('ఒకే స్కాన్: ఆర్డర్  •  రేటింగ్  •  ఫాలో  •  కేటలాగ్', 50, curY + 58);
 
   // 6 Authentic Vector Brand Icons + Larger Crisp White Labels
   const channels = [
@@ -256,8 +257,8 @@ export const drawQuickLinksAndQrBanner = (
     { id: 'cat', label: '100+ SKUs' },
   ];
   channels.forEach((ch, idx) => {
-    const cx = 68 + idx * 84;
-    const cy = curY + 86;
+    const cx = 64 + idx * 78;
+    const cy = curY + 100;
     ctx.save();
     if (ch.id === 'wa') {
       // Green WhatsApp bubble + white handset arc
@@ -369,17 +370,17 @@ export const drawQuickLinksAndQrBanner = (
 
   // Short clean website URL beneath icons
   ctx.fillStyle = '#e2e8f0';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(WEBSITE_DISPLAY_URL, 50, curY + 139);
+  ctx.font = 'bold 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText(WEBSITE_DISPLAY_URL, 50, curY + 166);
 
-  // Right Hero White ALL-IN-1 QR box (136x140 white frame, 116x116 crisp 4px-module QR)
+  // Right Hero Bigger & Wider White ALL-IN-1 QR box (216x172 white frame)
   drawCanvasQrBox(ctx, {
     data: qrData,
-    x: width - 30 - 146,
-    y: curY + 6,
-    boxWidth: 136,
-    boxHeight: 140,
-    qrSize: 120,
+    x: width - 30 - 226,
+    y: curY + 7,
+    boxWidth: 216,
+    boxHeight: 172,
+    qrSize: 148,
     label: qrLabel,
     labelColor: qrLabelColor,
   });
