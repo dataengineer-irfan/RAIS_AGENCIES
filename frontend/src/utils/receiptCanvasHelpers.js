@@ -187,6 +187,32 @@ export const drawCanvasQrBox = (ctx, { data, x, y, boxWidth = 74, boxHeight = 74
 /**
  * Draws the green Quick Links card + single smart scannable QR code on the right.
  */
+export const numberToIndianWords = (num) => {
+  const n = Math.round(Math.abs(Number(num) || 0));
+  if (n === 0) return 'Rupees Zero Only';
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
+    'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const twoDigits = (x) => (x < 20 ? ones[x] : `${tens[Math.floor(x / 10)]}${x % 10 ? ' ' + ones[x % 10] : ''}`);
+  const threeDigits = (x) => {
+    const h = Math.floor(x / 100);
+    const rem = x % 100;
+    if (h && rem) return `${ones[h]} Hundred ${twoDigits(rem)}`;
+    if (h) return `${ones[h]} Hundred`;
+    return twoDigits(rem);
+  };
+  let parts = [];
+  const crore = Math.floor(n / 10000000);
+  const lakh = Math.floor((n % 10000000) / 100000);
+  const thousand = Math.floor((n % 100000) / 1000);
+  const rest = n % 1000;
+  if (crore) parts.push(`${twoDigits(crore)} Crore`);
+  if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
+  if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
+  if (rest) parts.push(threeDigits(rest));
+  return `Rupees ${parts.join(' ').trim()} Only`;
+};
+
 export const drawQuickLinksAndQrBanner = (
   ctx,
   {
@@ -199,35 +225,32 @@ export const drawQuickLinksAndQrBanner = (
   }
 ) => {
   const bannerHeight = 128;
-  ctx.fillStyle = '#ecfdf5';
+  ctx.fillStyle = '#0f172a';
   if (ctx.roundRect) {
     ctx.beginPath();
-    ctx.roundRect(30, curY, width - 60, bannerHeight, 8);
+    ctx.roundRect(30, curY, width - 60, bannerHeight, 10);
     ctx.fill();
-    ctx.strokeStyle = '#a7f3d0';
+    ctx.strokeStyle = '#334155';
     ctx.lineWidth = 1.5;
     ctx.stroke();
   } else {
     ctx.fillRect(30, curY, width - 60, bannerHeight);
   }
 
-  // Left text links
-  ctx.fillStyle = '#047857';
+  // Left high-contrast links on dark navy
+  ctx.fillStyle = '#34d399';
+  ctx.font = 'bold 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText('🟢 Reorder on WhatsApp: 9347453135 (wa.me/919347453135)', 48, curY + 33);
+
+  ctx.fillStyle = '#f8fafc';
   ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText('🟢 WhatsApp Order Desk: 9347453135 (wa.me/919347453135)', 46, curY + 34);
+  ctx.fillText(`🌐 All-in-1 Hub & Store: ${WEBSITE_DISPLAY_URL}/connect.html`, 48, curY + 65);
 
-  ctx.fillStyle = '#065f46';
+  ctx.fillStyle = '#fbbf24';
   ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillText(`🌐 Store: ${WEBSITE_DISPLAY_URL}/#/products`, 46, curY + 66);
+  ctx.fillText(`📖 ${skuLabel} • మళ్లీ ఆర్డర్ & పూర్తి కేటలాగ్ కోసం స్కాన్ చేయండి →`, 48, curY + 97);
 
-  ctx.fillStyle = '#047857';
-  ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  const hint = qrLabel === 'SCAN TO PAY'
-    ? 'Scan QR on right for instant UPI payment →'
-    : 'Scan QR on right for Photo Catalogue →';
-  ctx.fillText(`📖 ${skuLabel} • ${hint}`, 46, curY + 98);
-
-  // Right single smart QR box (large integer-aligned modules for instant scan without zoom)
+  // Right single crisp white ALL-IN-1 QR box
   drawCanvasQrBox(ctx, {
     data: qrData,
     x: width - 30 - 124,
@@ -289,4 +312,10 @@ export const drawThankYouFooter = (
   ctx.fillStyle = '#94a3b8';
   ctx.font = '400 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.fillText(generatedLine, 30, curY + 75);
+
+  ctx.fillStyle = '#475569';
+  ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('For RAIS AGENCIES — Authorised Signatory', width - 30, curY + 75);
+  ctx.textAlign = 'left';
 };

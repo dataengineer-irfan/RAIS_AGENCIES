@@ -15,6 +15,7 @@ import {
   drawRaisBrandHeaderLeft,
   drawQuickLinksAndQrBanner,
   drawThankYouFooter,
+  numberToIndianWords,
   CATALOGUE_QR_URL
 } from './receiptCanvasHelpers.js';
 
@@ -461,6 +462,106 @@ export const deriveRestockSuggestion = (
   };
 };
 
+const _sanitizeCrossSellUnit = (p) => {
+  let cleanUnit = (p?.packaging_unit || 'PACKET').trim();
+  const isBox = /BOX|BUCKET|CONTAINER/i.test(p?.name || '') || (p?.sku && p.sku.startsWith('RAIS-BOX-'));
+  if (isBox && /KG/i.test(cleanUnit)) return '100 NOS';
+  if (!cleanUnit || cleanUnit.toUpperCase() === 'NONE') return isBox ? '100 NOS' : 'PACKET';
+  return cleanUnit;
+};
+
+/**
+ * Derives 3 category-diversified, strictly IN-STOCK complementary cross-sell cards
+ * using only already-loaded client catalogue & bill items (zero DB egress).
+ */
+export const deriveThreeCrossSells = (
+  items = [],
+  products = [],
+  explicitSuggestion = null,
+  customerContextText = '',
+  recentPurchases = null
+) => {
+  let prodList = products;
+  if ((!prodList || !prodList.length) && typeof window !== 'undefined') {
+    try {
+      const cached = JSON.parse(localStorage.getItem('rais_cached_products') || '[]');
+      if (Array.isArray(cached) && cached.length > 0) prodList = cached;
+    } catch (_) {}
+  }
+
+  const primary = deriveRestockSuggestion(items, prodList, explicitSuggestion, customerContextText, recentPurchases);
+  const picks = [];
+  const usedIds = new Set();
+  const usedSkus = new Set();
+  const usedCategories = new Set();
+
+  (items || []).forEach((it) => {
+    if (it.product_id) usedIds.add(String(it.product_id));
+    if (it.sku) usedSkus.add(String(it.sku).toUpperCase());
+  });
+
+  if (primary) {
+    if (primary.id) usedIds.add(String(primary.id));
+    if (primary.sku) usedSkus.add(String(primary.sku).toUpperCase());
+    picks.push({
+      ...primary,
+      packaging_unit: _sanitizeCrossSellUnit(primary),
+    });
+  }
+
+  const inStockPool = (prodList || []).filter((p) => {
+    if (!p || p.is_active === false) return false;
+    const stock = p.current_stock ?? p.stock_qty ?? p.available_stock;
+    if (stock !== undefined && stock !== null && Number(stock) <= 0) return false;
+    if (usedIds.has(String(p.id))) return false;
+    if (p.sku && usedSkus.has(String(p.sku).toUpperCase())) return false;
+    return true;
+  });
+
+  // Prioritize distinct categories/families (packaging, seasoning, sauces, cheese, sides)
+  for (const p of inStockPool) {
+    if (picks.length >= 3) break;
+    const catKey = String(p.category_id || p.category_name || (p.sku || '').split('-').slice(0, 2).join('-') || p.id);
+    if (usedCategories.has(catKey) && inStockPool.length > 4) continue;
+    usedCategories.add(catKey);
+    usedIds.add(String(p.id));
+    picks.push({
+      id: p.id,
+      sku: p.sku,
+      name: p.name,
+      packaging_unit: _sanitizeCrossSellUnit(p),
+    });
+  }
+
+  // Backfill up to 3 if distinct categories had < 3 items
+  for (const p of inStockPool) {
+    if (picks.length >= 3) break;
+    if (usedIds.has(String(p.id))) continue;
+    usedIds.add(String(p.id));
+    picks.push({
+      id: p.id,
+      sku: p.sku,
+      name: p.name,
+      packaging_unit: _sanitizeCrossSellUnit(p),
+    });
+  }
+
+  // Fallback curated in-stock staples only when local catalogue cache wasn't populated yet
+  const curatedFallbacks = [
+    { sku: 'RAIS-BOX-8X8', name: 'Pizza Box 8x8 Printed', packaging_unit: '100 NOS' },
+    { sku: 'RAIS-SAU-06', name: 'Chilli Flakes & Oregano', packaging_unit: '1 PACKET' },
+    { sku: 'RAIS-SAU-PERI', name: 'VKL Peri Peri Powder', packaging_unit: '250G PACKET' },
+  ];
+  for (const fb of curatedFallbacks) {
+    if (picks.length >= 3) break;
+    if (!usedSkus.has(fb.sku) && !picks.some((x) => x.name.toUpperCase() === fb.name.toUpperCase())) {
+      picks.push(fb);
+    }
+  }
+
+  return picks.slice(0, 3);
+};
+
 export const generateInvoiceCanvas = ({
   invoice,
   customer,
@@ -504,17 +605,17 @@ export const generateInvoiceCanvas = ({
     { item_description: 'Wholesale Frozen Food & Supplies', quantity: 1, packaging_unit: 'UNIT', unit_price: totalAmount, line_total: totalAmount }
   ];
 
-  // Derive restock recommendation (strictly ZERO PRICES)
-  const suggestion = includeRestockSuggestion !== false
-    ? deriveRestockSuggestion(
-        processedItems, 
-        products, 
+  // Derive 3 diverse IN-STOCK cross-sell items (zero extra DB calls)
+  const crossSells = includeRestockSuggestion !== false
+    ? deriveThreeCrossSells(
+        processedItems,
+        products,
         restockSuggestion || invoice?.restock_suggestion,
         bName,
         recentPurchases || customer?.recent_purchases || customer?.customerPricingHistory || invoice?.recent_purchases
       )
-    : null;
-  const restockStripHeight = suggestion ? 84 : 0;
+    : [];
+  const restockStripHeight = crossSells.length > 0 ? 112 : 0;
 
   // Canvas Sizing
   const invNotes = (invoice?.notes || '').trim();
@@ -526,9 +627,10 @@ export const generateInvoiceCanvas = ({
   const rowHeight = 36;
   const tableHeight = tableHeaderHeight + (processedItems.length * rowHeight) + 10;
   const totalsHeight = 190;
+  const wordsStripHeight = 24;
   const linksHeight = 140;
   const footerHeight = 104;
-  const height = headerHeight + 110 + customerBoxExtra + tableHeight + restockStripHeight + totalsHeight + linksHeight + footerHeight;
+  const height = headerHeight + 110 + customerBoxExtra + tableHeight + restockStripHeight + totalsHeight + wordsStripHeight + linksHeight + footerHeight;
 
   const canvas = document.createElement('canvas');
   canvas.width = width * scale;
@@ -588,6 +690,32 @@ export const generateInvoiceCanvas = ({
   ctx.fillStyle = statusColor;
   ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   ctx.fillText(`STATUS: ${status}`, width - 225, 112);
+
+  // Slanted PAID Stamp in Header when balance is cleared
+  const isFullyClearedStamp = isPaid && (closingBalance === null || closingBalance <= 0.01);
+  if (isFullyClearedStamp) {
+    ctx.save();
+    ctx.translate(width - 280, 62);
+    ctx.rotate(-0.14);
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 2.5;
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(-42, -16, 84, 30, 5);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillRect(-42, -16, 84, 30);
+      ctx.strokeRect(-42, -16, 84, 30);
+    }
+    ctx.fillStyle = '#34d399';
+    ctx.font = '900 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('PAID', 0, 5);
+    ctx.restore();
+    ctx.textAlign = 'left';
+  }
 
   // 2. Customer Info Section
   let curY = headerHeight + 20;
@@ -688,11 +816,27 @@ export const generateInvoiceCanvas = ({
     ctx.textAlign = 'left';
     ctx.fillText(`${idx + 1}`, 42, curY + 22);
 
+    // Colored rounded initial badge
+    const badgePalette = ['#d97706', '#059669', '#dc2626', '#2563eb', '#7c3aed'];
+    const badgeCol = badgePalette[idx % badgePalette.length];
+    ctx.fillStyle = badgeCol;
+    if (ctx.roundRect) {
+      ctx.beginPath();
+      ctx.roundRect(66, curY + 8, 20, 20, 4);
+      ctx.fill();
+    } else {
+      ctx.fillRect(66, curY + 8, 20, 20);
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText((name.trim()[0] || 'R').toUpperCase(), 76, curY + 22);
+    ctx.textAlign = 'left';
+
     ctx.fillStyle = '#1e293b';
     ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    // Truncate long descriptions
-    const descText = name.length > 38 ? name.substring(0, 35) + '...' : name;
-    ctx.fillText(descText, 75, curY + 22);
+    const descText = name.length > 35 ? name.substring(0, 32) + '...' : name;
+    ctx.fillText(descText, 94, curY + 22);
 
     ctx.fillStyle = '#64748b';
     ctx.font = '400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
@@ -715,113 +859,64 @@ export const generateInvoiceCanvas = ({
     curY += rowHeight;
   });
 
-  // 3b. High-Impact Visual Companion Spotlight Card (strictly NO PRICES)
-  if (suggestion) {
+  // 3b. 3-Card Smart Cross-Sell Strip (Shops like yours also order · మీకు ఉపయోగపడేవి — In-Stock Only)
+  if (crossSells.length > 0) {
     curY += 12;
-    const stripH = 72;
-    const pillX = 30;
-    const pillW = width - 60;
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('🔥 Shops like yours also order  •  మీకు ఉపయోగపడేవి', 30, curY + 13);
+    curY += 22;
 
-    // Card background: warm gradient style with gold border
-    ctx.fillStyle = '#fffbeb';
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(pillX, curY, pillW, stripH, 8);
-      ctx.fill();
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    } else {
-      ctx.fillRect(pillX, curY, pillW, stripH);
-    }
+    const gap = 12;
+    const totalW = width - 60; // 740
+    const cardW = (totalW - gap * 2) / 3; // ~238.6
+    const cardH = 78;
+    const cardColors = ['#d97706', '#dc2626', '#059669'];
 
-    // Thumbnail container: white rounded frame
-    const thumbSize = 58;
-    const thumbX = pillX + 7;
-    const thumbY = curY + 7;
-
-    ctx.fillStyle = '#ffffff';
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(thumbX, thumbY, thumbSize, thumbSize, 6);
-      ctx.fill();
-      ctx.strokeStyle = '#fde68a';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    } else {
-      ctx.fillRect(thumbX, thumbY, thumbSize, thumbSize);
-    }
-
-    if (preloadedSuggestionImage && preloadedSuggestionImage.complete && preloadedSuggestionImage.naturalWidth > 0) {
-      // Draw image inside thumbnail box maintaining aspect ratio
-      const imgW = preloadedSuggestionImage.naturalWidth;
-      const imgH = preloadedSuggestionImage.naturalHeight;
-      const scaleFit = Math.min((thumbSize - 6) / imgW, (thumbSize - 6) / imgH);
-      const drawW = imgW * scaleFit;
-      const drawH = imgH * scaleFit;
-      const drawX = thumbX + (thumbSize - drawW) / 2;
-      const drawY = thumbY + (thumbSize - drawH) / 2;
-
-      ctx.save();
+    crossSells.forEach((cs, i) => {
+      const cx = 30 + i * (cardW + gap);
+      ctx.fillStyle = '#f8fafc';
       if (ctx.roundRect) {
         ctx.beginPath();
-        ctx.roundRect(thumbX + 2, thumbY + 2, thumbSize - 4, thumbSize - 4, 4);
-        ctx.clip();
+        ctx.roundRect(cx, curY, cardW, cardH, 8);
+        ctx.fill();
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else {
+        ctx.fillRect(cx, curY, cardW, cardH);
       }
-      ctx.drawImage(preloadedSuggestionImage, drawX, drawY, drawW, drawH);
-      ctx.restore();
-    } else {
-      // Clean fallback icon
-      ctx.font = '26px -apple-system, sans-serif';
+
+      // Colored initial square badge
+      ctx.fillStyle = cardColors[i % cardColors.length];
+      if (ctx.roundRect) {
+        ctx.beginPath();
+        ctx.roundRect(cx + 10, curY + 10, 24, 24, 5);
+        ctx.fill();
+      } else {
+        ctx.fillRect(cx + 10, curY + 10, 24, 24);
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('📦', thumbX + thumbSize / 2, thumbY + thumbSize / 2 + 9);
-      ctx.textAlign = 'start';
-    }
+      ctx.fillText(((cs.name || 'R').trim()[0] || 'R').toUpperCase(), cx + 22, curY + 26);
+      ctx.textAlign = 'left';
 
-    // Text content next to image
-    const textX = thumbX + thumbSize + 14;
-    const ctxTag = (suggestion.context_note || 'In Stock at Depot').toUpperCase();
-    const pName = suggestion.name || 'Packaging Solutions';
-    const pUnit = suggestion.packaging_unit || 'PACKET';
-    const teNote = polishTeluguText(suggestion.telugu_note || 'రాయచోటి డిపోలో తాజా స్టాక్ సిద్ధంగా ఉంది');
+      // Product Title
+      const title = (cs.name || 'Depot Staple').trim();
+      const shortTitle = title.length > 26 ? title.substring(0, 24) + '...' : title;
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(shortTitle, cx + 10, curY + 50);
 
-    // Tag line
-    ctx.fillStyle = '#b45309';
-    ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(`🔥 POPULAR COMPANION • ${ctxTag}`, textX, curY + 18);
+      // Pack unit + In stock pill
+      const unitStr = (cs.packaging_unit || 'PACKET').trim();
+      ctx.fillStyle = '#047857';
+      ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(`${unitStr} • ● In stock`, cx + 10, curY + 67);
+    });
 
-    // Product title (avoid duplicating unit if name already includes it)
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    const hasUnitInName = pUnit && pName.toUpperCase().includes(pUnit.toUpperCase());
-    const fullSuggTitle = hasUnitInName ? pName : `${pName} (${pUnit})`;
-    const truncSuggTitle = fullSuggTitle.length > 46 ? fullSuggTitle.substring(0, 44) + '...' : fullSuggTitle;
-    ctx.fillText(truncSuggTitle, textX, curY + 37);
-
-    // Telugu / English reassurance
-    ctx.fillStyle = '#047857';
-    ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(`✓ 100% In Depot Stock • ${teNote}`, textX, curY + 56);
-
-    // Right side: In Depot Stock Green Button
-    const badgeW = 145;
-    const badgeH = 26;
-    const badgeX = pillX + pillW - badgeW - 10;
-    const badgeY = curY + 23;
-
-    ctx.fillStyle = '#059669';
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 6);
-      ctx.fill();
-    } else {
-      ctx.fillRect(badgeX, badgeY, badgeW, badgeH);
-    }
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('● IN DEPOT STOCK', badgeX + 16, badgeY + 17);
-
-    curY += stripH;
+    curY += cardH;
   }
 
   // 4. Financial Summary Card & Settlement Box
@@ -1231,8 +1326,14 @@ export const generateInvoiceCanvas = ({
     ctx.textAlign = 'left';
   }
 
-  // 4b. Bold Green Quick Links Banner + Single Smart QR (UPI Pay if due > 0, else Live Photo Catalogue)
-  curY += boxHeight + 12;
+  // 4a. Amount in Words Line
+  curY += boxHeight + 6;
+  ctx.fillStyle = '#475569';
+  ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillText(`Amount in words: ${numberToIndianWords(totalAmount)}`, 32, curY + 11);
+
+  // 4b. Dark Navy Quick Links Banner + Single 1 QR • ALL-IN-1 Hub
+  curY += 22;
   const qrPayload = CATALOGUE_QR_URL;
 
   const linksBannerH = drawQuickLinksAndQrBanner(ctx, {

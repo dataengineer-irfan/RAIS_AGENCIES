@@ -355,7 +355,8 @@ def get_printable_invoice(
                     <p class="text-xs text-gray-600 font-semibold">Order Desk: {settings.COMPANY_PHONE_PRIMARY} | {settings.COMPANY_PHONE_SECONDARY} &nbsp;•&nbsp; Email: {settings.COMPANY_EMAIL}</p>
                     <p class="text-xs font-bold text-emerald-700 mt-0.5">🌐 Website: <a href="{settings.PUBLIC_WEBSITE_URL}" target="_blank" rel="noopener noreferrer" class="underline hover:text-emerald-800">rais-agencies-rct.github.io</a></p>
                 </div>
-                <div class="text-right">
+                <div class="text-right relative">
+                    {('<div class="inline-block -rotate-6 px-3 py-0.5 border-2 border-emerald-600 text-emerald-700 font-black text-sm rounded mr-3 bg-emerald-50">PAID</div>' if inv.status == 'PAID' and total_customer_due <= Decimal('0.01') else '')}
                     <span class="inline-block px-3 py-1 bg-gray-900 text-white font-bold text-xs uppercase tracking-widest rounded mb-2">{doc_badge}</span>
                     <h2 class="text-xl font-bold font-mono text-gray-900">{inv.invoice_number}</h2>
                     <p class="text-xs text-gray-500 mt-1">Date & Time: <span class="font-medium text-gray-800">{created_str}</span></p>
@@ -484,15 +485,15 @@ def get_printable_invoice(
 
             {restock_banner}
 
-            <!-- Direct Quick Links & Single Smart QR Code -->
-            <div class="mt-8 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-4">
+            <!-- Dark Navy Quick Links Banner & Single 1 QR • ALL-IN-1 Hub -->
+            <div class="mt-8 p-4 rounded-xl bg-slate-900 text-white border border-slate-700 flex items-center justify-between gap-4">
                 <div class="space-y-1.5">
-                    <div class="text-xs font-bold text-emerald-900">🙏 Thank you for partnering with RAIS AGENCIES — We value your business!</div>
-                    <div class="text-[11px] font-semibold text-emerald-800">
-                        🟢 <strong>WhatsApp Orders:</strong> 9347453135 &nbsp;•&nbsp; 🌐 <strong>Website:</strong> <a href="{settings.PUBLIC_WEBSITE_URL}" target="_blank" rel="noopener noreferrer" class="underline">rais-agencies-rct.github.io</a>
+                    <div class="text-xs font-bold text-amber-400">🙏 Thank you for partnering with RAIS AGENCIES — We value your business!</div>
+                    <div class="text-[11px] font-semibold text-emerald-300">
+                        🟢 <strong>Reorder on WhatsApp:</strong> 9347453135 &nbsp;•&nbsp; 🌐 <strong>All-in-1 Hub:</strong> <a href="{settings.PUBLIC_CONNECT_URL}" target="_blank" rel="noopener noreferrer" class="underline text-white">rais-agencies-rct.github.io/connect.html</a>
                     </div>
-                    <div class="text-[11px] font-semibold text-emerald-800">
-                        📖 <strong>100+ Frozen & Packaging SKUs:</strong> <a href="{settings.PUBLIC_STORE_URL}" target="_blank" rel="noopener noreferrer" class="underline">rais-agencies-rct.github.io/#/products</a>
+                    <div class="text-[11px] font-semibold text-amber-300">
+                        📖 <strong>100+ Frozen & Packaging SKUs:</strong> <a href="{settings.PUBLIC_STORE_URL}" target="_blank" rel="noopener noreferrer" class="underline text-white">rais-agencies-rct.github.io/#/products</a> &nbsp;•&nbsp; మళ్లీ ఆర్డర్ &amp; పూర్తి కేటలాగ్ కోసం స్కాన్ చేయండి
                     </div>
                     <div class="no-print flex flex-wrap items-center gap-2 pt-1">
                         <a href="https://wa.me/919347453135" target="_blank" rel="noopener noreferrer" 
