@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X, Upload, FileText, Zap, Plus, Trash2, AlertTriangle, CheckCircle2,
-  Camera, Loader2, Search, Sparkles, ChevronDown
+  Camera, Loader2, Search, Sparkles, ChevronDown, Package, TrendingUp
 } from 'lucide-react';
 import api, { clearApiCache } from '../services/api';
 import { emitDataUpdated } from '../utils/eventBus';
@@ -79,7 +79,6 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
   const filteredProducts = useMemo(() => {
     const q = search.trim();
     if (!q) {
-      // If Bill Item Name is filled while unmapped, bubble top matches first
       const hint = String(rawDescription || '').trim();
       if (hint.length >= 2) {
         return [...products]
@@ -116,20 +115,20 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
 
   return (
     <div ref={wrapRef} className="relative">
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
           onClick={() => {
             setSearch('');
             setOpen((o) => !o);
           }}
-          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-left text-xs transition ${
+          className={`w-full h-9 flex items-center justify-between gap-2 px-3 rounded-lg border text-left text-xs transition ${
             selectedProduct
-              ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-semibold text-slate-900 dark:text-slate-100'
+              ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400/80 dark:border-emerald-700 font-semibold text-slate-900 dark:text-slate-100'
               : 'bg-amber-50/60 dark:bg-amber-950/20 border-amber-300 dark:border-amber-700 text-slate-600 dark:text-slate-300'
           }`}
         >
-          <span className="flex items-center gap-1.5 min-w-0">
+          <span className="flex items-center gap-2 min-w-0">
             <Search className="w-3.5 h-3.5 shrink-0 text-slate-400" />
             <span className="truncate">
               {selectedProduct
@@ -144,7 +143,7 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
             type="button"
             onClick={() => onSelect('')}
             title="Clear SKU mapping (-- Raw Item --)"
-            className="p-2 rounded-lg bg-slate-200/70 dark:bg-slate-800 hover:bg-rose-100 dark:hover:bg-rose-950 text-slate-500 hover:text-rose-600 shrink-0"
+            className="h-9 w-9 flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-100 dark:hover:bg-rose-950 text-slate-400 hover:text-rose-600 border border-slate-200 dark:border-slate-700 shrink-0 transition"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -155,7 +154,7 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
         <button
           type="button"
           onClick={() => onSelect(autoSuggestion.id)}
-          className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 dark:hover:bg-emerald-900 text-[10.5px] font-bold text-emerald-800 dark:text-emerald-300 transition"
+          className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 dark:hover:bg-emerald-900 text-[10.5px] font-bold text-emerald-800 dark:text-emerald-300 transition"
         >
           <Sparkles className="w-3 h-3 shrink-0" />
           <span>Link: {autoSuggestion.name} (Stock {autoSuggestion.current_stock ?? 0})</span>
@@ -171,7 +170,7 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Type product name or SKU (e.g. fries, pizza, cheese)..."
-              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
           <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
@@ -239,6 +238,8 @@ const EMPTY_ROW = () => ({
   discount: '0',
   tax_rate: '0',
   override_reason: '',
+  initial_stock_qty: 0,
+  initial_product_id: '',
 });
 
 const compressImageToDataUrl = (file, maxWidth = 1100, quality = 0.72) =>
@@ -293,7 +294,7 @@ export const PurchaseBuilderModal = ({
   const [roundOff, setRoundOff] = useState('0');
   const [rateInclGst, setRateInclGst] = useState(false);
   const [spreadFreight, setSpreadFreight] = useState(true);
-  const [payStatusMode, setPayStatusMode] = useState('UNPAID'); // UNPAID | FULL | PARTIAL
+  const [payStatusMode, setPayStatusMode] = useState('UNPAID');
   const [payMethod, setPayMethod] = useState('CASH');
   const [payAmount, setPayAmount] = useState('');
   const [payRef, setPayRef] = useState('');
@@ -342,6 +343,9 @@ export const PurchaseBuilderModal = ({
           const rawUnit = String(it.unit || 'PACKET').toUpperCase();
           const isHalf = rawUnit === '0.5 KG' || rawUnit === 'HALF_KG';
           const rawDiv = parseFloat(it.pack_divisor ?? '1') || 1;
+          const upVal = parseFloat(it.units_per_pack ?? '1') || 1;
+          const qVal = parseFloat(it.qty ?? '1') || 0;
+          const calcStockQty = parseFloat(it.stock_qty ?? ((qVal * upVal) / rawDiv).toFixed(2)) || 0;
           return {
             product_id: it.product_id || '',
             raw_description: it.raw_description || '',
@@ -354,6 +358,8 @@ export const PurchaseBuilderModal = ({
             discount: String(it.discount ?? '0'),
             tax_rate: String(it.tax_rate ?? '0'),
             override_reason: it.override_reason || '',
+            initial_stock_qty: calcStockQty,
+            initial_product_id: it.product_id || '',
           };
         });
         setRows(mappedRows.length > 0 ? mappedRows : [EMPTY_ROW()]);
@@ -466,6 +472,8 @@ export const PurchaseBuilderModal = ({
             discount: '0',
             tax_rate: String(it.tax_rate ?? '0'),
             override_reason: '',
+            initial_stock_qty: 0,
+            initial_product_id: '',
           };
         });
         setRows(mapped);
@@ -574,6 +582,7 @@ export const PurchaseBuilderModal = ({
   }, [rows, freightCharges, roundOff, rateInclGst, spreadFreight]);
 
   const existingPaidAmt = useMemo(() => parseFloat(purchaseToEdit?.paid_amount || 0), [purchaseToEdit]);
+  const wasAlreadySynced = Boolean(isEditMode && purchaseToEdit?.status === 'APPROVED' && purchaseToEdit?.stock_synced);
 
   const handleSave = async (mode = 'draft') => {
     setError('');
@@ -654,10 +663,9 @@ export const PurchaseBuilderModal = ({
         }
       }
 
-      // Optional 1-step Counter Settlement ("Paid Now")
       if (payStatusMode !== 'UNPAID' && res?.data?.id) {
         const settleAmt = payStatusMode === 'FULL'
-          ? Math.max(0, (parseFloat(res.data.grand_total || computed.grandTotal) - existingPaidAmt))
+          ? Math.max(0, parseFloat(res.data.grand_total || computed.grandTotal) - existingPaidAmt)
           : Math.max(0, parseFloat(payAmount || 0));
         if (settleAmt > 0.01) {
           const vpRes = await api.post('/vendor-accounting/payments', {
@@ -689,25 +697,39 @@ export const PurchaseBuilderModal = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[94vh] flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
-        {/* Header */}
-        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950/60">
-          <div>
-            <h2 className="text-lg font-extrabold flex items-center gap-2">
-              <FileText className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-              {isEditMode ? `Edit Purchase Bill ${purchaseToEdit.purchase_number}` : 'New Purchase Bill Entry'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Search SKUs quickly, convert kg / ½ kg / cases to depot packets, and verify cost & margin in real time
-            </p>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto">
+      <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[94vh] flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
+        {/* Elevated Header */}
+        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-900">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white shadow-sm shrink-0">
+              <FileText className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base sm:text-lg font-extrabold tracking-tight truncate">
+                  {isEditMode ? `Edit Purchase Bill ${purchaseToEdit.purchase_number}` : 'New Purchase Bill Entry'}
+                </h2>
+                {isEditMode && purchaseToEdit?.status && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                    {purchaseToEdit.status}{wasAlreadySynced ? ' • Stock Synced' : ''}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11.5px] text-slate-500 dark:text-slate-400 truncate">
+                Fast SKU search, ½ kg / kg / case conversion, freight landed-cost & real margin preview
+              </p>
+            </div>
           </div>
-          <button onClick={onClose} className="p-2 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800">
+          <button
+            onClick={onClose}
+            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Mode Switcher (Manual default; Scan/Upload compact optional toggle) */}
+        {/* Mode Switcher */}
         {!isEditMode && (
           <div className="px-4 sm:px-6 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900">
             <div className="flex flex-wrap gap-2">
@@ -725,7 +747,7 @@ export const PurchaseBuilderModal = ({
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
                       active
                         ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -740,7 +762,7 @@ export const PurchaseBuilderModal = ({
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
                 showUploader || attachment
                   ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-300 dark:border-sky-700'
-                  : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-100'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-50'
               }`}
             >
               <Upload className="w-3.5 h-3.5" />
@@ -750,7 +772,7 @@ export const PurchaseBuilderModal = ({
         )}
 
         {/* Body */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
           {error && (
             <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -758,9 +780,9 @@ export const PurchaseBuilderModal = ({
             </div>
           )}
 
-          {/* Collapsible Upload Dropzone (only shown when user opens it or when editing with attachment) */}
+          {/* Collapsible Upload Dropzone */}
           {(showUploader || attachment) && (
-            <div className="p-2.5 rounded-xl border border-dashed border-emerald-300 dark:border-emerald-700/70 bg-emerald-50/40 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-2">
+            <div className="p-3 rounded-xl border border-dashed border-emerald-300 dark:border-emerald-700/70 bg-emerald-50/50 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="p-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300">
                   {parsing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
@@ -770,7 +792,7 @@ export const PurchaseBuilderModal = ({
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
                   <Upload className="w-3.5 h-3.5" />
                   <span>{parsing ? 'Parsing...' : attachment ? 'Replace Bill' : 'Choose / Camera'}</span>
                   <input
@@ -784,7 +806,7 @@ export const PurchaseBuilderModal = ({
                   <button
                     type="button"
                     onClick={() => setShowUploader(false)}
-                    className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
                   >
                     Hide
                   </button>
@@ -794,74 +816,82 @@ export const PurchaseBuilderModal = ({
           )}
 
           {parseBanner && (
-            <div className="p-2.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 text-xs font-medium">
+            <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 text-xs font-medium">
               {parseBanner}
             </div>
           )}
 
-          {/* Bill Metadata Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Vendor / Supplier *</label>
-              <select
-                value={vendorId}
-                onChange={(e) => setVendorId(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-medium"
-              >
-                <option value="">Select vendor...</option>
-                {vendors.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.business_name} {v.party_type === 'BOTH' ? '(Dual-Role)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
-                {entryMode === 'QUICK' ? 'Slip / Ref No. (Optional)' : 'Supplier Invoice No.'}
-              </label>
-              <input
-                value={supplierInvoiceNo}
-                onChange={(e) => setSupplierInvoiceNo(e.target.value)}
-                placeholder="e.g. JUB-2026-884"
-                className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Bill Date *</label>
-              <input
-                type="date"
-                value={invoiceDate}
-                onChange={(e) => setInvoiceDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Freight / Delivery (₹)</label>
-              <input
-                type="number"
-                step="1"
-                min="0"
-                value={freightCharges}
-                onChange={(e) => setFreightCharges(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"
-              />
+          {/* Invoice Details Surface Card */}
+          <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Vendor / Supplier *</label>
+                <select
+                  value={vendorId}
+                  onChange={(e) => setVendorId(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                >
+                  <option value="">Select vendor...</option>
+                  {vendors.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.business_name} {v.party_type === 'BOTH' ? '(Dual-Role)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                  {entryMode === 'QUICK' ? 'Slip / Ref No. (Optional)' : 'Supplier Invoice No.'}
+                </label>
+                <input
+                  value={supplierInvoiceNo}
+                  onChange={(e) => setSupplierInvoiceNo(e.target.value)}
+                  placeholder="e.g. JUB-2026-884"
+                  className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Bill Date *</label>
+                <input
+                  type="date"
+                  value={invoiceDate}
+                  onChange={(e) => setInvoiceDate(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Freight / Delivery (₹)</label>
+                <input
+                  type="number"
+                  step="1"
+                  min="0"
+                  value={freightCharges}
+                  onChange={(e) => setFreightCharges(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                />
+              </div>
             </div>
           </div>
 
-          {/* Spacious 2-Tier Line Items */}
+          {/* Line Items Section */}
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                   Line Items ({rows.length})
                 </span>
-                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-bold cursor-pointer">
+                <label
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition ${
+                    rateInclGst
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-emerald-400'
+                  }`}
+                >
                   <input
                     type="checkbox"
                     checked={rateInclGst}
                     onChange={(e) => setRateInclGst(e.target.checked)}
-                    className="rounded accent-emerald-600"
+                    className="rounded accent-white"
                   />
                   <span>Rates Include GST</span>
                 </label>
@@ -869,9 +899,9 @@ export const PurchaseBuilderModal = ({
               <button
                 type="button"
                 onClick={() => setRows((p) => [...p, EMPTY_ROW()])}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold shadow-xs transition"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Row
+                <Plus className="w-3.5 h-3.5 text-emerald-600" /> Add Row
               </button>
             </div>
 
@@ -900,49 +930,52 @@ export const PurchaseBuilderModal = ({
               const sellPrice = matchedProd ? parseFloat(matchedProd.base_price ?? 0) : null;
               const estMarginPct = sellPrice > 0 && effUnitCost > 0 ? (((sellPrice - effUnitCost) / sellPrice) * 100).toFixed(1) : null;
 
+              const sameInitialSku = wasAlreadySynced && matchedProd && String(r.initial_product_id) === String(matchedProd.id);
+              const netStockDiff = sameInitialSku ? parseFloat((addStockUnits - (r.initial_stock_qty || 0)).toFixed(2)) : addStockUnits;
+              const projectedStock = currStock !== null ? parseFloat((currStock + netStockDiff).toFixed(2)) : null;
+
               return (
                 <div
                   key={idx}
-                  className={`p-3 rounded-xl border space-y-2.5 ${
+                  className={`rounded-2xl bg-white dark:bg-slate-900 border shadow-sm transition-all overflow-hidden ${
                     !matchedProd && r.raw_description.trim()
-                      ? 'bg-amber-50/40 dark:bg-amber-950/10 border-amber-300 dark:border-amber-800/70'
-                      : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
+                      ? 'border-amber-300 dark:border-amber-700/80 ring-1 ring-amber-200/70 dark:ring-amber-900/40'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-800'
                   }`}
                 >
-                  {/* Row Tier 1: Identity (Searchable SKU Picker + Bill Item Name + Line Total + Delete) */}
-                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-start">
-                    <div className="md:col-span-5">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                        Map RAIS SKU (For Stock & Cost)
-                      </label>
-                      <SkuSearchPicker
-                        value={r.product_id}
-                        products={products}
-                        rawDescription={r.raw_description}
-                        onSelect={(pid) => updateRow(idx, 'product_id', pid)}
-                      />
+                  {/* Card Top Bar */}
+                  <div className="px-3.5 py-2 bg-slate-50/90 dark:bg-slate-950/50 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-slate-200 dark:bg-slate-800 text-[10.5px] font-black text-slate-700 dark:text-slate-300 shrink-0">
+                        {idx + 1}
+                      </span>
+                      {matchedProd ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100/80 dark:bg-emerald-950/60 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
+                          <Package className="w-3 h-3" /> SKU Linked
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100/80 dark:bg-amber-950/50 text-[10px] font-bold text-amber-800 dark:text-amber-300 shrink-0">
+                          Unmapped (No Stock Sync)
+                        </span>
+                      )}
+                      {matchedProd && (
+                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200 truncate hidden sm:inline">
+                          {matchedProd.name}
+                        </span>
+                      )}
                     </div>
-                    <div className="md:col-span-5">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Bill Item Name *</label>
-                      <input
-                        value={r.raw_description}
-                        onChange={(e) => updateRow(idx, 'raw_description', e.target.value)}
-                        placeholder="e.g. Delmonte Pizza Pasta Sauce 1kg"
-                        className="w-full px-2.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
-                      />
-                    </div>
-                    <div className="md:col-span-2 flex items-center justify-between md:justify-end gap-3 pt-1 md:pt-4">
-                      <div className="text-left md:text-right">
-                        <div className="text-[10px] font-bold text-slate-500">Line Total</div>
-                        <div className="text-sm font-black text-emerald-600 dark:text-emerald-400">
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <div className="flex items-baseline gap-1.5 px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/60">
+                        <span className="text-[10px] font-bold uppercase text-emerald-700/80 dark:text-emerald-400">Total</span>
+                        <span className="text-sm font-black text-emerald-700 dark:text-emerald-300 tabular-nums">
                           ₹{computed.lineTotals[idx].toFixed(2)}
-                        </div>
+                        </span>
                       </div>
                       {rows.length > 1 && (
                         <button
                           type="button"
                           onClick={() => setRows((p) => p.filter((_, i) => i !== idx))}
-                          className="p-2 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-950"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950 transition"
                           title="Remove item"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -951,214 +984,266 @@ export const PurchaseBuilderModal = ({
                     </div>
                   </div>
 
-                  {/* Row Tier 2: Qty, Unit, Pack Factor (+ ½ kg chips), Rupee Rate Stepper, Disc, GST % */}
-                  <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end">
-                    <div className="col-span-1 sm:col-span-2">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Qty *</label>
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="number"
-                          step={billUnit === 'KG' ? '0.5' : '1'}
-                          min="0"
-                          value={r.qty}
-                          onChange={(e) => updateRow(idx, 'qty', e.target.value)}
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                  {/* Card Body: Uniform Aligned Grids */}
+                  <div className="p-3.5 space-y-3">
+                    {/* Tier 1: Identity */}
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                      <div className="md:col-span-6">
+                        <label className="block text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                          Map RAIS SKU (For Stock & Cost)
+                        </label>
+                        <SkuSearchPicker
+                          value={r.product_id}
+                          products={products}
+                          rawDescription={r.raw_description}
+                          onSelect={(pid) => updateRow(idx, 'product_id', pid)}
                         />
-                        {billUnit === 'KG' && (
-                          <button
-                            type="button"
-                            onClick={() => updateRow(idx, 'qty', '0.5')}
-                            title="Set half kilo (0.5 kg)"
-                            className="px-2 py-1.5 rounded-lg bg-sky-100 dark:bg-sky-900/50 hover:bg-sky-200 text-[10.5px] font-bold text-sky-800 dark:text-sky-200 shrink-0"
-                          >
-                            ½ kg
-                          </button>
-                        )}
+                      </div>
+                      <div className="md:col-span-6">
+                        <label className="block text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                          Bill Item Name *
+                        </label>
+                        <input
+                          value={r.raw_description}
+                          onChange={(e) => updateRow(idx, 'raw_description', e.target.value)}
+                          placeholder="e.g. Delmonte Pizza Pasta Sauce 1kg"
+                          className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-xs font-medium focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                        />
                       </div>
                     </div>
 
-                    <div className="col-span-1 sm:col-span-2">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Bill Unit</label>
-                      <select
-                        value={billUnit}
-                        onChange={(e) => updateRow(idx, 'unit', e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-                      >
-                        <option value="PACKET">PACKET</option>
-                        <option value="KG">KG (Kilo)</option>
-                        <option value="HALF_KG">½ KG (500g)</option>
-                        <option value="CASE">CASE / BOX</option>
-                        <option value="NOS">NOS / PCS</option>
-                      </select>
-                    </div>
-
-                    {(isDivisorMode || isCaseMode) && (
-                      <div className="col-span-2 sm:col-span-2">
-                        <label
-                          className="block text-[10px] font-bold text-slate-500 mb-0.5"
-                          title={
-                            isDivisorMode && billUnit !== 'NOS'
-                              ? 'Packet weight in KG (e.g. 0.5 for 500g, 2.5 for 2.5kg packet)'
-                              : billUnit === 'NOS'
-                                ? 'Pieces per packet'
-                                : 'Packets per Case/Box'
-                          }
-                        >
-                          {billUnit === 'NOS' ? 'Pcs / Pkt' : isCaseMode ? 'Pkts / Case' : 'Kg / Pkt'}
-                        </label>
-                        {isDivisorMode ? (
+                    {/* Tier 2: Quantities, Unit & Rupee-Stepped Price (All crisp h-9 = 36px height) */}
+                    <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end">
+                      <div className="col-span-1 sm:col-span-2">
+                        <label className="block text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mb-1">Qty *</label>
+                        <div className="flex items-center gap-1">
                           <input
                             type="number"
-                            step="0.25"
-                            min="0.01"
-                            value={r.pack_divisor}
-                            onChange={(e) => updateRow(idx, 'pack_divisor', e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-sky-400 dark:border-sky-600 text-xs font-semibold"
+                            step={billUnit === 'KG' ? '0.5' : '1'}
+                            min="0"
+                            value={r.qty}
+                            onChange={(e) => updateRow(idx, 'qty', e.target.value)}
+                            className="w-full h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-xs font-bold tabular-nums focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
                           />
-                        ) : (
+                          {billUnit === 'KG' && (
+                            <button
+                              type="button"
+                              onClick={() => updateRow(idx, 'qty', '0.5')}
+                              title="Set half kilo (0.5 kg)"
+                              className="h-9 px-2 rounded-lg bg-sky-100 dark:bg-sky-900/50 hover:bg-sky-200 text-[10.5px] font-bold text-sky-800 dark:text-sky-200 whitespace-nowrap shrink-0"
+                            >
+                              ½ kg
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="col-span-1 sm:col-span-2">
+                        <label className="block text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mb-1">Bill Unit</label>
+                        <select
+                          value={billUnit}
+                          onChange={(e) => updateRow(idx, 'unit', e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-xs font-bold focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                        >
+                          <option value="PACKET">PACKET</option>
+                          <option value="KG">KG (Kilo)</option>
+                          <option value="HALF_KG">½ KG (500g)</option>
+                          <option value="CASE">CASE / BOX</option>
+                          <option value="NOS">NOS / PCS</option>
+                        </select>
+                      </div>
+
+                      {(isDivisorMode || isCaseMode) && (
+                        <div className="col-span-2 sm:col-span-2">
+                          <label
+                            className="block text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mb-1"
+                            title={
+                              isDivisorMode && billUnit !== 'NOS'
+                                ? 'Packet weight in KG (e.g. 0.5 for 500g, 2.5 for 2.5kg)'
+                                : billUnit === 'NOS'
+                                  ? 'Pieces per packet'
+                                  : 'Packets per Case/Box'
+                            }
+                          >
+                            {billUnit === 'NOS' ? 'Pcs / Pkt' : isCaseMode ? 'Pkts / Case' : 'Kg / Pkt'}
+                          </label>
+                          {isDivisorMode ? (
+                            <input
+                              type="number"
+                              step="0.25"
+                              min="0.01"
+                              value={r.pack_divisor}
+                              onChange={(e) => updateRow(idx, 'pack_divisor', e.target.value)}
+                              className="w-full h-9 px-2.5 rounded-lg bg-sky-50/70 dark:bg-sky-950/30 border border-sky-400 dark:border-sky-600 text-xs font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                            />
+                          ) : (
+                            <input
+                              type="number"
+                              step="1"
+                              min="1"
+                              value={r.units_per_pack}
+                              onChange={(e) => updateRow(idx, 'units_per_pack', e.target.value)}
+                              className="w-full h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-xs font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                            />
+                          )}
+                        </div>
+                      )}
+
+                      <div className={`col-span-2 ${(isDivisorMode || isCaseMode) ? 'sm:col-span-3' : 'sm:col-span-4'}`}>
+                        <label className="block text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mb-1 truncate">
+                          Rate {rateInclGst ? 'Incl. GST' : 'Excl. GST'} (₹ / {isHalfKg ? '½ kg' : billUnit}) *
+                        </label>
+                        <div className="h-9 flex items-stretch rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden bg-slate-50 dark:bg-slate-800/80 focus-within:ring-2 focus-within:ring-emerald-500/40 focus-within:border-emerald-500">
+                          <button
+                            type="button"
+                            onClick={() => stepRupees(idx, 'unit_price', -1)}
+                            title="Decrease by ₹1"
+                            className="px-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-extrabold text-slate-700 dark:text-slate-200 border-r border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0 transition"
+                          >
+                            −₹1
+                          </button>
                           <input
                             type="number"
                             step="1"
-                            min="1"
-                            value={r.units_per_pack}
-                            onChange={(e) => updateRow(idx, 'units_per_pack', e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                            min="0"
+                            value={r.unit_price}
+                            onChange={(e) => updateRow(idx, 'unit_price', e.target.value)}
+                            placeholder="0"
+                            className="w-full px-2.5 bg-white dark:bg-slate-900 text-xs font-extrabold text-center tabular-nums focus:outline-none"
                           />
-                        )}
+                          <button
+                            type="button"
+                            onClick={() => stepRupees(idx, 'unit_price', 1)}
+                            title="Increase by ₹1"
+                            className="px-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-extrabold text-slate-700 dark:text-slate-200 border-l border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0 transition"
+                          >
+                            +₹1
+                          </button>
+                        </div>
                       </div>
-                    )}
 
-                    <div className={`col-span-2 ${(isDivisorMode || isCaseMode) ? 'sm:col-span-3' : 'sm:col-span-4'}`}>
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                        Rate {rateInclGst ? 'Incl. GST' : 'Excl. GST'} (₹ / {isHalfKg ? '½ kg' : billUnit}) *
-                      </label>
-                      <div className="flex items-center">
-                        <button
-                          type="button"
-                          onClick={() => stepRupees(idx, 'unit_price', -1)}
-                          title="Decrease by ₹1"
-                          className="px-2 py-1.5 rounded-l-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-xs font-black border border-r-0 border-slate-300 dark:border-slate-600"
-                        >
-                          −₹1
-                        </button>
+                      <div className="col-span-1 sm:col-span-2">
+                        <label className="block text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mb-1">Disc (₹)</label>
                         <input
                           type="number"
                           step="1"
                           min="0"
-                          value={r.unit_price}
-                          onChange={(e) => updateRow(idx, 'unit_price', e.target.value)}
+                          value={r.discount}
+                          onChange={(e) => updateRow(idx, 'discount', e.target.value)}
                           placeholder="0"
-                          className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border-y border-slate-300 dark:border-slate-600 text-xs font-bold text-center"
+                          className="w-full h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-xs tabular-nums focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
                         />
-                        <button
-                          type="button"
-                          onClick={() => stepRupees(idx, 'unit_price', 1)}
-                          title="Increase by ₹1"
-                          className="px-2 py-1.5 rounded-r-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-xs font-black border border-l-0 border-slate-300 dark:border-slate-600"
-                        >
-                          +₹1
-                        </button>
+                      </div>
+
+                      <div className={`col-span-1 ${(isDivisorMode || isCaseMode) ? 'sm:col-span-1' : 'sm:col-span-2'}`}>
+                        <label className="block text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mb-1">GST %</label>
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          value={r.tax_rate}
+                          onChange={(e) => updateRow(idx, 'tax_rate', e.target.value)}
+                          placeholder="0"
+                          className="w-full h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-xs tabular-nums focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                        />
                       </div>
                     </div>
 
-                    <div className="col-span-1 sm:col-span-1">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Disc (₹)</label>
-                      <input
-                        type="number"
-                        step="1"
-                        min="0"
-                        value={r.discount}
-                        onChange={(e) => updateRow(idx, 'discount', e.target.value)}
-                        placeholder="0"
-                        className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
-                      />
-                    </div>
-
-                    <div className={`col-span-1 ${(isDivisorMode || isCaseMode) ? 'sm:col-span-2' : 'sm:col-span-3'}`}>
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">GST %</label>
-                      <input
-                        type="number"
-                        step="1"
-                        min="0"
-                        value={r.tax_rate}
-                        onChange={(e) => updateRow(idx, 'tax_rate', e.target.value)}
-                        placeholder="0"
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
-                      />
-                    </div>
+                    {/* Quick Kg/Pkt Weight Preset Chips */}
+                    {(billUnit === 'KG' || isHalfKg) && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10.5px] font-bold text-slate-500">Packet Weight:</span>
+                        {KG_WEIGHT_PRESETS.map((wp) => {
+                          const active = String(parseFloat(r.pack_divisor || 0)) === String(parseFloat(wp.val));
+                          return (
+                            <button
+                              key={wp.val}
+                              type="button"
+                              onClick={() => updateRow(idx, 'pack_divisor', wp.val)}
+                              className={`px-2.5 py-0.5 rounded-md text-[10.5px] font-bold transition border ${
+                                active
+                                  ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-sky-500'
+                              }`}
+                            >
+                              {wp.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Quick Kg/Pkt Weight Preset Chips (1-tap 250g, ½ kg, 1 kg, 1.5 kg, 2 kg, 2.5 kg, 5 kg) */}
-                  {(billUnit === 'KG' || isHalfKg) && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      <span className="text-[10px] font-bold text-slate-500">Packet Weight:</span>
-                      {KG_WEIGHT_PRESETS.map((wp) => {
-                        const active = String(parseFloat(r.pack_divisor || 0)) === String(parseFloat(wp.val));
-                        return (
-                          <button
-                            key={wp.val}
-                            type="button"
-                            onClick={() => updateRow(idx, 'pack_divisor', wp.val)}
-                            className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold transition border ${
-                              active
-                                ? 'bg-sky-600 text-white border-sky-600'
-                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-sky-500'
-                            }`}
-                          >
-                            {wp.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Pre-Save Stock & Margin Live Preview Strip OR Unmapped Warning */}
+                  {/* Card Footer Preview Strip */}
                   {matchedProd ? (
-                    <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-sky-700 dark:text-sky-300">
-                        Stock Preview: {currStock} ➜ <strong>{(currStock + addStockUnits).toFixed(2).replace(/\.00$/, '')}</strong> (+{addStockUnits} {matchedProd.packaging_unit || 'pkts'})
+                    <div className="px-3.5 py-2 bg-slate-50/80 dark:bg-slate-950/60 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-2 font-semibold text-sky-700 dark:text-sky-300">
+                        {sameInitialSku && Math.abs(netStockDiff) < 0.01 ? (
+                          <span>
+                            Depot Stock: <strong>{currStock}</strong>{' '}
+                            <span className="text-slate-500 dark:text-slate-400 font-medium">
+                              (No change — already synced +{r.initial_stock_qty} {matchedProd.packaging_unit || 'pkts'})
+                            </span>
+                          </span>
+                        ) : (
+                          <span>
+                            Stock Preview: {currStock} ➜ <strong>{projectedStock}</strong> (
+                            {sameInitialSku ? `${netStockDiff >= 0 ? '+' : ''}${netStockDiff} net` : `+${addStockUnits}`} {matchedProd.packaging_unit || 'pkts'})
+                          </span>
+                        )}
                         {isHalfKg && (
-                          <span className="ml-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                          <span className="text-[10px] font-bold text-slate-500">
                             • {qtyNum} × ½ kg = {(qtyNum * 0.5).toFixed(2).replace(/\.00$/, '')} kg ÷ {rawDiv} = {addStockUnits} pkts
                           </span>
                         )}
                         {!isHalfKg && isDivisorMode && rawDiv > 0 && (
-                          <span className="ml-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                          <span className="text-[10px] font-bold text-slate-500">
                             • {qtyNum} {billUnit.toLowerCase()} ÷ {rawDiv} = {addStockUnits} pkts
                           </span>
                         )}
                         {isCaseMode && up > 1 && (
-                          <span className="ml-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                          <span className="text-[10px] font-bold text-slate-500">
                             • {qtyNum} cases × {up} = {addStockUnits} pkts
                           </span>
                         )}
-                      </span>
-                      <span className="font-semibold text-slate-600 dark:text-slate-300">
-                        Landed/Unit: <strong>₹{effUnitCost.toFixed(2)}</strong>
-                        {freightShare > 0.01 && (
-                          <span className="ml-1 text-[10px] text-sky-700 dark:text-sky-300">
-                            (incl. ₹{freightShare.toFixed(0)} freight)
-                          </span>
-                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 font-semibold">
+                        <span className="text-slate-600 dark:text-slate-300">
+                          Landed/Unit: <strong className="text-slate-900 dark:text-white">₹{effUnitCost.toFixed(2)}</strong>
+                          {freightShare > 0.01 && (
+                            <span className="ml-1 text-[10px] text-sky-600 dark:text-sky-400">
+                              (incl. ₹{freightShare.toFixed(0)} frt)
+                            </span>
+                          )}
+                        </span>
                         {sellPrice > 0 && (
-                          <span className={`ml-2 font-bold ${parseFloat(estMarginPct || 0) >= 10 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                            • Sell ₹{sellPrice.toFixed(0)} (Margin {estMarginPct}%)
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                              parseFloat(estMarginPct || 0) >= 10
+                                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                            }`}
+                          >
+                            <TrendingUp className="w-3 h-3" />
+                            Sell ₹{sellPrice.toFixed(0)} ({estMarginPct}%)
                           </span>
                         )}
-                      </span>
+                      </div>
                     </div>
                   ) : r.raw_description.trim() ? (
-                    <div className="text-[11px] px-2.5 py-1 rounded-lg bg-amber-100/70 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-semibold">
+                    <div className="px-3.5 py-1.5 bg-amber-50 dark:bg-amber-950/30 border-t border-amber-200/80 dark:border-amber-800/50 text-[11px] text-amber-800 dark:text-amber-300 font-semibold">
                       Not linked to a RAIS SKU — depot stock and buying cost won’t update for this row.
                     </div>
                   ) : null}
 
                   {intel?.latest_rate != null && (
-                    <div className={`text-[11px] px-2.5 py-1 rounded-lg flex flex-wrap items-center justify-between gap-2 ${
-                      isHike
-                        ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-                        : 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
-                    }`}>
+                    <div
+                      className={`px-3.5 py-1.5 border-t text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                        isHike
+                          ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                          : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-100 dark:border-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                      }`}
+                    >
                       <span>
                         {isHike
                           ? `Price Hike: Last ₹${prevRate} → ₹${effUnitCost.toFixed(2)} (+${hikePct}%)`
@@ -1169,7 +1254,7 @@ export const PurchaseBuilderModal = ({
                           value={r.override_reason}
                           onChange={(e) => updateRow(idx, 'override_reason', e.target.value)}
                           placeholder="Reason for higher rate..."
-                          className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-amber-400 text-[11px] min-w-[180px]"
+                          className="h-7 px-2 rounded bg-white dark:bg-slate-900 border border-amber-400 text-[11px] min-w-[180px]"
                         />
                       )}
                     </div>
@@ -1178,21 +1263,21 @@ export const PurchaseBuilderModal = ({
               );
             })}
 
-            {/* Bottom Add Row button for fast continuous entry */}
+            {/* Bottom Add Row button */}
             <div className="flex justify-end">
               <button
                 type="button"
                 onClick={() => setRows((p) => [...p, EMPTY_ROW()])}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-xs font-bold"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold shadow-xs transition"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Another Item
+                <Plus className="w-3.5 h-3.5 text-emerald-600" /> Add Another Item
               </button>
             </div>
           </div>
 
           {/* Inventory & Cost Sync Controls */}
           {isAdmin && (
-            <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/60 flex flex-wrap gap-4 text-xs">
+            <div className="p-3.5 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/60 flex flex-wrap gap-x-5 gap-y-2 text-xs">
               <label className="inline-flex items-center gap-2 font-bold text-emerald-800 dark:text-emerald-300 cursor-pointer">
                 <input type="checkbox" checked={syncStock} onChange={(e) => setSyncStock(e.target.checked)} className="rounded accent-emerald-600" />
                 <span>Add Qty to Depot Inventory Stock</span>
@@ -1213,14 +1298,13 @@ export const PurchaseBuilderModal = ({
           )}
 
           {/* Notes, Settlement Now & Summary */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-            <div className="space-y-2.5">
-              {/* Optional 1-Step Counter Settlement */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div className="space-y-3">
               {(!isEditMode || existingPaidAmt < computed.grandTotal - 0.01) && (
-                <div className="p-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Payment on Delivery:</span>
-                    <div className="flex gap-1">
+                    <span className="text-xs font-extrabold text-slate-700 dark:text-slate-200">Payment on Delivery</span>
+                    <div className="flex gap-1.5">
                       {[
                         { id: 'UNPAID', label: 'Credit / Unpaid' },
                         { id: 'FULL', label: 'Paid Full' },
@@ -1235,10 +1319,10 @@ export const PurchaseBuilderModal = ({
                               setPayAmount(String(Math.round(Math.max(0, computed.grandTotal - existingPaidAmt))));
                             }
                           }}
-                          className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition ${
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
                             payStatusMode === opt.id
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700'
+                              ? 'bg-emerald-600 text-white shadow-xs'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
                           }`}
                         >
                           {opt.label}
@@ -1251,7 +1335,7 @@ export const PurchaseBuilderModal = ({
                       <select
                         value={payMethod}
                         onChange={(e) => setPayMethod(e.target.value)}
-                        className="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                        className="h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold"
                       >
                         <option value="CASH">CASH</option>
                         <option value="UPI">UPI</option>
@@ -1265,41 +1349,51 @@ export const PurchaseBuilderModal = ({
                         value={payStatusMode === 'FULL' ? Math.max(0, computed.grandTotal - existingPaidAmt).toFixed(2) : payAmount}
                         onChange={(e) => setPayAmount(e.target.value)}
                         placeholder="Amount ₹"
-                        className="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold disabled:opacity-70"
+                        className="h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold tabular-nums disabled:opacity-70"
                       />
                       <input
                         value={payRef}
                         onChange={(e) => setPayRef(e.target.value)}
                         placeholder="UTR / Ref (opt)"
-                        className="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
+                        className="h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"
                       />
                     </div>
                   )}
                 </div>
               )}
 
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Remarks / Delivery Notes</label>
+              <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1.5">Remarks / Delivery Notes</label>
                 <textarea
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="e.g. Cold-chain carton received in good condition..."
-                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
                 />
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 space-y-1 text-xs self-start">
-              <div className="flex justify-between"><span>Subtotal:</span><span>₹{computed.subtotal.toFixed(2)}</span></div>
+
+            <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-2 text-xs self-start">
+              <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                <span>Subtotal:</span>
+                <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">₹{computed.subtotal.toFixed(2)}</span>
+              </div>
               {computed.discountTotal > 0 && (
                 <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
                   <span>Discount:</span>
-                  <span>-₹{computed.discountTotal.toFixed(2)}</span>
+                  <span className="font-semibold tabular-nums">-₹{computed.discountTotal.toFixed(2)}</span>
                 </div>
               )}
-              <div className="flex justify-between"><span>GST / Tax:</span><span>₹{computed.taxTotal.toFixed(2)}</span></div>
-              <div className="flex justify-between"><span>Freight:</span><span>₹{computed.freight.toFixed(2)}</span></div>
-              <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                <span>GST / Tax:</span>
+                <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">₹{computed.taxTotal.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                <span>Freight:</span>
+                <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">₹{computed.freight.toFixed(2)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-0.5 text-slate-600 dark:text-slate-400">
                 <span className="flex items-center gap-1.5">
                   <span>Round Off (±):</span>
                   <button
@@ -1308,7 +1402,7 @@ export const PurchaseBuilderModal = ({
                       const diff = Math.round(computed.rawBeforeRound) - computed.rawBeforeRound;
                       setRoundOff(diff.toFixed(2));
                     }}
-                    className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[10px] font-bold hover:border-emerald-500"
+                    className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[10px] font-bold hover:border-emerald-500 transition"
                     title="Auto-round Grand Total to nearest whole Rupee"
                   >
                     Auto ₹1
@@ -1319,22 +1413,26 @@ export const PurchaseBuilderModal = ({
                   step="0.01"
                   value={roundOff}
                   onChange={(e) => setRoundOff(e.target.value)}
-                  className="w-20 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-right text-xs font-mono"
+                  className="w-24 h-7 px-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-right text-xs font-bold tabular-nums"
                 />
               </div>
-              <div className="flex justify-between text-sm font-black text-emerald-700 dark:text-emerald-400 pt-1 border-t border-slate-300 dark:border-slate-700">
-                <span>GRAND TOTAL:</span>
-                <span>₹{computed.grandTotal.toFixed(2)}</span>
+              <div className="flex justify-between items-center text-base font-black text-emerald-700 dark:text-emerald-400 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <span>GRAND TOTAL</span>
+                <span className="tabular-nums">₹{computed.grandTotal.toFixed(2)}</span>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Sticky Footer with Live Bill Summary */}
-        <div className="px-4 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
-            {rows.filter((r) => r.raw_description.trim()).length} item(s) • Total:{' '}
-            <span className="text-sm font-black text-emerald-600 dark:text-emerald-400">
+        {/* Sticky Footer */}
+        <div className="px-4 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+            <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+              {rows.filter((r) => r.raw_description.trim()).length} item(s)
+            </span>
+            <span className="text-slate-400">•</span>
+            <span>Grand Total:</span>
+            <span className="text-base font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
               ₹{computed.grandTotal.toFixed(2)}
             </span>
           </div>
@@ -1342,7 +1440,7 @@ export const PurchaseBuilderModal = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700"
+              className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition"
             >
               Cancel
             </button>
@@ -1351,7 +1449,7 @@ export const PurchaseBuilderModal = ({
                 type="button"
                 disabled={saving}
                 onClick={() => handleSave('edit')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50 transition"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {saving ? 'Updating...' : 'Save Changes & Sync'}
@@ -1362,7 +1460,7 @@ export const PurchaseBuilderModal = ({
                   type="button"
                   disabled={saving}
                   onClick={() => handleSave('draft')}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 dark:bg-slate-700 text-white hover:bg-slate-700 disabled:opacity-50"
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 dark:bg-slate-700 text-white hover:bg-slate-700 disabled:opacity-50 transition"
                 >
                   Save Draft
                 </button>
@@ -1370,7 +1468,7 @@ export const PurchaseBuilderModal = ({
                   type="button"
                   disabled={saving}
                   onClick={() => handleSave('submit')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white shadow-sm disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white shadow-sm disabled:opacity-50 transition"
                 >
                   {saving ? 'Saving...' : 'Save & Submit'}
                 </button>
@@ -1379,7 +1477,7 @@ export const PurchaseBuilderModal = ({
                     type="button"
                     disabled={saving}
                     onClick={() => handleSave('approve')}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50 transition"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     {saving ? 'Processing...' : (syncStock ? 'Approve & Add to Stock' : 'Save & Approve')}
