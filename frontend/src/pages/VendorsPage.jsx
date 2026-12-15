@@ -759,7 +759,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
         </div>
       )}
 
-      {/* TAB 2: GLOBAL APPROVALS QUEUE */}
+      {/* TAB 2: GLOBAL APPROVALS QUEUE (With Full Vendor, Linked Bill & Item Previews) */}
       {mainTab === 'approvals' && (
         <div className="space-y-3">
           {pendingApprovalsCount === 0 && (
@@ -767,70 +767,211 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
               All purchases, vendor payments, contra settlements, and returns are up to date.
             </div>
           )}
-          {purchases.filter((p) => p.status === 'SUBMITTED').map((p) => (
-            <div key={p.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="font-bold text-sm">PURCHASE {p.purchase_number} — {formatINR(p.grand_total)}</div>
-                <div className="text-xs text-slate-500">{p.invoice_date} • {p.entry_mode} • {p.items?.length || 0} item(s)</div>
-              </div>
-              <div className="flex gap-2">
-                {p.has_attachment && (
-                  <button onClick={() => handleViewAttachment(p.id)} className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold">
-                    View Bill
-                  </button>
+
+          {purchases.filter((p) => p.status === 'SUBMITTED').map((p) => {
+            const vObj = vendors.find((v) => String(v.id) === String(p.vendor_id));
+            const isExp = Boolean(expandedBillIds[p.id]);
+            return (
+              <div key={p.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center flex-wrap gap-2">
+                      <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-black uppercase">
+                        Purchase Bill
+                      </span>
+                      <span className="font-black text-sm">{vObj?.business_name || 'Vendor'}</span>
+                      <span className="text-xs font-bold text-slate-500">• {p.purchase_number}</span>
+                      {p.supplier_invoice_no && <span className="text-xs text-slate-500">(Inv: {p.supplier_invoice_no})</span>}
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap gap-x-3 gap-y-1">
+                      <span>Bill Total: <strong className="text-emerald-700 dark:text-emerald-400">{formatINR(p.grand_total)}</strong></span>
+                      <span>• Date: <strong>{p.invoice_date}</strong></span>
+                      <span>• Items: <strong>{p.items?.length || 0} row(s)</strong></span>
+                      {parseFloat(p.freight_charges || 0) > 0 && <span>• Freight: <strong>{formatINR(p.freight_charges)}</strong></span>}
+                    </div>
+                    {p.notes && <div className="text-[11px] text-slate-500">Notes: {p.notes}</div>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleBillExpand(p.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold"
+                    >
+                      {isExp ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                      {isExp ? 'Hide Items' : `Preview Items (${p.items?.length || 0})`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setEditingPurchase(p); setPurchaseModalOpen(true); }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold"
+                    >
+                      <Pencil className="w-3 h-3" /> Edit
+                    </button>
+                    {p.has_attachment && (
+                      <button onClick={() => handleViewAttachment(p.id)} className="px-3 py-1.5 rounded-lg bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 text-xs font-bold">
+                        View Bill
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <>
+                        <button onClick={() => handlePurchaseAction(p.id, 'approve', { sync_stock: true })} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve & Add Stock</button>
+                        <button onClick={() => handlePurchaseAction(p.id, 'approve', { sync_stock: false })} className="px-2.5 py-1.5 rounded-lg bg-slate-600 text-white text-xs font-bold">No Stock</button>
+                        <button onClick={() => handlePurchaseAction(p.id, 'reject')} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Reject</button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {isExp && p.items && p.items.length > 0 && (
+                  <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                        <tr>
+                          <th className="py-1.5 px-2.5">Item</th>
+                          <th className="py-1.5 px-2.5 text-right">Billed Qty</th>
+                          <th className="py-1.5 px-2.5 text-right">Stock +</th>
+                          <th className="py-1.5 px-2.5 text-right">Rate</th>
+                          <th className="py-1.5 px-2.5 text-right">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+                        {p.items.map((it, idx2) => {
+                          const sq = it.stock_qty ?? (parseFloat(it.qty || 0) * parseFloat(it.units_per_pack || 1));
+                          return (
+                            <tr key={it.id || idx2}>
+                              <td className="py-1.5 px-2.5 font-semibold">
+                                {it.raw_description}
+                                {it.product_id && <span className="ml-1 text-[9px] text-emerald-600 font-bold">SKU✓</span>}
+                              </td>
+                              <td className="py-1.5 px-2.5 text-right font-mono">{it.qty} {it.unit || ''}</td>
+                              <td className="py-1.5 px-2.5 text-right font-mono text-sky-600 dark:text-sky-400">+{Number(sq).toFixed(2).replace(/\.00$/, '')}</td>
+                              <td className="py-1.5 px-2.5 text-right font-mono">{formatINR(it.unit_price)}</td>
+                              <td className="py-1.5 px-2.5 text-right font-mono font-bold">{formatINR(it.line_total)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
-                {isAdmin && (
-                  <>
-                    <button onClick={() => handlePurchaseAction(p.id, 'approve', { sync_stock: true })} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve & Add Stock</button>
-                    <button onClick={() => handlePurchaseAction(p.id, 'approve', { sync_stock: false })} className="px-2.5 py-1.5 rounded-lg bg-slate-600 text-white text-xs font-bold">No Stock</button>
-                    <button onClick={() => handlePurchaseAction(p.id, 'reject')} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Reject</button>
-                  </>
-                )}
               </div>
-            </div>
-          ))}
-          {pendingPayments.filter((x) => x.status === 'SUBMITTED').map((x) => (
-            <div key={x.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-800 flex items-center justify-between gap-3">
-              <div>
-                <div className="font-bold text-sm">VENDOR PAYMENT {x.payment_number} — {formatINR(x.amount)} ({x.payment_mode})</div>
-                <div className="text-xs text-slate-500">{x.payment_date} {x.reference_number ? `• ${x.reference_number}` : ''}</div>
-              </div>
-              {isAdmin && (
-                <div className="flex items-center gap-2">
-                  <button onClick={() => handleAccountingApprove('payments', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Payment</button>
-                  <button onClick={() => handleAccountingDelete('payments', x.id, x.payment_number)} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Delete</button>
+            );
+          })}
+
+          {pendingPayments.filter((x) => x.status === 'SUBMITTED').map((x) => {
+            const vObj = vendors.find((v) => String(v.id) === String(x.vendor_id));
+            const linkedBill = x.purchase_id ? purchases.find((p) => String(p.id) === String(x.purchase_id)) : null;
+            return (
+              <div key={x.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-800 space-y-2.5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center flex-wrap gap-2">
+                      <span className="px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 text-[10px] font-black uppercase">
+                        Vendor Payment ({x.payment_mode})
+                      </span>
+                      <span className="font-black text-sm">{vObj?.business_name || 'Vendor'}</span>
+                      <span className="text-xs font-bold text-slate-500">• {x.payment_number}</span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap gap-x-3 gap-y-1">
+                      <span>Amount Paying: <strong className="text-sm text-emerald-700 dark:text-emerald-400">{formatINR(x.amount)}</strong></span>
+                      <span>• Date: <strong>{x.payment_date}</strong></span>
+                      {x.reference_number && <span>• Ref / UTR: <strong>{x.reference_number}</strong></span>}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {vObj && (
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedVendorId(vObj.id); setMainTab('dossier'); setDossierTab('ledger'); }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold"
+                      >
+                        Open Vendor
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <>
+                        <button onClick={() => handleAccountingApprove('payments', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                          Confirm & Approve
+                        </button>
+                        <button onClick={() => handleAccountingDelete('payments', x.id, x.payment_number)} className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">
+                          Delete
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
-              )}
-            </div>
-          ))}
-          {pendingContra.filter((x) => x.status === 'SUBMITTED').map((x) => (
-            <div key={x.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-purple-300 dark:border-purple-800 flex items-center justify-between gap-3">
-              <div>
-                <div className="font-bold text-sm">CONTRA OFFSET {x.contra_number} — {formatINR(x.amount)}</div>
-                <div className="text-xs text-slate-500">{x.settlement_date} • {x.notes}</div>
-              </div>
-              {isAdmin && (
-                <div className="flex items-center gap-2">
-                  <button onClick={() => handleAccountingApprove('contra', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Contra</button>
-                  <button onClick={() => handleAccountingDelete('contra', x.id, x.contra_number)} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Delete</button>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-[11px] flex flex-wrap gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300">
+                  <span>
+                    <strong>Linked Bill:</strong>{' '}
+                    {linkedBill
+                      ? `${linkedBill.purchase_number}${linkedBill.supplier_invoice_no ? ` (${linkedBill.supplier_invoice_no})` : ''} — Bill Total ${formatINR(linkedBill.grand_total)}`
+                      : 'On-Account Settlement (No specific bill linked)'}
+                  </span>
+                  {x.notes && <span><strong>Notes:</strong> {x.notes}</span>}
+                  {vObj?.phone && <span><strong>Phone:</strong> {vObj.phone}</span>}
                 </div>
-              )}
-            </div>
-          ))}
-          {pendingReturns.filter((x) => x.status === 'SUBMITTED').map((x) => (
-            <div key={x.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 flex items-center justify-between gap-3">
-              <div>
-                <div className="font-bold text-sm">PURCHASE RETURN {x.return_number} — {formatINR(x.amount)} ({x.reason})</div>
-                <div className="text-xs text-slate-500">{x.return_date}</div>
               </div>
-              {isAdmin && (
-                <div className="flex items-center gap-2">
-                  <button onClick={() => handleAccountingApprove('returns', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Return</button>
-                  <button onClick={() => handleAccountingDelete('returns', x.id, x.return_number)} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Delete</button>
+            );
+          })}
+
+          {pendingContra.filter((x) => x.status === 'SUBMITTED').map((x) => {
+            const vObj = vendors.find((v) => String(v.id) === String(x.party_id));
+            return (
+              <div key={x.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-purple-300 dark:border-purple-800 space-y-2">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center flex-wrap gap-2">
+                      <span className="px-2 py-0.5 rounded-md bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 text-[10px] font-black uppercase">
+                        Contra Offset
+                      </span>
+                      <span className="font-black text-sm">{vObj?.business_name || 'Dual-Role Party'}</span>
+                      <span className="text-xs font-bold text-slate-500">• {x.contra_number}</span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                      Offset Amount: <strong>{formatINR(x.amount)}</strong> • Date: <strong>{x.settlement_date}</strong>
+                      {x.notes ? ` • ${x.notes}` : ''}
+                    </div>
+                  </div>
+                  {isAdmin && (
+                    <div className="flex items-center gap-2">
+                      <button onClick={() => handleAccountingApprove('contra', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Confirm & Approve</button>
+                      <button onClick={() => handleAccountingDelete('contra', x.id, x.contra_number)} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Delete</button>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          ))}
+              </div>
+            );
+          })}
+
+          {pendingReturns.filter((x) => x.status === 'SUBMITTED').map((x) => {
+            const vObj = vendors.find((v) => String(v.id) === String(x.vendor_id));
+            const linkedBill = x.purchase_id ? purchases.find((p) => String(p.id) === String(x.purchase_id)) : null;
+            return (
+              <div key={x.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 space-y-2">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center flex-wrap gap-2">
+                      <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-black uppercase">
+                        Purchase Return ({x.reason})
+                      </span>
+                      <span className="font-black text-sm">{vObj?.business_name || 'Vendor'}</span>
+                      <span className="text-xs font-bold text-slate-500">• {x.return_number}</span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                      Return Credit: <strong>{formatINR(x.amount)}</strong> • Date: <strong>{x.return_date}</strong>
+                      {linkedBill ? ` • Against: ${linkedBill.purchase_number} (${formatINR(linkedBill.grand_total)})` : ''}
+                      {x.notes ? ` • ${x.notes}` : ''}
+                    </div>
+                  </div>
+                  {isAdmin && (
+                    <div className="flex items-center gap-2">
+                      <button onClick={() => handleAccountingApprove('returns', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Confirm & Approve</button>
+                      <button onClick={() => handleAccountingDelete('returns', x.id, x.return_number)} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Delete</button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 
