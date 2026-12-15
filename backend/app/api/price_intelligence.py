@@ -97,31 +97,44 @@ def list_price_intelligence_overview(
         .all()
     )
     by_prod = {}
+    vendor_rates_by_prod = {}
     for r in rows:
+        v_name = r.vendor.business_name if r.vendor else r.vendor_id
+        rate_val = float(r.base_unit_price)
+        vr = vendor_rates_by_prod.setdefault(r.product_id, {})
+        if r.vendor_id not in vr:
+            vr[r.vendor_id] = {
+                "vendor_id": r.vendor_id,
+                "vendor_name": v_name,
+                "latest_rate": rate_val,
+                "effective_date": str(r.effective_date),
+            }
+
         if r.product_id not in by_prod:
             sell = float(r.product.base_price or 0) if r.product else 0.0
-            latest = float(r.base_unit_price)
             by_prod[r.product_id] = {
                 "product_id": r.product_id,
                 "product_name": r.product.name if r.product else r.product_id,
                 "selling_price": sell,
-                "latest_rate": latest,
-                "latest_vendor": r.vendor.business_name if r.vendor else r.vendor_id,
+                "latest_rate": rate_val,
+                "latest_vendor": v_name,
                 "effective_date": str(r.effective_date),
-                "min_rate": latest,
-                "max_rate": latest,
+                "min_rate": rate_val,
+                "max_rate": rate_val,
                 "vendor_count": set([r.vendor_id]),
             }
         else:
             p = by_prod[r.product_id]
-            rate = float(r.base_unit_price)
-            p["min_rate"] = min(p["min_rate"], rate)
-            p["max_rate"] = max(p["max_rate"], rate)
+            p["min_rate"] = min(p["min_rate"], rate_val)
+            p["max_rate"] = max(p["max_rate"], rate_val)
             p["vendor_count"].add(r.vendor_id)
     out = []
     for v in list(by_prod.values())[:limit]:
         v["vendor_count"] = len(v["vendor_count"])
         v["margin"] = round(v["selling_price"] - v["latest_rate"], 2)
+        comps = sorted(vendor_rates_by_prod.get(v["product_id"], {}).values(), key=lambda x: x["latest_rate"])
+        v["supplier_comparison"] = comps
+        v["potential_savings"] = round(v["max_rate"] - v["min_rate"], 2) if len(comps) > 1 else 0.0
         out.append(v)
     return out
 

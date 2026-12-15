@@ -1,6 +1,6 @@
 from decimal import Decimal
 from typing import Optional, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 PartyType = Literal["CUSTOMER", "SUPPLIER", "BOTH"]
@@ -52,11 +52,15 @@ class VendorResponse(BaseModel):
     preferred_payment_method: Optional[str] = None
     opening_balance: Decimal
     opening_payable_balance: Decimal
+    payable_by_rais: Decimal = Decimal("0.00")
+    receivable_by_rais: Decimal = Decimal("0.00")
+    net_position: Decimal = Decimal("0.00")
+    overdue_bills_count: int = 0
+    overdue_amount: Decimal = Decimal("0.00")
     status: str
     notes: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ProductAliasCreate(BaseModel):

@@ -2,14 +2,46 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Building2, Plus, CheckCircle2, XCircle, AlertTriangle, Send, Search,
   IndianRupee, ArrowLeftRight, RotateCcw, Paperclip, X, FileText, TrendingUp,
-  ChevronDown, ChevronUp, Pencil, Trash2, Boxes
+  ChevronDown, ChevronUp, Pencil, Trash2, Boxes, Download, Share2, Calendar, Clock
 } from 'lucide-react';
 import api, { catalogueApi, clearApiCache } from '../services/api';
 import { emitDataUpdated } from '../utils/eventBus';
 import { PurchaseBuilderModal } from '../components/PurchaseBuilderModal';
+import { downloadAndShareVendorAdvice } from '../utils/vendorPaymentImageGenerator';
 
 const formatINR = (v) =>
   `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const parseCreditDays = (terms) => {
+  if (!terms) return null;
+  const m = String(terms).match(/(\d+)\s*(?:day|days|d\b)/i);
+  if (!m) return null;
+  const n = parseInt(m[1], 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+const computeBillDueInfo = (bill, vendorTerms) => {
+  const invStr = String(bill?.invoice_date || '').slice(0, 10);
+  const recStr = String(bill?.receipt_date || '').slice(0, 10);
+  let dueDate = recStr && invStr && recStr > invStr ? recStr : '';
+  if (!dueDate && invStr) {
+    const days = parseCreditDays(vendorTerms);
+    if (days) {
+      const d = new Date(`${invStr}T00:00:00Z`);
+      if (!Number.isNaN(d.getTime())) {
+        d.setUTCDate(d.getUTCDate() + days);
+        dueDate = d.toISOString().slice(0, 10);
+      }
+    }
+  }
+  if (!dueDate) return { dueDate: '', overdueDays: 0 };
+  const todayStr = new Date().toISOString().slice(0, 10);
+  if (todayStr > dueDate) {
+    const diffMs = new Date(`${todayStr}T00:00:00Z`).getTime() - new Date(`${dueDate}T00:00:00Z`).getTime();
+    return { dueDate, overdueDays: Math.max(1, Math.round(diffMs / 86400000)) };
+  }
+  return { dueDate, overdueDays: 0 };
+};
 
 const STATUS_BADGE = {
   DRAFT: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300',
@@ -19,7 +51,7 @@ const STATUS_BADGE = {
 };
 
 export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTriggerHandled }) => {
-  const [mainTab, setMainTab] = useState('dossier'); // dossier | approvals | intelligence
+  const [mainTab, setMainTab] = useState('dossier'); // dossier | approvals | intelligence | gst
   const [dossierTab, setDossierTab] = useState('ledger'); // ledger | bills
   const [vendors, setVendors] = useState([]);
   const [products, setProducts] = useState([]);
@@ -32,10 +64,18 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
 
   const [selectedVendorId, setSelectedVendorId] = useState('');
   const [ledgerData, setLedgerData] = useState(null);
+  const [ledgerDateFilter, setLedgerDateFilter] = useState({ start_date: '', end_date: '' });
+  const [billsUnpaidOnly, setBillsUnpaidOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [partyFilter, setPartyFilter] = useState('ALL'); // ALL | BOTH | SUPPLIER
+  const [sortBy, setSortBy] = useState('DUE_DESC'); // DUE_DESC | OVERDUE | NAME_ASC | REC_DESC
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
+
+  // GST Purchase Register (CA Export)
+  const [gstMonth, setGstMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [gstRegister, setGstRegister] = useState(null);
+  const [gstLoading, setGstLoading] = useState(false);
 
   // Modals
   const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
@@ -44,7 +84,8 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
   const [deleteConfirmBill, setDeleteConfirmBill] = useState(null);
   const [deletingBill, setDeletingBill] = useState(false);
   const [vendorModalOpen, setVendorModalOpen] = useState(false);
-  const [actionModal, setActionModal] = useState(null); // { type: 'payment' | 'contra' | 'return', purchaseId? }
+  const [editingVendor, setEditingVendor] = useState(null);
+  const [actionModal, setActionModal] = useState(null); // { type: 'payment' | 'contra' | 'return', editId? }
   const [submittingAction, setSubmittingAction] = useState(false);
   const [attachmentPreview, setAttachmentPreview] = useState(null);
 
@@ -104,13 +145,30 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
     }
   };
 
-  const loadPartyLedger = async (partyId) => {
+  const loadPartyLedger = async (partyId, dateRange = ledgerDateFilter) => {
     if (!partyId) return setLedgerData(null);
     try {
-      const res = await api.get(`/vendor-accounting/party/${partyId}/ledger?limit=100`);
+      const params = new URLSearchParams({ limit: '150' });
+      if (dateRange?.start_date) params.set('start_date', dateRange.start_date);
+      if (dateRange?.end_date) params.set('end_date', dateRange.end_date);
+      const res = await api.get(`/vendor-accounting/party/${partyId}/ledger?${params.toString()}`);
       setLedgerData(res.data);
     } catch (_) {
       setLedgerData(null);
+    }
+  };
+
+  const loadGstRegister = async (monthStr = gstMonth) => {
+    if (!monthStr) return;
+    setGstLoading(true);
+    try {
+      const res = await api.get(`/vendor-accounting/gst-register?month=${encodeURIComponent(monthStr)}`);
+      setGstRegister(res.data);
+    } catch (err) {
+      console.error('Failed to load GST register:', err);
+      setGstRegister(null);
+    } finally {
+      setGstLoading(false);
     }
   };
 
@@ -119,8 +177,19 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
   }, []);
 
   useEffect(() => {
-    if (selectedVendorId) loadPartyLedger(selectedVendorId);
+    if (selectedVendorId) {
+      const emptyFilter = { start_date: '', end_date: '' };
+      setLedgerDateFilter(emptyFilter);
+      setBillsUnpaidOnly(false);
+      loadPartyLedger(selectedVendorId, emptyFilter);
+    }
   }, [selectedVendorId]);
+
+  useEffect(() => {
+    if (mainTab === 'gst') {
+      loadGstRegister(gstMonth);
+    }
+  }, [mainTab, gstMonth]);
 
   useEffect(() => {
     if (openPurchaseTrigger) {
@@ -130,17 +199,32 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
   }, [openPurchaseTrigger]);
 
   const filteredVendors = useMemo(() => {
-    return vendors.filter((v) => {
+    const q = search.trim().toLowerCase();
+    const list = vendors.filter((v) => {
       if (partyFilter !== 'ALL' && v.party_type !== partyFilter) return false;
-      if (!search.trim()) return true;
-      const q = search.toLowerCase();
+      if (!q) return true;
       return (
         v.business_name?.toLowerCase().includes(q) ||
         v.customer_code?.toLowerCase().includes(q) ||
         v.phone?.toLowerCase().includes(q)
       );
     });
-  }, [vendors, partyFilter, search]);
+    return [...list].sort((a, b) => {
+      if (sortBy === 'DUE_DESC') {
+        const diff = Number(b.payable_by_rais || 0) - Number(a.payable_by_rais || 0);
+        if (Math.abs(diff) > 0.01) return diff;
+      } else if (sortBy === 'OVERDUE') {
+        const ovDiff = Number(b.overdue_amount || 0) - Number(a.overdue_amount || 0);
+        if (Math.abs(ovDiff) > 0.01) return ovDiff;
+        const cntDiff = Number(b.overdue_bills_count || 0) - Number(a.overdue_bills_count || 0);
+        if (cntDiff !== 0) return cntDiff;
+      } else if (sortBy === 'REC_DESC') {
+        const diff = Number(b.receivable_by_rais || 0) - Number(a.receivable_by_rais || 0);
+        if (Math.abs(diff) > 0.01) return diff;
+      }
+      return String(a.business_name || '').localeCompare(String(b.business_name || ''));
+    });
+  }, [vendors, partyFilter, search, sortBy]);
 
   const selectedVendor = useMemo(
     () => vendors.find((v) => v.id === selectedVendorId) || null,
@@ -152,6 +236,15 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
     [purchases, selectedVendorId]
   );
 
+  const visibleVendorBills = useMemo(() => {
+    if (!billsUnpaidOnly) return selectedVendorBills;
+    return selectedVendorBills.filter((p) => {
+      const paid = parseFloat(p.paid_amount || 0);
+      const grand = parseFloat(p.grand_total || 0);
+      return p.status === 'APPROVED' && grand > 0 && paid < grand - 0.01;
+    });
+  }, [selectedVendorBills, billsUnpaidOnly]);
+
   const pendingApprovalsCount = useMemo(() => {
     const pCount = purchases.filter((p) => p.status === 'SUBMITTED').length;
     const payCount = pendingPayments.filter((x) => x.status === 'SUBMITTED').length;
@@ -160,16 +253,56 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
     return pCount + payCount + cCount + rCount;
   }, [purchases, pendingPayments, pendingContra, pendingReturns]);
 
-  const handleCreateVendor = async (e) => {
+  const openVendorModal = (vendorToEdit = null) => {
+    setEditingVendor(vendorToEdit);
+    if (vendorToEdit) {
+      setVendorForm({
+        business_name: vendorToEdit.business_name || '',
+        contact_person: vendorToEdit.contact_person || '',
+        phone: vendorToEdit.phone || '',
+        party_type: vendorToEdit.party_type || 'SUPPLIER',
+        gstin: vendorToEdit.gstin || '',
+        payment_terms: vendorToEdit.payment_terms || '',
+        opening_payable_balance: String(vendorToEdit.opening_payable_balance ?? '0'),
+      });
+    } else {
+      setVendorForm({
+        business_name: '', contact_person: '', phone: '', party_type: 'SUPPLIER',
+        gstin: '', payment_terms: '', opening_payable_balance: '0',
+      });
+    }
+    setVendorModalOpen(true);
+  };
+
+  const handleSaveVendor = async (e) => {
     e.preventDefault();
-    const res = await api.post('/vendors', vendorForm);
-    setVendorModalOpen(false);
-    setVendorForm({
-      business_name: '', contact_person: '', phone: '', party_type: 'SUPPLIER',
-      gstin: '', payment_terms: '', opening_payable_balance: '0',
-    });
-    await loadCore();
-    if (res.data?.id) setSelectedVendorId(res.data.id);
+    try {
+      let res;
+      if (editingVendor?.id) {
+        res = await api.put(`/vendors/${editingVendor.id}`, {
+          ...vendorForm,
+          opening_payable_balance: parseFloat(vendorForm.opening_payable_balance || 0) || 0,
+        });
+      } else {
+        res = await api.post('/vendors', {
+          ...vendorForm,
+          opening_payable_balance: parseFloat(vendorForm.opening_payable_balance || 0) || 0,
+        });
+      }
+      setVendorModalOpen(false);
+      setEditingVendor(null);
+      setVendorForm({
+        business_name: '', contact_person: '', phone: '', party_type: 'SUPPLIER',
+        gstin: '', payment_terms: '', opening_payable_balance: '0',
+      });
+      await loadCore();
+      if (res.data?.id) {
+        setSelectedVendorId(res.data.id);
+        await loadPartyLedger(res.data.id, ledgerDateFilter);
+      }
+    } catch (err) {
+      window.alert(err?.response?.data?.detail || 'Failed to save vendor.');
+    }
   };
 
   const toggleBillExpand = (billId) => {
@@ -246,7 +379,20 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
     }
   };
 
-  const openActionModal = (type, purchase = null) => {
+  const openActionModal = (type, purchase = null, existingEntry = null) => {
+    if (existingEntry) {
+      setActionForm({
+        date: existingEntry.date || new Date().toISOString().slice(0, 10),
+        amount: String(existingEntry.amount ?? ''),
+        payment_mode: existingEntry.payment_mode || 'UPI',
+        reference_number: existingEntry.reference_number || '',
+        reason: existingEntry.reason || 'DAMAGED',
+        purchase_id: existingEntry.purchase_id || '',
+        notes: existingEntry.notes || '',
+      });
+      setActionModal({ type, editId: existingEntry.id, ref: existingEntry.ref });
+      return;
+    }
     const defaultPurId = purchase?.id || selectedVendorBills[0]?.id || '';
     const defaultAmt = purchase
       ? Math.max(0, parseFloat(purchase.grand_total || 0) - parseFloat(purchase.paid_amount || 0))
@@ -271,8 +417,9 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
     if (!selectedVendorId || !actionModal || submittingAction) return;
     setSubmittingAction(true);
     try {
+      const isEdit = Boolean(actionModal.editId);
       if (actionModal.type === 'payment') {
-        await api.post('/vendor-accounting/payments', {
+        const payload = {
           vendor_id: selectedVendorId,
           purchase_id: actionForm.purchase_id || null,
           payment_date: actionForm.date,
@@ -281,17 +428,27 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
           reference_number: actionForm.reference_number || null,
           notes: actionForm.notes || null,
           auto_approve: isAdmin,
-        });
+        };
+        if (isEdit) {
+          await api.put(`/vendor-accounting/payments/${actionModal.editId}`, payload);
+        } else {
+          await api.post('/vendor-accounting/payments', payload);
+        }
       } else if (actionModal.type === 'contra') {
-        await api.post('/vendor-accounting/contra', {
+        const payload = {
           party_id: selectedVendorId,
           settlement_date: actionForm.date,
           amount: parseFloat(actionForm.amount),
           notes: actionForm.notes || 'Mutual Contra Offset',
           auto_approve: isAdmin,
-        });
+        };
+        if (isEdit) {
+          await api.put(`/vendor-accounting/contra/${actionModal.editId}`, payload);
+        } else {
+          await api.post('/vendor-accounting/contra', payload);
+        }
       } else if (actionModal.type === 'return') {
-        await api.post('/vendor-accounting/returns', {
+        const payload = {
           purchase_id: actionForm.purchase_id,
           vendor_id: selectedVendorId,
           return_date: actionForm.date,
@@ -299,16 +456,49 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
           amount: parseFloat(actionForm.amount),
           notes: actionForm.notes || null,
           auto_approve: isAdmin,
-        });
+        };
+        if (isEdit) {
+          await api.put(`/vendor-accounting/returns/${actionModal.editId}`, payload);
+        } else {
+          await api.post('/vendor-accounting/returns', payload);
+        }
       }
       setActionModal(null);
       await loadCore();
-      await loadPartyLedger(selectedVendorId);
+      await loadPartyLedger(selectedVendorId, ledgerDateFilter);
     } catch (err) {
       window.alert(err?.response?.data?.detail || 'Failed to save entry.');
     } finally {
       setSubmittingAction(false);
     }
+  };
+
+  const handleDownloadGstCsv = () => {
+    const rows = gstRegister?.rows || [];
+    if (rows.length === 0) return;
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = [
+      'Invoice Date', 'RAIS Bill No', 'Supplier Invoice No', 'Vendor Name', 'Vendor GSTIN',
+      'Subtotal (INR)', 'Discount (INR)', 'Taxable Value (INR)', 'CGST (INR)', 'SGST (INR)',
+      'Total ITC GST (INR)', 'Freight (INR)', 'Grand Total (INR)',
+    ];
+    const csvLines = [header.map(esc).join(',')];
+    rows.forEach((r) => {
+      csvLines.push([
+        r.invoice_date, r.purchase_number, r.supplier_invoice_no, r.vendor_name, r.vendor_gstin,
+        r.subtotal.toFixed(2), r.discount.toFixed(2), r.taxable_value.toFixed(2),
+        r.cgst.toFixed(2), r.sgst.toFixed(2), r.total_gst.toFixed(2), r.freight.toFixed(2), r.grand_total.toFixed(2),
+      ].map(esc).join(','));
+    });
+    const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `RAIS_GST_Purchase_Register_${gstMonth || 'export'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -326,7 +516,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => setVendorModalOpen(true)}
+            onClick={() => openVendorModal(null)}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-bold shadow-sm"
           >
             <Plus className="w-4 h-4" /> Add Vendor
@@ -386,6 +576,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
           { id: 'dossier', label: 'Party Dossier & Ledger' },
           { id: 'approvals', label: `Approvals Queue (${pendingApprovalsCount})` },
           { id: 'intelligence', label: 'Rate Matrix & Price Alerts' },
+          { id: 'gst', label: 'GST Register (CA)' },
         ].map((t) => (
           <button
             key={t.id}
@@ -415,7 +606,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                 className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
               />
             </div>
-            <div className="flex gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {[
                 { id: 'ALL', label: 'All' },
                 { id: 'BOTH', label: 'Dual-Role' },
@@ -424,7 +615,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                 <button
                   key={f.id}
                   onClick={() => setPartyFilter(f.id)}
-                  className={`flex-1 py-1 rounded-lg text-[11px] font-bold ${
+                  className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-bold ${
                     partyFilter === f.id
                       ? 'bg-slate-900 dark:bg-emerald-600 text-white'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -433,8 +624,19 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                   {f.label}
                 </button>
               ))}
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="py-1 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200"
+                title="Sort vendor list"
+              >
+                <option value="DUE_DESC">Sort: Highest Due</option>
+                <option value="OVERDUE">Sort: Overdue First</option>
+                <option value="NAME_ASC">Sort: A – Z</option>
+                <option value="REC_DESC">Sort: Receivable</option>
+              </select>
             </div>
-            <div className="space-y-1.5 max-h-[420px] overflow-y-auto">
+            <div className="space-y-1.5 max-h-[460px] overflow-y-auto pr-0.5">
               {filteredVendors.length === 0 && (
                 <div className="text-center py-6 text-xs text-slate-400">
                   {loading ? 'Loading vendors...' : 'No vendors yet. Click "+ Add Vendor" to onboard City Agencies, Jubilee, or Hyperpure.'}
@@ -442,6 +644,9 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
               )}
               {filteredVendors.map((v) => {
                 const active = v.id === selectedVendorId;
+                const payDue = Number(v.payable_by_rais || 0);
+                const recDue = Number(v.receivable_by_rais || 0);
+                const ovCount = Number(v.overdue_bills_count || 0);
                 return (
                   <button
                     key={v.id}
@@ -454,7 +659,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-sm truncate">{v.business_name}</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0 ${
                         v.party_type === 'BOTH'
                           ? 'bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300'
                           : 'bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300'
@@ -463,6 +668,29 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5">{v.contact_person} • {v.phone}</div>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 mt-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {payDue > 0.01 ? (
+                          <span className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300">
+                            Pay: {formatINR(payDue)}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] px-2 py-0.5 rounded-md font-semibold bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                            Settled
+                          </span>
+                        )}
+                        {recDue > 0.01 && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300">
+                            Rec: {formatINR(recDue)}
+                          </span>
+                        )}
+                      </div>
+                      {ovCount > 0 && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-md font-extrabold bg-rose-600 text-white">
+                          <Clock className="w-2.5 h-2.5" /> {ovCount} Overdue
+                        </span>
+                      )}
+                    </div>
                   </button>
                 );
               })}
@@ -491,6 +719,22 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openVendorModal(selectedVendor)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold"
+                      title="Edit Vendor Details, GSTIN or Terms"
+                    >
+                      <Pencil className="w-3.5 h-3.5" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadAndShareVendorAdvice({ vendor: selectedVendor, ledgerData })}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold"
+                      title="Download & Share Vendor Account Statement on WhatsApp"
+                    >
+                      <Share2 className="w-3.5 h-3.5" /> Statement
+                    </button>
                     <button onClick={() => { setEditingPurchase(null); setPurchaseModalOpen(true); }} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">
                       <Plus className="w-3.5 h-3.5" /> Bill
                     </button>
@@ -549,96 +793,201 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                 </div>
 
                 {dossierTab === 'ledger' && (
-                  <div className="space-y-2 max-h-[340px] overflow-y-auto">
-                    {(ledgerData?.entries || []).length === 0 && (
-                      <div className="text-center py-6 text-xs text-slate-400">No transactions recorded for this party yet.</div>
-                    )}
-                    {(ledgerData?.entries || []).map((e) => {
-                      const acctKind = e.type === 'VENDOR_PAYMENT' ? 'payments' : e.type === 'CONTRA' ? 'contra' : e.type === 'PURCHASE_RETURN' ? 'returns' : null;
-                      return (
-                        <div key={`${e.type}-${e.id}`} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div>
-                            <div className="font-bold flex items-center flex-wrap gap-1.5">
-                              <span>{e.ref}</span>
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 font-semibold">{e.type}</span>
-                              <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${STATUS_BADGE[e.status] || STATUS_BADGE.APPROVED}`}>{e.status}</span>
+                  <div className="space-y-2.5">
+                    {/* Date Filter Strip */}
+                    <div className="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 text-xs">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                      <input
+                        type="date"
+                        value={ledgerDateFilter.start_date}
+                        onChange={(e) => setLedgerDateFilter((p) => ({ ...p, start_date: e.target.value }))}
+                        className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px]"
+                        title="From Date"
+                      />
+                      <span className="text-slate-400 text-[11px]">to</span>
+                      <input
+                        type="date"
+                        value={ledgerDateFilter.end_date}
+                        onChange={(e) => setLedgerDateFilter((p) => ({ ...p, end_date: e.target.value }))}
+                        className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px]"
+                        title="To Date"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => loadPartyLedger(selectedVendorId, ledgerDateFilter)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-emerald-600 text-white text-[11px] font-bold"
+                      >
+                        Filter
+                      </button>
+                      {(ledgerDateFilter.start_date || ledgerDateFilter.end_date) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const clr = { start_date: '', end_date: '' };
+                            setLedgerDateFilter(clr);
+                            loadPartyLedger(selectedVendorId, clr);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-[11px] font-semibold"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-2 max-h-[340px] overflow-y-auto pr-0.5">
+                      {(ledgerData?.entries || []).length === 0 && (
+                        <div className="text-center py-6 text-xs text-slate-400">No transactions recorded for this period.</div>
+                      )}
+                      {(ledgerData?.entries || []).map((e) => {
+                        const acctKind = e.type === 'VENDOR_PAYMENT' ? 'payments' : e.type === 'CONTRA' ? 'contra' : e.type === 'PURCHASE_RETURN' ? 'returns' : null;
+                        const modalType = e.type === 'VENDOR_PAYMENT' ? 'payment' : e.type === 'CONTRA' ? 'contra' : e.type === 'PURCHASE_RETURN' ? 'return' : null;
+                        const canModify = acctKind && (isAdmin || e.status === 'SUBMITTED');
+                        return (
+                          <div key={`${e.type}-${e.id}`} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div>
+                              <div className="font-bold flex items-center flex-wrap gap-1.5">
+                                <span>{e.ref}</span>
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 font-semibold">{e.type}</span>
+                                <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${STATUS_BADGE[e.status] || STATUS_BADGE.APPROVED}`}>{e.status}</span>
+                              </div>
+                              <div className="text-[11px] text-slate-500">{e.date} {e.detail ? `• ${e.detail}` : ''}</div>
                             </div>
-                            <div className="text-[11px] text-slate-500">{e.date} {e.detail ? `• ${e.detail}` : ''}</div>
-                          </div>
-                          <div className="flex items-center gap-2.5 ml-auto">
-                            {acctKind && isAdmin && (
-                              <div className="flex items-center gap-1.5">
-                                {e.status === 'SUBMITTED' && (
+                            <div className="flex items-center gap-2 ml-auto">
+                              {acctKind && (
+                                <div className="flex items-center gap-1">
                                   <button
                                     type="button"
-                                    onClick={() => handleAccountingApprove(acctKind, e.id)}
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                                    onClick={() => downloadAndShareVendorAdvice({ vendor: selectedVendor, entry: e, ledgerData })}
+                                    className="p-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white transition"
+                                    title={`Share WhatsApp Advice for ${e.ref}`}
                                   >
-                                    ✓ Approve
+                                    <Share2 className="w-3.5 h-3.5" />
                                   </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleAccountingDelete(acctKind, e.id, e.ref)}
-                                  className="p-1.5 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300 hover:bg-rose-600 hover:text-white transition"
-                                  title={`Delete ${e.ref}`}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                  {canModify && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openActionModal(modalType, null, e)}
+                                      className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-amber-500 hover:text-white transition"
+                                      title={`Edit ${e.ref}`}
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {isAdmin && e.status === 'SUBMITTED' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAccountingApprove(acctKind, e.id)}
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                                    >
+                                      ✓ Approve
+                                    </button>
+                                  )}
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAccountingDelete(acctKind, e.id, e.ref)}
+                                      className="p-1.5 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300 hover:bg-rose-600 hover:text-white transition"
+                                      title={`Delete ${e.ref}`}
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                              <div className="text-right font-black min-w-[100px]">
+                                <div>{formatINR(e.amount)}</div>
+                                <div className="text-[10px] text-slate-500">
+                                  {e.direction}
+                                  {e.running_payable !== undefined && ` • Bal: ${formatINR(e.running_payable)}`}
+                                </div>
                               </div>
-                            )}
-                            <div className="text-right font-black">
-                              <div>{formatINR(e.amount)}</div>
-                              <div className="text-[10px] text-slate-500">{e.direction}</div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
                 {dossierTab === 'bills' && (
-                  <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-0.5">
-                    {selectedVendorBills.length === 0 && (
-                      <div className="text-center py-6 text-xs text-slate-400">No purchase bills for this vendor yet.</div>
-                    )}
-                    {selectedVendorBills.map((p) => {
-                      const isExpanded = Boolean(expandedBillIds[p.id]);
-                      const paidAmt = parseFloat(p.paid_amount || 0);
-                      const grandAmt = parseFloat(p.grand_total || 0);
-                      const payStatus = paidAmt >= grandAmt - 0.01 && grandAmt > 0 ? 'PAID' : (paidAmt > 0.01 ? 'PARTIAL' : 'UNPAID');
-                      const canEditOrDelete = p.status !== 'APPROVED' || isAdmin;
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setBillsUnpaidOnly(false)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${!billsUnpaidOnly ? 'bg-slate-900 dark:bg-emerald-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'}`}
+                        >
+                          All ({selectedVendorBills.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBillsUnpaidOnly(true)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${billsUnpaidOnly ? 'bg-rose-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'}`}
+                        >
+                          Unpaid / Overdue
+                        </button>
+                      </div>
+                    </div>
 
-                      return (
-                        <div key={p.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <div className="font-bold text-sm flex items-center flex-wrap gap-1.5">
-                                <span>{p.purchase_number}</span>
-                                {p.supplier_invoice_no && <span className="text-xs text-slate-500">({p.supplier_invoice_no})</span>}
-                                <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${STATUS_BADGE[p.status] || ''}`}>{p.status}</span>
-                                {p.stock_synced && (
-                                  <span className="inline-flex items-center gap-0.5 text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300">
-                                    <Boxes className="w-3 h-3" /> Stock Synced ✓
-                                  </span>
-                                )}
-                                {p.status === 'APPROVED' && (
-                                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                                    payStatus === 'PAID'
-                                      ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
-                                      : payStatus === 'PARTIAL'
-                                        ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
-                                        : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                                  }`}>
-                                    {payStatus}{payStatus === 'PARTIAL' ? ` (₹${paidAmt.toFixed(0)} paid)` : ''}
-                                  </span>
-                                )}
+                    <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-0.5">
+                      {visibleVendorBills.length === 0 && (
+                        <div className="text-center py-6 text-xs text-slate-400">
+                          {billsUnpaidOnly ? 'No unpaid bills for this vendor!' : 'No purchase bills for this vendor yet.'}
+                        </div>
+                      )}
+                      {visibleVendorBills.map((p) => {
+                        const isExpanded = Boolean(expandedBillIds[p.id]);
+                        const paidAmt = parseFloat(p.paid_amount || 0);
+                        const grandAmt = parseFloat(p.grand_total || 0);
+                        const payStatus = paidAmt >= grandAmt - 0.01 && grandAmt > 0 ? 'PAID' : (paidAmt > 0.01 ? 'PARTIAL' : 'UNPAID');
+                        const canEditOrDelete = p.status !== 'APPROVED' || isAdmin;
+                        const { dueDate, overdueDays } = p.status === 'APPROVED' && payStatus !== 'PAID'
+                          ? computeBillDueInfo(p, selectedVendor?.payment_terms)
+                          : { dueDate: '', overdueDays: 0 };
+
+                        return (
+                          <div key={p.id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <div className="font-bold text-sm flex items-center flex-wrap gap-1.5">
+                                  <span>{p.purchase_number}</span>
+                                  {p.supplier_invoice_no && <span className="text-xs text-slate-500">({p.supplier_invoice_no})</span>}
+                                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${STATUS_BADGE[p.status] || ''}`}>{p.status}</span>
+                                  {p.stock_synced ? (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300">
+                                      <Boxes className="w-3 h-3" /> Stock Synced ✓
+                                    </span>
+                                  ) : p.status === 'APPROVED' && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300">
+                                      <AlertTriangle className="w-3 h-3" /> Not Synced
+                                    </span>
+                                  )}
+                                  {p.status === 'APPROVED' && (
+                                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                                      payStatus === 'PAID'
+                                        ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                                        : payStatus === 'PARTIAL'
+                                          ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                          : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                    }`}>
+                                      {payStatus}{payStatus === 'PARTIAL' ? ` (₹${paidAmt.toFixed(0)} paid)` : ''}
+                                    </span>
+                                  )}
+                                  {overdueDays > 0 ? (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] px-2 py-0.5 rounded-full font-extrabold bg-rose-600 text-white">
+                                      <Clock className="w-3 h-3" /> OVERDUE {overdueDays}d
+                                    </span>
+                                  ) : dueDate && (
+                                    <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300">
+                                      Due {dueDate}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-slate-500">{p.invoice_date} • {p.entry_mode} • {p.items?.length || 0} item(s)</div>
                               </div>
-                              <div className="text-[11px] text-slate-500">{p.invoice_date} • {p.entry_mode} • {p.items?.length || 0} item(s)</div>
+                              <div className="text-right font-black text-base">{formatINR(p.grand_total)}</div>
                             </div>
-                            <div className="text-right font-black text-base">{formatINR(p.grand_total)}</div>
-                          </div>
 
                           {/* Expandable Items Breakdown Table */}
                           {isExpanded && Array.isArray(p.items) && p.items.length > 0 && (
@@ -751,6 +1100,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                         </div>
                       );
                     })}
+                    </div>
                   </div>
                 )}
               </>
@@ -985,17 +1335,43 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
             {priceOverview.length === 0 && <div className="text-xs text-slate-400">Approve purchases mapped to RAIS SKUs to build rate comparisons.</div>}
             <div className="space-y-2">
               {priceOverview.map((o) => (
-                <div key={o.product_id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-                  <div>
-                    <div className="font-bold">{o.product_name}</div>
-                    <div className="text-[11px] text-slate-500">Latest: {o.latest_vendor} ({o.effective_date}) • {o.vendor_count} supplier(s)</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-black">Cost {formatINR(o.latest_rate)} • Sell {formatINR(o.selling_price)}</div>
-                    <div className={`text-[11px] font-bold ${o.margin >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                      Margin {formatINR(o.margin)} (Min {formatINR(o.min_rate)})
+                <div key={o.product_id} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-bold flex items-center flex-wrap gap-1.5">
+                        <span>{o.product_name}</span>
+                        {o.potential_savings > 0.01 && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full font-extrabold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300">
+                            Save {formatINR(o.potential_savings)}/unit
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500">Latest: {o.latest_vendor} ({o.effective_date}) • {o.vendor_count} supplier(s)</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-black">Cost {formatINR(o.latest_rate)} • Sell {formatINR(o.selling_price)}</div>
+                      <div className={`text-[11px] font-bold ${o.margin >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        Margin {formatINR(o.margin)} (Min {formatINR(o.min_rate)})
+                      </div>
                     </div>
                   </div>
+                  {Array.isArray(o.supplier_comparison) && o.supplier_comparison.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-200 dark:border-slate-700/60">
+                      {o.supplier_comparison.map((sc, idx) => (
+                        <span
+                          key={sc.vendor_id || idx}
+                          className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md font-bold ${
+                            idx === 0
+                              ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700'
+                              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {idx === 0 && '★ Cheapest: '}
+                          {sc.vendor_name} — {formatINR(sc.latest_rate)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -1014,6 +1390,116 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: MONTHLY GST PURCHASE REGISTER (CA EXPORT) */}
+      {mainTab === 'gst' && (
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-black flex items-center gap-2">
+                <FileText className="w-4 h-4 text-emerald-600" /> Monthly GST Purchase Register (Input Tax Credit for CA)
+              </h3>
+              <p className="text-[11px] text-slate-500">Approved vendor bills with Taxable Value, CGST/SGST split & Supplier GSTIN</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="month"
+                value={gstMonth}
+                onChange={(e) => setGstMonth(e.target.value)}
+                className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold"
+              />
+              <button
+                type="button"
+                onClick={() => loadGstRegister(gstMonth)}
+                className="px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-800 text-xs font-bold"
+              >
+                {gstLoading ? 'Loading...' : 'Refresh'}
+              </button>
+              <button
+                type="button"
+                disabled={!gstRegister?.rows?.length}
+                onClick={handleDownloadGstCsv}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold"
+              >
+                <Download className="w-3.5 h-3.5" /> Download CA CSV
+              </button>
+            </div>
+          </div>
+
+          {gstRegister?.summary && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <div className="text-[10px] font-bold uppercase text-slate-500">Approved Bills</div>
+                <div className="text-base font-black">{gstRegister.summary.total_bills}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <div className="text-[10px] font-bold uppercase text-slate-500">Taxable Value</div>
+                <div className="text-base font-black">{formatINR(gstRegister.summary.total_taxable)}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900">
+                <div className="text-[10px] font-bold uppercase text-sky-700 dark:text-sky-300">CGST Input</div>
+                <div className="text-base font-black text-sky-700 dark:text-sky-300">{formatINR(gstRegister.summary.total_cgst)}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900">
+                <div className="text-[10px] font-bold uppercase text-sky-700 dark:text-sky-300">SGST Input</div>
+                <div className="text-base font-black text-sky-700 dark:text-sky-300">{formatINR(gstRegister.summary.total_sgst)}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900">
+                <div className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">Total ITC Claimable</div>
+                <div className="text-base font-black text-emerald-700 dark:text-emerald-300">{formatINR(gstRegister.summary.total_itc)}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-900 text-white border border-slate-700">
+                <div className="text-[10px] font-bold uppercase text-slate-300">Total Invoice Val</div>
+                <div className="text-base font-black">{formatINR(gstRegister.summary.total_invoice_value)}</div>
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-100 dark:bg-slate-800 text-slate-500 font-bold uppercase text-[10px]">
+                <tr>
+                  <th className="py-2 px-3">Date</th>
+                  <th className="py-2 px-3">Bill / Inv #</th>
+                  <th className="py-2 px-3">Vendor & GSTIN</th>
+                  <th className="py-2 px-3 text-right">Taxable</th>
+                  <th className="py-2 px-3 text-right">CGST</th>
+                  <th className="py-2 px-3 text-right">SGST</th>
+                  <th className="py-2 px-3 text-right">Total ITC</th>
+                  <th className="py-2 px-3 text-right">Grand Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {(gstRegister?.rows || []).length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-slate-400">
+                      {gstLoading ? 'Loading GST register...' : `No approved purchase bills found for ${gstMonth}.`}
+                    </td>
+                  </tr>
+                )}
+                {(gstRegister?.rows || []).map((r) => (
+                  <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td className="py-2 px-3 font-mono">{r.invoice_date}</td>
+                    <td className="py-2 px-3">
+                      <div className="font-bold">{r.purchase_number}</div>
+                      {r.supplier_invoice_no && <div className="text-[10px] text-slate-500">Inv: {r.supplier_invoice_no}</div>}
+                    </td>
+                    <td className="py-2 px-3">
+                      <div className="font-bold">{r.vendor_name}</div>
+                      <div className="text-[10px] font-mono text-slate-500">{r.vendor_gstin || 'No GSTIN'}</div>
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono">{formatINR(r.taxable_value)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-sky-600 dark:text-sky-400">{formatINR(r.cgst)}</td>
+                    <td className="py-2 px-3 text-right font-mono text-sky-600 dark:text-sky-400">{formatINR(r.sgst)}</td>
+                    <td className="py-2 px-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">{formatINR(r.total_gst)}</td>
+                    <td className="py-2 px-3 text-right font-mono font-black">{formatINR(r.grand_total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
@@ -1071,13 +1557,15 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
         </div>
       )}
 
-      {/* Add Vendor Modal */}
+      {/* Add / Edit Vendor Modal */}
       {vendorModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3">
-          <form onSubmit={handleCreateVendor} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 w-full max-w-md space-y-3 shadow-2xl">
+          <form onSubmit={handleSaveVendor} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 w-full max-w-md space-y-3 shadow-2xl">
             <div className="flex justify-between items-center">
-              <h3 className="font-black text-base">Onboard Vendor / Dual-Role Party</h3>
-              <button type="button" onClick={() => setVendorModalOpen(false)}><X className="w-5 h-5" /></button>
+              <h3 className="font-black text-base">
+                {editingVendor ? `Edit Vendor (${editingVendor.customer_code})` : 'Onboard Vendor / Dual-Role Party'}
+              </h3>
+              <button type="button" onClick={() => { setVendorModalOpen(false); setEditingVendor(null); }}><X className="w-5 h-5" /></button>
             </div>
             <input required placeholder="Business Name (e.g. City Agencies, Jubilee)" value={vendorForm.business_name} onChange={(e) => setVendorForm({ ...vendorForm, business_name: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
             <div className="grid grid-cols-2 gap-2">
@@ -1090,21 +1578,26 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
             </select>
             <div className="grid grid-cols-2 gap-2">
               <input placeholder="GSTIN (Optional)" value={vendorForm.gstin} onChange={(e) => setVendorForm({ ...vendorForm, gstin: e.target.value })} className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
-              <input placeholder="Payment Terms" value={vendorForm.payment_terms} onChange={(e) => setVendorForm({ ...vendorForm, payment_terms: e.target.value })} className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
+              <input placeholder="Payment Terms (e.g. 7 Days)" value={vendorForm.payment_terms} onChange={(e) => setVendorForm({ ...vendorForm, payment_terms: e.target.value })} className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
             </div>
-            <input type="number" step="0.01" placeholder="Opening Payable Balance (₹)" value={vendorForm.opening_payable_balance} onChange={(e) => setVendorForm({ ...vendorForm, opening_payable_balance: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm">Save Vendor</button>
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 mb-1">Opening Payable Balance (₹)</label>
+              <input type="number" step="0.01" placeholder="Opening Payable Balance (₹)" value={vendorForm.opening_payable_balance} onChange={(e) => setVendorForm({ ...vendorForm, opening_payable_balance: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
+            </div>
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm">
+              {editingVendor ? 'Update Vendor' : 'Save Vendor'}
+            </button>
           </form>
         </div>
       )}
 
-      {/* Record Payment / Contra / Return Modal */}
+      {/* Record / Edit Payment / Contra / Return Modal */}
       {actionModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3">
           <form onSubmit={handleSubmitAction} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 w-full max-w-md space-y-3 shadow-2xl">
             <div className="flex justify-between items-center">
               <h3 className="font-black text-base capitalize">
-                {actionModal.type === 'payment' ? 'Record Vendor Payment' : actionModal.type === 'contra' ? 'Contra Mutual Offset' : 'Record Purchase Return'}
+                {actionModal.editId ? `Edit ${actionModal.ref || ''}` : (actionModal.type === 'payment' ? 'Record Vendor Payment' : actionModal.type === 'contra' ? 'Contra Mutual Offset' : 'Record Purchase Return')}
               </h3>
               <button type="button" onClick={() => setActionModal(null)}><X className="w-5 h-5" /></button>
             </div>

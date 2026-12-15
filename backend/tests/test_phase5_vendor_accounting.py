@@ -130,5 +130,33 @@ def test_dual_role_contra_partial_full_and_return(db):
         assert del_vp.status_code == 200
         pos5 = adm.get(f"/api/vendor-accounting/party/{party.id}/position").json()
         assert pos5["payable_by_rais"] == 5000.0
+
+        # Edit existing approved vendor payment (PUT) updates payable cleanly
+        edit_vp = adm.put(
+            f"/api/vendor-accounting/payments/{vp['id']}",
+            json={"amount": "2000.00", "payment_mode": "BANK", "reference_number": "UTR-EDIT-99"},
+        )
+        assert edit_vp.status_code == 200, edit_vp.text
+        pos6 = adm.get(f"/api/vendor-accounting/party/{party.id}/position").json()
+        assert pos6["payable_by_rais"] == 4500.0
+
+        # Ledger includes chronological running_payable and supports date filtering
+        ledger_full = adm.get(f"/api/vendor-accounting/party/{party.id}/ledger").json()
+        assert ledger_full["entries"][0].get("running_payable") is not None
+        assert ledger_full["entries"][0]["running_payable"] == 4500.0
+        ledger_filtered = adm.get(f"/api/vendor-accounting/party/{party.id}/ledger?start_date=2026-12-14&end_date=2026-12-14").json()
+        assert all(e["date"] == "2026-12-14" for e in ledger_filtered["entries"])
+
+        # Vendor list enriches live balances and overdue counts
+        v_list = adm.get("/api/vendors?party_type=SUPPLIER").json()
+        ca_row = next((x for x in v_list if x["id"] == party.id), None)
+        assert ca_row is not None
+        assert float(ca_row["payable_by_rais"]) == 4500.0
+        assert "overdue_bills_count" in ca_row
+
+        # GST purchase register summarizes approved bills for CA export
+        gst_reg = adm.get("/api/vendor-accounting/gst-register?month=2026-12").json()
+        assert gst_reg["summary"]["total_bills"] >= 1
+        assert gst_reg["summary"]["total_taxable"] >= 10000.0
     finally:
         app.dependency_overrides.clear()

@@ -395,7 +395,20 @@ export const PurchaseBuilderModal = ({
   const [vendorId, setVendorId] = useState(initialVendorId || '');
   const [supplierInvoiceNo, setSupplierInvoiceNo] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
-  const [receiptDate, setReceiptDate] = useState(new Date().toISOString().slice(0, 10));
+  const [receiptDate, setReceiptDate] = useState('');
+  const [dueTouched, setDueTouched] = useState(false);
+
+  const computeDefaultDueDate = (invDate, paymentTerms) => {
+    if (!invDate || !paymentTerms) return '';
+    const m = String(paymentTerms).match(/(\d+)\s*(?:day|days|d\b)/i);
+    if (!m) return '';
+    const days = parseInt(m[1], 10);
+    if (!Number.isFinite(days) || days <= 0) return '';
+    const d = new Date(`${invDate}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) return '';
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
   const [freightCharges, setFreightCharges] = useState('0');
   const [roundOff, setRoundOff] = useState('0');
   const [rateInclGst, setRateInclGst] = useState(false);
@@ -423,13 +436,16 @@ export const PurchaseBuilderModal = ({
 
   useEffect(() => {
     if (isOpen) {
+      setDueTouched(false);
       if (purchaseToEdit) {
         setEntryMode(purchaseToEdit.entry_mode || 'STRUCTURED');
         setShowUploader(false);
         setVendorId(purchaseToEdit.vendor_id || initialVendorId || vendors[0]?.id || '');
         setSupplierInvoiceNo(purchaseToEdit.supplier_invoice_no || '');
-        setInvoiceDate(String(purchaseToEdit.invoice_date || '').slice(0, 10) || new Date().toISOString().slice(0, 10));
-        setReceiptDate(String(purchaseToEdit.receipt_date || '').slice(0, 10) || new Date().toISOString().slice(0, 10));
+        const invStr = String(purchaseToEdit.invoice_date || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
+        const recStr = String(purchaseToEdit.receipt_date || '').slice(0, 10);
+        setInvoiceDate(invStr);
+        setReceiptDate(recStr && recStr > invStr ? recStr : '');
         setFreightCharges(String(purchaseToEdit.freight_charges ?? '0'));
         setRoundOff(String(purchaseToEdit.round_off ?? '0'));
         setRateInclGst(false);
@@ -476,10 +492,13 @@ export const PurchaseBuilderModal = ({
       } else {
         setEntryMode('STRUCTURED');
         setShowUploader(false);
-        setVendorId(initialVendorId || vendors[0]?.id || '');
+        const initVId = initialVendorId || vendors[0]?.id || '';
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const initVendor = vendors.find((v) => v.id === initVId);
+        setVendorId(initVId);
         setSupplierInvoiceNo('');
-        setInvoiceDate(new Date().toISOString().slice(0, 10));
-        setReceiptDate(new Date().toISOString().slice(0, 10));
+        setInvoiceDate(todayStr);
+        setReceiptDate(computeDefaultDueDate(todayStr, initVendor?.payment_terms));
         setFreightCharges('0');
         setRoundOff('0');
         setRateInclGst(false);
@@ -1018,12 +1037,19 @@ export const PurchaseBuilderModal = ({
 
           {/* Invoice Details Surface Card */}
           <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Vendor / Supplier *</label>
                 <select
                   value={vendorId}
-                  onChange={(e) => setVendorId(e.target.value)}
+                  onChange={(e) => {
+                    const nextVId = e.target.value;
+                    setVendorId(nextVId);
+                    if (!isEditMode && !dueTouched) {
+                      const vObj = vendors.find((v) => v.id === nextVId);
+                      setReceiptDate(computeDefaultDueDate(invoiceDate, vObj?.payment_terms));
+                    }
+                  }}
                   className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
                 >
                   <option value="">Select vendor...</option>
@@ -1050,7 +1076,26 @@ export const PurchaseBuilderModal = ({
                 <input
                   type="date"
                   value={invoiceDate}
-                  onChange={(e) => setInvoiceDate(e.target.value)}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setInvoiceDate(nextDate);
+                    if (!isEditMode && !dueTouched) {
+                      const vObj = vendors.find((v) => v.id === vendorId);
+                      setReceiptDate(computeDefaultDueDate(nextDate, vObj?.payment_terms));
+                    }
+                  }}
+                  className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">Due Date (Opt)</label>
+                <input
+                  type="date"
+                  value={receiptDate}
+                  onChange={(e) => {
+                    setDueTouched(true);
+                    setReceiptDate(e.target.value);
+                  }}
                   className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
                 />
               </div>

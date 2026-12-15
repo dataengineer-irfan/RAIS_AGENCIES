@@ -1,14 +1,20 @@
+import re
 import uuid
+from datetime import date, timedelta
+from decimal import Decimal
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 
 from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.models.customer import Customer
+from app.models.invoice import Invoice
+from app.models.purchase import Purchase
 from app.models.product_alias import ProductAlias
 from app.models.user import User
+from app.models.vendor_accounting import VendorPayment, ContraSettlement, PurchaseReturn
 from app.schemas.vendor import (
     VendorCreate,
     VendorUpdate,
@@ -18,6 +24,117 @@ from app.schemas.vendor import (
 )
 
 router = APIRouter()
+
+
+def _parse_credit_days(payment_terms: Optional[str]) -> int:
+    if not payment_terms:
+        return 0
+    m = re.search(r"(\d+)\s*(?:day|days|d)\b", str(payment_terms), re.IGNORECASE)
+    if m:
+        try:
+            return max(0, int(m.group(1)))
+        except ValueError:
+            return 0
+    return 0
+
+
+def _enrich_vendor_positions(db: Session, vendors: List[Customer]) -> List[VendorResponse]:
+    if not vendors:
+        return []
+    v_ids = [v.id for v in vendors]
+
+    pur_rows = (
+        db.query(Purchase.vendor_id, func.coalesce(func.sum(Purchase.grand_total), 0))
+        .filter(Purchase.vendor_id.in_(v_ids), Purchase.status == "APPROVED")
+        .group_by(Purchase.vendor_id)
+        .all()
+    )
+    pur_map = {vid: Decimal(str(amt or 0)) for vid, amt in pur_rows}
+
+    pay_rows = (
+        db.query(VendorPayment.vendor_id, func.coalesce(func.sum(VendorPayment.amount), 0))
+        .filter(VendorPayment.vendor_id.in_(v_ids), VendorPayment.status == "APPROVED")
+        .group_by(VendorPayment.vendor_id)
+        .all()
+    )
+    pay_map = {vid: Decimal(str(amt or 0)) for vid, amt in pay_rows}
+
+    ret_rows = (
+        db.query(PurchaseReturn.vendor_id, func.coalesce(func.sum(PurchaseReturn.amount), 0))
+        .filter(PurchaseReturn.vendor_id.in_(v_ids), PurchaseReturn.status == "APPROVED")
+        .group_by(PurchaseReturn.vendor_id)
+        .all()
+    )
+    ret_map = {vid: Decimal(str(amt or 0)) for vid, amt in ret_rows}
+
+    con_rows = (
+        db.query(ContraSettlement.party_id, func.coalesce(func.sum(ContraSettlement.amount), 0))
+        .filter(ContraSettlement.party_id.in_(v_ids), ContraSettlement.status == "APPROVED")
+        .group_by(ContraSettlement.party_id)
+        .all()
+    )
+    con_map = {vid: Decimal(str(amt or 0)) for vid, amt in con_rows}
+
+    sale_rows = (
+        db.query(Invoice.customer_id, func.coalesce(func.sum(Invoice.outstanding_amount), 0))
+        .filter(Invoice.customer_id.in_(v_ids), Invoice.status != "CANCELLED")
+        .group_by(Invoice.customer_id)
+        .all()
+    )
+    sale_map = {vid: Decimal(str(amt or 0)) for vid, amt in sale_rows}
+
+    # Check overdue bills cleanly in 1 query (no N+1)
+    paid_by_bill_rows = (
+        db.query(VendorPayment.purchase_id, func.coalesce(func.sum(VendorPayment.amount), 0))
+        .filter(
+            VendorPayment.vendor_id.in_(v_ids),
+            VendorPayment.purchase_id.isnot(None),
+            VendorPayment.status == "APPROVED",
+        )
+        .group_by(VendorPayment.purchase_id)
+        .all()
+    )
+    paid_by_bill = {pid: Decimal(str(amt or 0)) for pid, amt in paid_by_bill_rows}
+
+    approved_bills = (
+        db.query(Purchase.id, Purchase.vendor_id, Purchase.invoice_date, Purchase.receipt_date, Purchase.grand_total)
+        .filter(Purchase.vendor_id.in_(v_ids), Purchase.status == "APPROVED")
+        .all()
+    )
+    credit_days_map = {v.id: _parse_credit_days(v.payment_terms) for v in vendors}
+    today = date.today()
+    overdue_cnt = {}
+    overdue_amt = {}
+    for b_id, b_vid, b_inv_dt, b_rec_dt, b_total in approved_bills:
+        total_d = Decimal(str(b_total or 0))
+        paid_d = paid_by_bill.get(b_id, Decimal("0.00"))
+        unpaid = max(Decimal("0.00"), total_d - paid_d)
+        if unpaid <= Decimal("0.01"):
+            continue
+        due_dt = None
+        if b_rec_dt and b_inv_dt and b_rec_dt > b_inv_dt:
+            due_dt = b_rec_dt
+        elif credit_days_map.get(b_vid, 0) > 0 and b_inv_dt:
+            due_dt = b_inv_dt + timedelta(days=credit_days_map[b_vid])
+        if due_dt and due_dt < today:
+            overdue_cnt[b_vid] = overdue_cnt.get(b_vid, 0) + 1
+            overdue_amt[b_vid] = overdue_amt.get(b_vid, Decimal("0.00")) + unpaid
+
+    out = []
+    for v in vendors:
+        vid = v.id
+        opening_pay = Decimal(str(v.opening_payable_balance or 0))
+        payable = opening_pay + pur_map.get(vid, Decimal("0")) - pay_map.get(vid, Decimal("0")) - ret_map.get(vid, Decimal("0")) - con_map.get(vid, Decimal("0"))
+        receivable = max(Decimal("0.00"), sale_map.get(vid, Decimal("0")) - con_map.get(vid, Decimal("0")))
+        net_pos = receivable - payable
+        res = VendorResponse.model_validate(v, from_attributes=True)
+        res.payable_by_rais = payable.quantize(Decimal("0.01"))
+        res.receivable_by_rais = receivable.quantize(Decimal("0.01"))
+        res.net_position = net_pos.quantize(Decimal("0.01"))
+        res.overdue_bills_count = overdue_cnt.get(vid, 0)
+        res.overdue_amount = min(max(Decimal("0.00"), res.payable_by_rais), overdue_amt.get(vid, Decimal("0.00"))).quantize(Decimal("0.01"))
+        out.append(res)
+    return out
 
 
 @router.get("", response_model=List[VendorResponse])
@@ -47,7 +164,8 @@ def list_vendors(
                 Customer.phone.ilike(like),
             )
         )
-    return q.order_by(Customer.business_name.asc()).offset(skip).limit(limit).all()
+    vendors = q.order_by(Customer.business_name.asc()).offset(skip).limit(limit).all()
+    return _enrich_vendor_positions(db, vendors)
 
 
 @router.post("", response_model=VendorResponse)
@@ -77,7 +195,7 @@ def create_vendor(
     db.add(vendor)
     db.commit()
     db.refresh(vendor)
-    return vendor
+    return _enrich_vendor_positions(db, [vendor])[0]
 
 
 @router.put("/{vendor_id}", response_model=VendorResponse)
@@ -94,7 +212,7 @@ def update_vendor(
         setattr(vendor, field, value)
     db.commit()
     db.refresh(vendor)
-    return vendor
+    return _enrich_vendor_positions(db, [vendor])[0]
 
 
 @router.get("/aliases", response_model=List[ProductAliasResponse])
