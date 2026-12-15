@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X, Upload, FileText, Zap, Plus, Trash2, AlertTriangle, CheckCircle2,
-  Camera, Loader2, Search, Sparkles, ChevronDown, Package, TrendingUp
+  Camera, Loader2, Search, Sparkles, ChevronDown, Package, TrendingUp, PackagePlus
 } from 'lucide-react';
-import api, { clearApiCache } from '../services/api';
+import api, { catalogueApi, clearApiCache } from '../services/api';
 import { emitDataUpdated } from '../utils/eventBus';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
@@ -36,6 +37,21 @@ const KG_WEIGHT_PRESETS = [
   { label: '5 kg', val: '5' },
 ];
 
+const PACK_UNIT_PRESETS = ['1 PACKET', '250G PACKET', '500G PACKET', '1 KG PACKET', '2.5 KG PACKET', '100 NOS'];
+
+const suggestSkuCode = (name) => {
+  const words = String(name || 'ITEM')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const p1 = (words[0] || 'ITM').slice(0, 3);
+  const p2 = (words[1] || 'GEN').slice(0, 3);
+  const num = String(Math.floor(100 + Math.random() * 899));
+  return `RAIS-${p1}${p2 ? '-' + p2 : ''}-${num}`;
+};
+
 const scoreProductMatch = (query, product) => {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return 0;
@@ -55,25 +71,63 @@ const scoreProductMatch = (query, product) => {
   return Math.round((hits / tokens.length) * 200) + hits * 10;
 };
 
-const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
+const SkuSearchPicker = ({ value, products, rawDescription, onSelect, onRequestCreateSku }) => {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const wrapRef = useRef(null);
+  const [menuPos, setMenuPos] = useState(null);
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
 
   const selectedProduct = useMemo(
     () => products.find((p) => String(p.id) === String(value)) || null,
     [products, value]
   );
 
+  const updateMenuPosition = () => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const menuMaxH = 310;
+    const openUp = spaceBelow < 240 && rect.top > spaceBelow;
+    const width = Math.min(window.innerWidth - 24, Math.max(rect.width, 360));
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+    setMenuPos({
+      left,
+      width,
+      top: openUp ? undefined : rect.bottom + 4,
+      bottom: openUp ? window.innerHeight - rect.top + 4 : undefined,
+      maxHeight: Math.min(menuMaxH, Math.max(180, (openUp ? rect.top : spaceBelow) - 16)),
+    });
+  };
+
   useEffect(() => {
     if (!open) return;
+    updateMenuPosition();
     const handleOutside = (e) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) {
+      if (
+        triggerRef.current &&
+        !triggerRef.current.contains(e.target) &&
+        menuRef.current &&
+        !menuRef.current.contains(e.target)
+      ) {
         setOpen(false);
       }
     };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    const handleScrollOrResize = () => updateMenuPosition();
+
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    window.addEventListener('scroll', handleScrollOrResize, true);
+    window.addEventListener('resize', handleScrollOrResize);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+      window.removeEventListener('resize', handleScrollOrResize);
+    };
   }, [open]);
 
   const filteredProducts = useMemo(() => {
@@ -84,16 +138,16 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
         return [...products]
           .map((p) => ({ p, s: scoreProductMatch(hint, p) }))
           .sort((a, b) => b.s - a.s)
-          .slice(0, 25)
+          .slice(0, 30)
           .map((x) => x.p);
       }
-      return products.slice(0, 25);
+      return products.slice(0, 30);
     }
     return products
       .map((p) => ({ p, s: scoreProductMatch(q, p) }))
       .filter((x) => x.s > 0)
       .sort((a, b) => b.s - a.s)
-      .slice(0, 25)
+      .slice(0, 30)
       .map((x) => x.p);
   }, [products, search, rawDescription]);
 
@@ -114,7 +168,7 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
   }, [selectedProduct, rawDescription, products]);
 
   return (
-    <div ref={wrapRef} className="relative">
+    <div ref={triggerRef} className="relative">
       <div className="flex items-center gap-1.5">
         <button
           type="button"
@@ -138,7 +192,7 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
           </span>
           <ChevronDown className="w-3.5 h-3.5 shrink-0 text-slate-400" />
         </button>
-        {selectedProduct && (
+        {selectedProduct ? (
           <button
             type="button"
             onClick={() => onSelect('')}
@@ -146,6 +200,16 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
             className="h-9 w-9 flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-100 dark:hover:bg-rose-950 text-slate-400 hover:text-rose-600 border border-slate-200 dark:border-slate-700 shrink-0 transition"
           >
             <X className="w-3.5 h-3.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onRequestCreateSku(rawDescription || '')}
+            title="Create a brand new SKU in RAIS catalogue"
+            className="h-9 px-2.5 inline-flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 text-[11px] font-bold whitespace-nowrap shrink-0 transition"
+          >
+            <PackagePlus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">New SKU</span>
           </button>
         )}
       </div>
@@ -161,19 +225,34 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
         </button>
       )}
 
-      {open && (
-        <div className="absolute left-0 right-0 z-40 mt-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden">
-          <div className="p-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
+      {open && menuPos && createPortal(
+        <div
+          ref={menuRef}
+          style={{
+            position: 'fixed',
+            left: `${menuPos.left}px`,
+            width: `${menuPos.width}px`,
+            top: menuPos.top !== undefined ? `${menuPos.top}px` : undefined,
+            bottom: menuPos.bottom !== undefined ? `${menuPos.bottom}px` : undefined,
+            zIndex: 90,
+          }}
+          className="rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col"
+        >
+          <div className="p-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70">
             <input
               type="text"
               autoFocus
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Type product name or SKU (e.g. fries, pizza, cheese)..."
-              className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              placeholder="Type product name or SKU (e.g. fries, pizza, butter)..."
+              className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
-          <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+
+          <div
+            style={{ maxHeight: `${Math.max(140, menuPos.maxHeight - 86)}px` }}
+            className="overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800"
+          >
             <button
               type="button"
               onClick={() => {
@@ -184,8 +263,11 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
             >
               -- Raw Item (Do not sync stock) --
             </button>
+
             {filteredProducts.length === 0 ? (
-              <div className="px-3 py-3 text-xs text-slate-400 text-center">No matching SKUs found</div>
+              <div className="px-3 py-4 text-xs text-slate-500 text-center">
+                No matching SKUs found for "{search}"
+              </div>
             ) : (
               filteredProducts.map((p) => {
                 const isSel = String(p.id) === String(value);
@@ -220,7 +302,25 @@ const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
               })
             )}
           </div>
-        </div>
+
+          {/* Always-visible Create New SKU Footer inside Portal Menu */}
+          <div className="p-2 border-t border-slate-200 dark:border-slate-800 bg-emerald-50/70 dark:bg-emerald-950/30">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onRequestCreateSku(search.trim() || rawDescription || '');
+              }}
+              className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs transition"
+            >
+              <PackagePlus className="w-3.5 h-3.5" />
+              <span>
+                {search.trim() ? `+ Create New SKU "${search.trim()}"` : '+ Create New RAIS SKU'}
+              </span>
+            </button>
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   );
@@ -284,6 +384,12 @@ export const PurchaseBuilderModal = ({
   useBodyScrollLock(isOpen);
 
   const isEditMode = Boolean(purchaseToEdit?.id);
+  const [localProducts, setLocalProducts] = useState(products);
+  const [categories, setCategories] = useState([]);
+  const [quickSkuModal, setQuickSkuModal] = useState(null); // { rowIndex, name, sku, category_id, brand, packaging_unit, purchase_cost, base_price, tax_rate }
+  const [quickSkuSaving, setQuickSkuSaving] = useState(false);
+  const [quickSkuError, setQuickSkuError] = useState('');
+
   const [entryMode, setEntryMode] = useState('STRUCTURED');
   const [showUploader, setShowUploader] = useState(false);
   const [vendorId, setVendorId] = useState(initialVendorId || '');
@@ -310,6 +416,10 @@ export const PurchaseBuilderModal = ({
   const [priceCache, setPriceCache] = useState({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    setLocalProducts(products);
+  }, [products]);
 
   useEffect(() => {
     if (isOpen) {
@@ -386,6 +496,7 @@ export const PurchaseBuilderModal = ({
         setUpdateCost(true);
         setRememberAliases(true);
       }
+      setQuickSkuModal(null);
       setParseBanner('');
       setError('');
     }
@@ -398,6 +509,101 @@ export const PurchaseBuilderModal = ({
       setPriceCache((prev) => ({ ...prev, [productId]: res.data }));
     } catch (_) {
       // ignore non-fatal intel lookup
+    }
+  };
+
+  const openQuickCreateSku = async (rowIndex, seedText = '') => {
+    setQuickSkuError('');
+    const r = rows[rowIndex] || {};
+    const nameGuess = (seedText || r.raw_description || '').trim();
+    const rateNum = Math.max(0, parseFloat(r.unit_price || 0) || 0);
+    const uiUnit = String(r.unit || 'PACKET').toUpperCase();
+    const div = Math.max(0.01, parseFloat(r.pack_divisor || 1) || 1);
+    const estCost = uiUnit === 'HALF_KG' ? rateNum * 2 : uiUnit === 'KG' ? rateNum * div : rateNum;
+    const vendorObj = vendors.find((v) => String(v.id) === String(vendorId));
+
+    // Derive categories from already loaded products immediately (zero DB egress), or fetch once if empty
+    let catList = categories;
+    if (catList.length === 0) {
+      const seen = new Map();
+      localProducts.forEach((p) => {
+        if (p.category_id && !seen.has(p.category_id)) {
+          seen.set(p.category_id, { id: p.category_id, name: p.category_name || 'Frozen / Packaging' });
+        }
+      });
+      catList = Array.from(seen.values());
+      if (catList.length === 0) {
+        try {
+          const fetched = await catalogueApi.listCategories(true);
+          if (Array.isArray(fetched)) catList = fetched;
+        } catch (_) {}
+      }
+      setCategories(catList);
+    }
+
+    const guessedUnit = uiUnit === 'HALF_KG'
+      ? '500G PACKET'
+      : uiUnit === 'KG'
+        ? (div === 2.5 ? '2.5 KG PACKET' : div === 0.5 ? '500G PACKET' : `${div} KG PACKET`)
+        : uiUnit === 'NOS'
+          ? `${div > 1 ? div : 100} NOS`
+          : '1 PACKET';
+
+    setQuickSkuModal({
+      rowIndex,
+      name: nameGuess,
+      sku: suggestSkuCode(nameGuess),
+      category_id: catList[0]?.id || '',
+      brand: (nameGuess.split(/\s+/)[0] || vendorObj?.business_name?.split(/\s+/)[0] || 'RAIS').toUpperCase(),
+      packaging_unit: guessedUnit,
+      purchase_cost: estCost > 0 ? String(Number(estCost.toFixed(2))) : '0',
+      base_price: estCost > 0 ? String(Math.ceil(estCost * 1.15)) : '',
+      tax_rate: String(r.tax_rate || '0'),
+    });
+  };
+
+  const handleSaveQuickSku = async (e) => {
+    e.preventDefault();
+    if (!quickSkuModal) return;
+    const nm = quickSkuModal.name.trim();
+    if (!nm) return setQuickSkuError('Product name is required.');
+    if (!quickSkuModal.category_id) return setQuickSkuError('Select a product category.');
+    if (!quickSkuModal.sku.trim()) return setQuickSkuError('SKU code is required.');
+    const sellPriceVal = parseFloat(quickSkuModal.base_price);
+    if (isNaN(sellPriceVal) || sellPriceVal <= 0) {
+      return setQuickSkuError('Enter a valid selling price greater than 0.');
+    }
+
+    setQuickSkuSaving(true);
+    setQuickSkuError('');
+    try {
+      const created = await catalogueApi.createProduct({
+        category_id: quickSkuModal.category_id,
+        sku: quickSkuModal.sku.trim().toUpperCase(),
+        name: nm,
+        brand: quickSkuModal.brand.trim() || 'RAIS',
+        packaging_unit: quickSkuModal.packaging_unit.trim() || '1 PACKET',
+        unit_quantity: 1,
+        base_price: sellPriceVal,
+        purchase_cost: parseFloat(quickSkuModal.purchase_cost || 0) || 0,
+        tax_rate: parseFloat(quickSkuModal.tax_rate || 0) || 0,
+        current_stock: 0, // Start at 0 so approving this Purchase Bill sets exact shelf stock
+        min_stock_alert: 5,
+        is_active: true,
+      });
+
+      setLocalProducts((prev) => [created, ...prev]);
+      updateRow(quickSkuModal.rowIndex, 'product_id', created.id);
+      if (!rows[quickSkuModal.rowIndex]?.raw_description?.trim()) {
+        updateRow(quickSkuModal.rowIndex, 'raw_description', created.name);
+      }
+      clearApiCache();
+      emitDataUpdated('product-created', { product: created });
+      setQuickSkuModal(null);
+    } catch (err) {
+      setQuickSkuError(err?.response?.data?.detail || 'Could not create SKU. Check if SKU code already exists.');
+    } finally {
+      setQuickSkuSaving(false);
     }
   };
 
@@ -450,7 +656,7 @@ export const PurchaseBuilderModal = ({
       if (Array.isArray(parsed.items) && parsed.items.length > 0) {
         const mapped = parsed.items.map((it) => {
           const pId = it.product_id || it.matched_product_id || '';
-          const matchedProd = pId ? products.find((p) => String(p.id) === String(pId)) : null;
+          const matchedProd = pId ? localProducts.find((p) => String(p.id) === String(pId)) : null;
           const rawBillUnit = String(it.unit || 'PACKET').toUpperCase();
           const isHalf = rawBillUnit === '0.5 KG' || rawBillUnit === 'HALF_KG';
           const uiUnit = isHalf ? 'HALF_KG' : rawBillUnit;
@@ -495,7 +701,7 @@ export const PurchaseBuilderModal = ({
         const next = { ...row, [field]: val };
         if (field === 'product_id') {
           if (val) {
-            const prod = products.find((p) => String(p.id) === String(val));
+            const prod = localProducts.find((p) => String(p.id) === String(val));
             if (prod && !next.raw_description) next.raw_description = prod.name;
             const curUnit = String(next.unit || 'PACKET').toUpperCase();
             if (curUnit === 'KG' || curUnit === 'HALF_KG' || curUnit === 'NOS') {
@@ -508,7 +714,7 @@ export const PurchaseBuilderModal = ({
         } else if (field === 'unit') {
           const u = String(val || 'PACKET').toUpperCase();
           next.unit = u;
-          const prod = next.product_id ? products.find((p) => String(p.id) === String(next.product_id)) : null;
+          const prod = next.product_id ? localProducts.find((p) => String(p.id) === String(next.product_id)) : null;
           if (u === 'KG' || u === 'HALF_KG' || u === 'NOS') {
             next.pack_divisor = inferPackFactor(prod, next.raw_description, u);
             next.units_per_pack = '1';
@@ -717,7 +923,7 @@ export const PurchaseBuilderModal = ({
                 )}
               </div>
               <p className="text-[11.5px] text-slate-500 dark:text-slate-400 truncate">
-                Fast SKU search, ½ kg / kg / case conversion, freight landed-cost & real margin preview
+                Fast SKU search & inline SKU creation, ½ kg / kg / case conversion, freight landed-cost & margin preview
               </p>
             </div>
           </div>
@@ -907,7 +1113,7 @@ export const PurchaseBuilderModal = ({
 
             {rows.map((r, idx) => {
               const intel = r.product_id ? priceCache[r.product_id] : null;
-              const matchedProd = r.product_id ? products.find((p) => String(p.id) === String(r.product_id)) : null;
+              const matchedProd = r.product_id ? localProducts.find((p) => String(p.id) === String(r.product_id)) : null;
               const billUnit = String(r.unit || 'PACKET').toUpperCase();
               const isHalfKg = billUnit === 'HALF_KG';
               const isDivisorMode = billUnit === 'KG' || billUnit === 'NOS' || isHalfKg;
@@ -937,14 +1143,14 @@ export const PurchaseBuilderModal = ({
               return (
                 <div
                   key={idx}
-                  className={`rounded-2xl bg-white dark:bg-slate-900 border shadow-sm transition-all overflow-hidden ${
+                  className={`rounded-2xl bg-white dark:bg-slate-900 border shadow-sm transition-all ${
                     !matchedProd && r.raw_description.trim()
                       ? 'border-amber-300 dark:border-amber-700/80 ring-1 ring-amber-200/70 dark:ring-amber-900/40'
                       : 'border-slate-200 dark:border-slate-800 hover:border-emerald-300 dark:hover:border-emerald-800'
                   }`}
                 >
-                  {/* Card Top Bar */}
-                  <div className="px-3.5 py-2 bg-slate-50/90 dark:bg-slate-950/50 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                  {/* Card Top Bar (uses rounded-t-2xl so dropdowns never clip) */}
+                  <div className="px-3.5 py-2 rounded-t-2xl bg-slate-50/90 dark:bg-slate-950/50 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-slate-200 dark:bg-slate-800 text-[10.5px] font-black text-slate-700 dark:text-slate-300 shrink-0">
                         {idx + 1}
@@ -994,9 +1200,10 @@ export const PurchaseBuilderModal = ({
                         </label>
                         <SkuSearchPicker
                           value={r.product_id}
-                          products={products}
+                          products={localProducts}
                           rawDescription={r.raw_description}
                           onSelect={(pid) => updateRow(idx, 'product_id', pid)}
+                          onRequestCreateSku={(seed) => openQuickCreateSku(idx, seed)}
                         />
                       </div>
                       <div className="md:col-span-6">
@@ -1176,7 +1383,9 @@ export const PurchaseBuilderModal = ({
 
                   {/* Card Footer Preview Strip */}
                   {matchedProd ? (
-                    <div className="px-3.5 py-2 bg-slate-50/80 dark:bg-slate-950/60 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div
+                      className={`px-3.5 py-2 ${intel?.latest_rate != null ? '' : 'rounded-b-2xl'} bg-slate-50/80 dark:bg-slate-950/60 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]`}
+                    >
                       <div className="flex items-center gap-2 font-semibold text-sky-700 dark:text-sky-300">
                         {sameInitialSku && Math.abs(netStockDiff) < 0.01 ? (
                           <span>
@@ -1231,14 +1440,21 @@ export const PurchaseBuilderModal = ({
                       </div>
                     </div>
                   ) : r.raw_description.trim() ? (
-                    <div className="px-3.5 py-1.5 bg-amber-50 dark:bg-amber-950/30 border-t border-amber-200/80 dark:border-amber-800/50 text-[11px] text-amber-800 dark:text-amber-300 font-semibold">
-                      Not linked to a RAIS SKU — depot stock and buying cost won’t update for this row.
+                    <div className="px-3.5 py-1.5 rounded-b-2xl bg-amber-50 dark:bg-amber-950/30 border-t border-amber-200/80 dark:border-amber-800/50 text-[11px] text-amber-800 dark:text-amber-300 font-semibold flex flex-wrap items-center justify-between gap-2">
+                      <span>Not linked to a RAIS SKU — depot stock and buying cost won’t update for this row.</span>
+                      <button
+                        type="button"
+                        onClick={() => openQuickCreateSku(idx, r.raw_description)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-bold"
+                      >
+                        <PackagePlus className="w-3 h-3" /> Create New SKU Now
+                      </button>
                     </div>
                   ) : null}
 
                   {intel?.latest_rate != null && (
                     <div
-                      className={`px-3.5 py-1.5 border-t text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                      className={`px-3.5 py-1.5 rounded-b-2xl border-t text-[11px] flex flex-wrap items-center justify-between gap-2 ${
                         isHike
                           ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
                           : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-100 dark:border-emerald-900/40 text-emerald-800 dark:text-emerald-300'
@@ -1488,6 +1704,173 @@ export const PurchaseBuilderModal = ({
           </div>
         </div>
       </div>
+
+      {/* Inline Quick Create New RAIS SKU Modal (preserves entire purchase bill state) */}
+      {quickSkuModal && createPortal(
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-3">
+          <form
+            onSubmit={handleSaveQuickSku}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden text-slate-900 dark:text-slate-100"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-emerald-50/70 dark:bg-emerald-950/30">
+              <div className="flex items-center gap-2">
+                <PackagePlus className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                <div>
+                  <h3 className="text-sm font-black">Create & Link New RAIS SKU</h3>
+                  <p className="text-[11px] text-slate-500">Adds product to catalogue (starts at 0 stock; this bill will add qty)</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickSkuModal(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs">
+              {quickSkuError && (
+                <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-semibold">
+                  {quickSkuError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">Product / SKU Name *</label>
+                <input
+                  required
+                  autoFocus
+                  value={quickSkuModal.name}
+                  onChange={(e) => setQuickSkuModal((q) => ({ ...q, name: e.target.value }))}
+                  placeholder="e.g. McCain Smiles 1.5 KG"
+                  className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">SKU Code *</label>
+                  <input
+                    required
+                    value={quickSkuModal.sku}
+                    onChange={(e) => setQuickSkuModal((q) => ({ ...q, sku: e.target.value }))}
+                    className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">Category *</label>
+                  <select
+                    required
+                    value={quickSkuModal.category_id}
+                    onChange={(e) => setQuickSkuModal((q) => ({ ...q, category_id: e.target.value }))}
+                    className="w-full h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold"
+                  >
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">Brand *</label>
+                  <input
+                    required
+                    value={quickSkuModal.brand}
+                    onChange={(e) => setQuickSkuModal((q) => ({ ...q, brand: e.target.value }))}
+                    className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">Pack Size / Unit *</label>
+                  <input
+                    required
+                    value={quickSkuModal.packaging_unit}
+                    onChange={(e) => setQuickSkuModal((q) => ({ ...q, packaging_unit: e.target.value }))}
+                    className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {PACK_UNIT_PRESETS.map((pu) => (
+                  <button
+                    key={pu}
+                    type="button"
+                    onClick={() => setQuickSkuModal((q) => ({ ...q, packaging_unit: pu }))}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                      quickSkuModal.packaging_unit === pu
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    {pu}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">Buying Cost (₹)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    value={quickSkuModal.purchase_cost}
+                    onChange={(e) => setQuickSkuModal((q) => ({ ...q, purchase_cost: e.target.value }))}
+                    className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">Selling Rate (₹) *</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="1"
+                    required
+                    value={quickSkuModal.base_price}
+                    onChange={(e) => setQuickSkuModal((q) => ({ ...q, base_price: e.target.value }))}
+                    placeholder="e.g. 285"
+                    className="w-full h-9 px-3 rounded-lg bg-white dark:bg-slate-900 border-2 border-emerald-400 font-black"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">GST %</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    value={quickSkuModal.tax_rate}
+                    onChange={(e) => setQuickSkuModal((q) => ({ ...q, tax_rate: e.target.value }))}
+                    className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setQuickSkuModal(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={quickSkuSaving}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
+              >
+                <PackagePlus className="w-4 h-4" />
+                {quickSkuSaving ? 'Creating...' : 'Create & Link SKU'}
+              </button>
+            </div>
+          </form>
+        </div>,
+        document.body
+      )}
     </div>
   );
 };
