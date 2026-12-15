@@ -730,17 +730,6 @@ export const PurchaseBuilderModal = ({
     );
   };
 
-  const stepRupees = (idx, field, delta) => {
-    setRows((prev) =>
-      prev.map((row, i) => {
-        if (i !== idx) return row;
-        const cur = parseFloat(row[field] || 0) || 0;
-        const nextVal = Math.max(0, Math.round((cur + delta) * 100) / 100);
-        return { ...row, [field]: String(nextVal) };
-      })
-    );
-  };
-
   const computed = useMemo(() => {
     let subtotal = 0;
     let discountTotal = 0;
@@ -1296,37 +1285,19 @@ export const PurchaseBuilderModal = ({
                         </div>
                       )}
 
-                      <div className={`col-span-2 ${(isDivisorMode || isCaseMode) ? 'sm:col-span-3' : 'sm:col-span-4'}`}>
+                      <div className={`col-span-1 ${(isDivisorMode || isCaseMode) ? 'sm:col-span-2' : 'sm:col-span-3'}`}>
                         <label className="block text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mb-1 truncate">
-                          Rate {rateInclGst ? 'Incl. GST' : 'Excl. GST'} (₹ / {isHalfKg ? '½ kg' : billUnit}) *
+                          Rate {rateInclGst ? 'Incl.' : 'Excl.'} GST (₹) *
                         </label>
-                        <div className="h-9 flex items-stretch rounded-lg border border-slate-300 dark:border-slate-700 overflow-hidden bg-slate-50 dark:bg-slate-800/80 focus-within:ring-2 focus-within:ring-emerald-500/40 focus-within:border-emerald-500">
-                          <button
-                            type="button"
-                            onClick={() => stepRupees(idx, 'unit_price', -1)}
-                            title="Decrease by ₹1"
-                            className="px-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-extrabold text-slate-700 dark:text-slate-200 border-r border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0 transition"
-                          >
-                            −₹1
-                          </button>
-                          <input
-                            type="number"
-                            step="1"
-                            min="0"
-                            value={r.unit_price}
-                            onChange={(e) => updateRow(idx, 'unit_price', e.target.value)}
-                            placeholder="0"
-                            className="w-full px-2.5 bg-white dark:bg-slate-900 text-xs font-extrabold text-center tabular-nums focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => stepRupees(idx, 'unit_price', 1)}
-                            title="Increase by ₹1"
-                            className="px-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-extrabold text-slate-700 dark:text-slate-200 border-l border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0 transition"
-                          >
-                            +₹1
-                          </button>
-                        </div>
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          value={r.unit_price}
+                          onChange={(e) => updateRow(idx, 'unit_price', e.target.value)}
+                          placeholder="0"
+                          className="w-full h-9 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 text-xs font-extrabold tabular-nums focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                        />
                       </div>
 
                       <div className="col-span-1 sm:col-span-2">
@@ -1342,7 +1313,7 @@ export const PurchaseBuilderModal = ({
                         />
                       </div>
 
-                      <div className={`col-span-1 ${(isDivisorMode || isCaseMode) ? 'sm:col-span-1' : 'sm:col-span-2'}`}>
+                      <div className={`col-span-1 ${(isDivisorMode || isCaseMode) ? 'sm:col-span-2' : 'sm:col-span-3'}`}>
                         <label className="block text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mb-1">GST %</label>
                         <input
                           type="number"

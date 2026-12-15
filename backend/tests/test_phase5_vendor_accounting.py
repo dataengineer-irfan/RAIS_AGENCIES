@@ -115,5 +115,20 @@ def test_dual_role_contra_partial_full_and_return(db):
         # Price overview endpoint works cleanly
         ov = adm.get("/api/price-intelligence/overview")
         assert ov.status_code == 200
+
+        # Auto-approve vendor payment immediately updates payable + DELETE reverses duplicate cleanly
+        vp_auto = adm.post(
+            "/api/vendor-accounting/payments",
+            json={"vendor_id": party.id, "payment_date": "2026-12-15", "amount": "1000.00", "payment_mode": "UPI", "auto_approve": True},
+        )
+        assert vp_auto.status_code == 200, vp_auto.text
+        assert vp_auto.json()["status"] == "APPROVED"
+        pos4 = adm.get(f"/api/vendor-accounting/party/{party.id}/position").json()
+        assert pos4["payable_by_rais"] == 4000.0
+
+        del_vp = adm.delete(f"/api/vendor-accounting/payments/{vp_auto.json()['id']}")
+        assert del_vp.status_code == 200
+        pos5 = adm.get(f"/api/vendor-accounting/party/{party.id}/position").json()
+        assert pos5["payable_by_rais"] == 5000.0
     finally:
         app.dependency_overrides.clear()

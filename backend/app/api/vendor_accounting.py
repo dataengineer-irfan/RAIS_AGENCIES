@@ -31,6 +31,7 @@ class VendorPaymentCreate(BaseModel):
     payment_mode: Literal["CASH", "UPI", "BANK"]
     reference_number: Optional[str] = None
     notes: Optional[str] = None
+    auto_approve: bool = False
 
 
 class ContraCreate(BaseModel):
@@ -38,6 +39,7 @@ class ContraCreate(BaseModel):
     settlement_date: date
     amount: Decimal = Field(..., gt=0)
     notes: Optional[str] = None
+    auto_approve: bool = False
 
 
 class PurchaseReturnCreate(BaseModel):
@@ -47,6 +49,7 @@ class PurchaseReturnCreate(BaseModel):
     reason: Literal["DAMAGED", "SHORT", "EXPIRED", "RATE_DISPUTE", "OTHER"]
     amount: Decimal = Field(..., gt=0)
     notes: Optional[str] = None
+    auto_approve: bool = False
 
 
 @router.post("/payments")
@@ -55,6 +58,7 @@ def create_vendor_payment(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    approve_now = bool(data.auto_approve) and getattr(current_user, "role", "").upper() == "ADMIN"
     vp = VendorPayment(
         payment_number=f"VPAY-{data.payment_date.strftime('%Y%m')}-{str(uuid.uuid4())[:6].upper()}",
         vendor_id=data.vendor_id,
@@ -64,7 +68,9 @@ def create_vendor_payment(
         payment_mode=data.payment_mode,
         reference_number=data.reference_number,
         notes=data.notes,
-        status="SUBMITTED",
+        status="APPROVED" if approve_now else "SUBMITTED",
+        approved_by_id=current_user.id if approve_now else None,
+        approved_at=datetime.now(timezone.utc) if approve_now else None,
     )
     db.add(vp)
     db.commit()
@@ -95,13 +101,16 @@ def create_contra(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    approve_now = bool(data.auto_approve) and getattr(current_user, "role", "").upper() == "ADMIN"
     c = ContraSettlement(
         contra_number=f"CONTRA-{data.settlement_date.strftime('%Y%m')}-{str(uuid.uuid4())[:6].upper()}",
         party_id=data.party_id,
         settlement_date=data.settlement_date,
         amount=data.amount,
         notes=data.notes,
-        status="SUBMITTED",
+        status="APPROVED" if approve_now else "SUBMITTED",
+        approved_by_id=current_user.id if approve_now else None,
+        approved_at=datetime.now(timezone.utc) if approve_now else None,
     )
     db.add(c)
     db.commit()
@@ -132,6 +141,7 @@ def create_purchase_return(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    approve_now = bool(data.auto_approve) and getattr(current_user, "role", "").upper() == "ADMIN"
     pr = PurchaseReturn(
         return_number=f"PRET-{data.return_date.strftime('%Y%m')}-{str(uuid.uuid4())[:6].upper()}",
         purchase_id=data.purchase_id,
@@ -140,7 +150,9 @@ def create_purchase_return(
         reason=data.reason,
         amount=data.amount,
         notes=data.notes,
-        status="SUBMITTED",
+        status="APPROVED" if approve_now else "SUBMITTED",
+        approved_by_id=current_user.id if approve_now else None,
+        approved_at=datetime.now(timezone.utc) if approve_now else None,
     )
     db.add(pr)
     db.commit()
@@ -163,6 +175,51 @@ def approve_purchase_return(
     pr.approved_at = datetime.now(timezone.utc)
     db.commit()
     return {"id": pr.id, "status": pr.status}
+
+
+@router.delete("/payments/{payment_id}")
+def delete_vendor_payment(
+    payment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_admin(current_user)
+    vp = db.query(VendorPayment).filter(VendorPayment.id == payment_id).first()
+    if not vp:
+        raise HTTPException(status_code=404, detail="Vendor payment not found")
+    db.delete(vp)
+    db.commit()
+    return {"deleted": True, "id": payment_id}
+
+
+@router.delete("/contra/{contra_id}")
+def delete_contra(
+    contra_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_admin(current_user)
+    c = db.query(ContraSettlement).filter(ContraSettlement.id == contra_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Contra settlement not found")
+    db.delete(c)
+    db.commit()
+    return {"deleted": True, "id": contra_id}
+
+
+@router.delete("/returns/{return_id}")
+def delete_purchase_return(
+    return_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_admin(current_user)
+    pr = db.query(PurchaseReturn).filter(PurchaseReturn.id == return_id).first()
+    if not pr:
+        raise HTTPException(status_code=404, detail="Purchase return not found")
+    db.delete(pr)
+    db.commit()
+    return {"deleted": True, "id": return_id}
 
 
 @router.get("/payments")

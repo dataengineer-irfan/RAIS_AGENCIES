@@ -45,6 +45,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
   const [deletingBill, setDeletingBill] = useState(false);
   const [vendorModalOpen, setVendorModalOpen] = useState(false);
   const [actionModal, setActionModal] = useState(null); // { type: 'payment' | 'contra' | 'return', purchaseId? }
+  const [submittingAction, setSubmittingAction] = useState(false);
   const [attachmentPreview, setAttachmentPreview] = useState(null);
 
   const [vendorForm, setVendorForm] = useState({
@@ -216,9 +217,24 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
   };
 
   const handleAccountingApprove = async (kind, id) => {
-    await api.post(`/vendor-accounting/${kind}/${id}/approve`);
-    await loadCore();
-    if (selectedVendorId) await loadPartyLedger(selectedVendorId);
+    try {
+      await api.post(`/vendor-accounting/${kind}/${id}/approve`);
+      await loadCore();
+      if (selectedVendorId) await loadPartyLedger(selectedVendorId);
+    } catch (err) {
+      window.alert(err?.response?.data?.detail || 'Approval failed.');
+    }
+  };
+
+  const handleAccountingDelete = async (kind, id, label) => {
+    if (!window.confirm(`Delete ${label}? This will update the vendor balance immediately.`)) return;
+    try {
+      await api.delete(`/vendor-accounting/${kind}/${id}`);
+      await loadCore();
+      if (selectedVendorId) await loadPartyLedger(selectedVendorId);
+    } catch (err) {
+      window.alert(err?.response?.data?.detail || 'Delete failed.');
+    }
   };
 
   const handleViewAttachment = async (purchaseId) => {
@@ -252,37 +268,47 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
 
   const handleSubmitAction = async (e) => {
     e.preventDefault();
-    if (!selectedVendorId || !actionModal) return;
-    if (actionModal.type === 'payment') {
-      await api.post('/vendor-accounting/payments', {
-        vendor_id: selectedVendorId,
-        purchase_id: actionForm.purchase_id || null,
-        payment_date: actionForm.date,
-        amount: parseFloat(actionForm.amount),
-        payment_mode: actionForm.payment_mode,
-        reference_number: actionForm.reference_number || null,
-        notes: actionForm.notes || null,
-      });
-    } else if (actionModal.type === 'contra') {
-      await api.post('/vendor-accounting/contra', {
-        party_id: selectedVendorId,
-        settlement_date: actionForm.date,
-        amount: parseFloat(actionForm.amount),
-        notes: actionForm.notes || 'Mutual Contra Offset',
-      });
-    } else if (actionModal.type === 'return') {
-      await api.post('/vendor-accounting/returns', {
-        purchase_id: actionForm.purchase_id,
-        vendor_id: selectedVendorId,
-        return_date: actionForm.date,
-        reason: actionForm.reason,
-        amount: parseFloat(actionForm.amount),
-        notes: actionForm.notes || null,
-      });
+    if (!selectedVendorId || !actionModal || submittingAction) return;
+    setSubmittingAction(true);
+    try {
+      if (actionModal.type === 'payment') {
+        await api.post('/vendor-accounting/payments', {
+          vendor_id: selectedVendorId,
+          purchase_id: actionForm.purchase_id || null,
+          payment_date: actionForm.date,
+          amount: parseFloat(actionForm.amount),
+          payment_mode: actionForm.payment_mode,
+          reference_number: actionForm.reference_number || null,
+          notes: actionForm.notes || null,
+          auto_approve: isAdmin,
+        });
+      } else if (actionModal.type === 'contra') {
+        await api.post('/vendor-accounting/contra', {
+          party_id: selectedVendorId,
+          settlement_date: actionForm.date,
+          amount: parseFloat(actionForm.amount),
+          notes: actionForm.notes || 'Mutual Contra Offset',
+          auto_approve: isAdmin,
+        });
+      } else if (actionModal.type === 'return') {
+        await api.post('/vendor-accounting/returns', {
+          purchase_id: actionForm.purchase_id,
+          vendor_id: selectedVendorId,
+          return_date: actionForm.date,
+          reason: actionForm.reason,
+          amount: parseFloat(actionForm.amount),
+          notes: actionForm.notes || null,
+          auto_approve: isAdmin,
+        });
+      }
+      setActionModal(null);
+      await loadCore();
+      await loadPartyLedger(selectedVendorId);
+    } catch (err) {
+      window.alert(err?.response?.data?.detail || 'Failed to save entry.');
+    } finally {
+      setSubmittingAction(false);
     }
-    setActionModal(null);
-    await loadCore();
-    await loadPartyLedger(selectedVendorId);
   };
 
   return (
@@ -527,22 +553,48 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                     {(ledgerData?.entries || []).length === 0 && (
                       <div className="text-center py-6 text-xs text-slate-400">No transactions recorded for this party yet.</div>
                     )}
-                    {(ledgerData?.entries || []).map((e) => (
-                      <div key={`${e.type}-${e.id}`} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
-                        <div>
-                          <div className="font-bold flex items-center gap-1.5">
-                            <span>{e.ref}</span>
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 font-semibold">{e.type}</span>
-                            <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${STATUS_BADGE[e.status] || STATUS_BADGE.APPROVED}`}>{e.status}</span>
+                    {(ledgerData?.entries || []).map((e) => {
+                      const acctKind = e.type === 'VENDOR_PAYMENT' ? 'payments' : e.type === 'CONTRA' ? 'contra' : e.type === 'PURCHASE_RETURN' ? 'returns' : null;
+                      return (
+                        <div key={`${e.type}-${e.id}`} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div>
+                            <div className="font-bold flex items-center flex-wrap gap-1.5">
+                              <span>{e.ref}</span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 font-semibold">{e.type}</span>
+                              <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${STATUS_BADGE[e.status] || STATUS_BADGE.APPROVED}`}>{e.status}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-500">{e.date} {e.detail ? `• ${e.detail}` : ''}</div>
                           </div>
-                          <div className="text-[11px] text-slate-500">{e.date} {e.detail ? `• ${e.detail}` : ''}</div>
+                          <div className="flex items-center gap-2.5 ml-auto">
+                            {acctKind && isAdmin && (
+                              <div className="flex items-center gap-1.5">
+                                {e.status === 'SUBMITTED' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAccountingApprove(acctKind, e.id)}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
+                                  >
+                                    ✓ Approve
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleAccountingDelete(acctKind, e.id, e.ref)}
+                                  className="p-1.5 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300 hover:bg-rose-600 hover:text-white transition"
+                                  title={`Delete ${e.ref}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                            <div className="text-right font-black">
+                              <div>{formatINR(e.amount)}</div>
+                              <div className="text-[10px] text-slate-500">{e.direction}</div>
+                            </div>
+                          </div>
                         </div>
-                        <div className="text-right font-black">
-                          <div>{formatINR(e.amount)}</div>
-                          <div className="text-[10px] text-slate-500">{e.direction}</div>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 
@@ -744,7 +796,10 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                 <div className="text-xs text-slate-500">{x.payment_date} {x.reference_number ? `• ${x.reference_number}` : ''}</div>
               </div>
               {isAdmin && (
-                <button onClick={() => handleAccountingApprove('payments', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Payment</button>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => handleAccountingApprove('payments', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Payment</button>
+                  <button onClick={() => handleAccountingDelete('payments', x.id, x.payment_number)} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Delete</button>
+                </div>
               )}
             </div>
           ))}
@@ -755,7 +810,10 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                 <div className="text-xs text-slate-500">{x.settlement_date} • {x.notes}</div>
               </div>
               {isAdmin && (
-                <button onClick={() => handleAccountingApprove('contra', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Contra</button>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => handleAccountingApprove('contra', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Contra</button>
+                  <button onClick={() => handleAccountingDelete('contra', x.id, x.contra_number)} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Delete</button>
+                </div>
               )}
             </div>
           ))}
@@ -766,7 +824,10 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                 <div className="text-xs text-slate-500">{x.return_date}</div>
               </div>
               {isAdmin && (
-                <button onClick={() => handleAccountingApprove('returns', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Return</button>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => handleAccountingApprove('returns', x.id)} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve Return</button>
+                  <button onClick={() => handleAccountingDelete('returns', x.id, x.return_number)} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Delete</button>
+                </div>
               )}
             </div>
           ))}
@@ -934,7 +995,9 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
               </>
             )}
             <input placeholder="Notes" value={actionForm.notes} onChange={(e) => setActionForm({ ...actionForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm">Submit for Admin Approval</button>
+            <button type="submit" disabled={submittingAction} className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm disabled:opacity-50">
+              {submittingAction ? 'Saving...' : (isAdmin ? 'Save & Approve Now' : 'Submit for Admin Approval')}
+            </button>
           </form>
         </div>
       )}
