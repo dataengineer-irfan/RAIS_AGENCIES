@@ -258,9 +258,9 @@ def _apply_approval_effects(
                 new_stock = prev_stock + stock_qty
                 prod.current_stock = new_stock
                 note_extra = ""
-                if div > Decimal("1"):
+                if div != Decimal("1"):
                     note_extra = f" [{it.qty} {it.unit} ÷ {div.normalize()} = {stock_qty} units]"
-                elif mul > Decimal("1"):
+                elif mul != Decimal("1"):
                     note_extra = f" [x{mul.normalize()} units/pack]"
                 db.add(
                     StockMovement(

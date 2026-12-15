@@ -204,6 +204,37 @@ def test_purchase_edit_delete_stock_sync_case_conversion_and_bulk_audit(db):
         assert product.current_stock == Decimal("35.00")
         assert product.purchase_cost == Decimal("204.99")
 
+        # 4b. 500g (0.5 KG) packet billed in KG divides cleanly (10 KG / 0.5 = +20 pkts)
+        r_half = adm_client.post(
+            "/api/purchases",
+            json={
+                "vendor_id": vendor.id,
+                "entry_mode": "STRUCTURED",
+                "supplier_invoice_no": "JE/HALF-KG",
+                "invoice_date": "2026-12-15",
+                "auto_approve": True,
+                "sync_stock": True,
+                "update_cost": True,
+                "items": [
+                    {
+                        "product_id": product.id,
+                        "raw_description": "SWEET CORN 1/2 KG",
+                        "qty": "10.00",
+                        "unit": "KG",
+                        "pack_divisor": "0.5",
+                        "unit_price": "150.00",
+                        "tax_rate": "0.00",
+                    }
+                ],
+            },
+        )
+        assert r_half.status_code == 200, r_half.text
+        half_body = r_half.json()
+        assert Decimal(str(half_body["items"][0]["stock_qty"])) == Decimal("20.00")
+        db.refresh(product)
+        assert product.current_stock == Decimal("55.00")
+        assert product.purchase_cost == Decimal("75.00")
+
         # 5. Bulk Physical Stock Audit sets real shelf count cleanly in 1 transaction
         r_aud = adm_client.post(
             "/api/inventory/bulk-audit",

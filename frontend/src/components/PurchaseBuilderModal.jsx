@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X, Upload, FileText, Zap, Plus, Trash2, AlertTriangle, CheckCircle2,
-  Camera, Loader2, Sparkles, IndianRupee
+  Camera, Loader2, Search, Sparkles, ChevronDown
 } from 'lucide-react';
 import api, { clearApiCache } from '../services/api';
 import { emitDataUpdated } from '../utils/eventBus';
@@ -10,8 +10,9 @@ import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 const inferPackFactor = (prod, rawDesc, targetUnit) => {
   const hay = `${prod?.packaging_unit || ''} ${prod?.name || ''} ${rawDesc || ''}`;
   const u = String(targetUnit || '').toUpperCase();
-  if (u === 'KG') {
-    const kgMatch = hay.match(/(\d+(?:\.\d+)?)\s*(?:kg|kgs|kilogram)\b/i);
+  if (u === 'KG' || u === 'HALF_KG' || u === '0.5 KG') {
+    if (/(?:^|\s)(?:1\/2|half)\s*(?:kg|kgs|kilo)\b/i.test(hay)) return '0.5';
+    const kgMatch = hay.match(/(\d+(?:\.\d+)?)\s*(?:kg|kgs|kilogram|kilo)\b/i);
     if (kgMatch) return kgMatch[1];
     const gMatch = hay.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams)\b/i);
     if (gMatch) return String(parseFloat((parseFloat(gMatch[1]) / 1000).toFixed(3)));
@@ -23,6 +24,207 @@ const inferPackFactor = (prod, rawDesc, targetUnit) => {
     return '1';
   }
   return '1';
+};
+
+const KG_WEIGHT_PRESETS = [
+  { label: '250g', val: '0.25' },
+  { label: '½ kg', val: '0.5' },
+  { label: '1 kg', val: '1' },
+  { label: '1.5 kg', val: '1.5' },
+  { label: '2 kg', val: '2' },
+  { label: '2.5 kg', val: '2.5' },
+  { label: '5 kg', val: '5' },
+];
+
+const scoreProductMatch = (query, product) => {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return 0;
+  const pName = String(product?.name || '').toLowerCase();
+  const pSku = String(product?.sku || '').toLowerCase();
+  const haystack = `${pName} ${pSku}`;
+  if (pName === q || pSku === q) return 1000;
+  if (pName.startsWith(q) || pSku.startsWith(q)) return 500;
+  if (haystack.includes(q)) return 300;
+  const tokens = q.split(/[\s/\-_(),.]+/).filter((t) => t.length >= 2);
+  if (tokens.length === 0) return 0;
+  let hits = 0;
+  for (const tk of tokens) {
+    if (haystack.includes(tk)) hits += 1;
+  }
+  if (hits === 0) return 0;
+  return Math.round((hits / tokens.length) * 200) + hits * 10;
+};
+
+const SkuSearchPicker = ({ value, products, rawDescription, onSelect }) => {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const wrapRef = useRef(null);
+
+  const selectedProduct = useMemo(
+    () => products.find((p) => String(p.id) === String(value)) || null,
+    [products, value]
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [open]);
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim();
+    if (!q) {
+      // If Bill Item Name is filled while unmapped, bubble top matches first
+      const hint = String(rawDescription || '').trim();
+      if (hint.length >= 2) {
+        return [...products]
+          .map((p) => ({ p, s: scoreProductMatch(hint, p) }))
+          .sort((a, b) => b.s - a.s)
+          .slice(0, 25)
+          .map((x) => x.p);
+      }
+      return products.slice(0, 25);
+    }
+    return products
+      .map((p) => ({ p, s: scoreProductMatch(q, p) }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 25)
+      .map((x) => x.p);
+  }, [products, search, rawDescription]);
+
+  const autoSuggestion = useMemo(() => {
+    if (selectedProduct) return null;
+    const desc = String(rawDescription || '').trim();
+    if (desc.length < 3) return null;
+    let best = null;
+    let bestScore = 0;
+    for (const p of products) {
+      const s = scoreProductMatch(desc, p);
+      if (s > bestScore) {
+        bestScore = s;
+        best = p;
+      }
+    }
+    return bestScore >= 110 ? best : null;
+  }, [selectedProduct, rawDescription, products]);
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            setSearch('');
+            setOpen((o) => !o);
+          }}
+          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-left text-xs transition ${
+            selectedProduct
+              ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-700 font-semibold text-slate-900 dark:text-slate-100'
+              : 'bg-amber-50/60 dark:bg-amber-950/20 border-amber-300 dark:border-amber-700 text-slate-600 dark:text-slate-300'
+          }`}
+        >
+          <span className="flex items-center gap-1.5 min-w-0">
+            <Search className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+            <span className="truncate">
+              {selectedProduct
+                ? `${selectedProduct.name} (Stock: ${selectedProduct.current_stock ?? 0})`
+                : 'Search & Map RAIS SKU...'}
+            </span>
+          </span>
+          <ChevronDown className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+        </button>
+        {selectedProduct && (
+          <button
+            type="button"
+            onClick={() => onSelect('')}
+            title="Clear SKU mapping (-- Raw Item --)"
+            className="p-2 rounded-lg bg-slate-200/70 dark:bg-slate-800 hover:bg-rose-100 dark:hover:bg-rose-950 text-slate-500 hover:text-rose-600 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
+      {autoSuggestion && !open && (
+        <button
+          type="button"
+          onClick={() => onSelect(autoSuggestion.id)}
+          className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 hover:bg-emerald-200 dark:hover:bg-emerald-900 text-[10.5px] font-bold text-emerald-800 dark:text-emerald-300 transition"
+        >
+          <Sparkles className="w-3 h-3 shrink-0" />
+          <span>Link: {autoSuggestion.name} (Stock {autoSuggestion.current_stock ?? 0})</span>
+        </button>
+      )}
+
+      {open && (
+        <div className="absolute left-0 right-0 z-40 mt-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden">
+          <div className="p-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
+            <input
+              type="text"
+              autoFocus
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Type product name or SKU (e.g. fries, pizza, cheese)..."
+              className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+            <button
+              type="button"
+              onClick={() => {
+                onSelect('');
+                setOpen(false);
+              }}
+              className="w-full px-3 py-2 text-left text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              -- Raw Item (Do not sync stock) --
+            </button>
+            {filteredProducts.length === 0 ? (
+              <div className="px-3 py-3 text-xs text-slate-400 text-center">No matching SKUs found</div>
+            ) : (
+              filteredProducts.map((p) => {
+                const isSel = String(p.id) === String(value);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      onSelect(p.id);
+                      setOpen(false);
+                    }}
+                    className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 ${
+                      isSel ? 'bg-emerald-50 dark:bg-emerald-950/50 font-bold' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">{p.name}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {p.sku} • {p.packaging_unit || 'PACKET'}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-[11px] font-bold text-sky-600 dark:text-sky-400">
+                        Stock: {p.current_stock ?? 0}
+                      </div>
+                      {p.purchase_cost != null && (
+                        <div className="text-[10px] text-slate-500">Cost ₹{Number(p.purchase_cost).toFixed(0)}</div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 };
 
 const EMPTY_ROW = () => ({
@@ -39,10 +241,6 @@ const EMPTY_ROW = () => ({
   override_reason: '',
 });
 
-/**
- * Compresses an uploaded image file to <= ~350 KB JPEG data URL on a canvas
- * so bill photos never bloat free-tier PostgreSQL storage.
- */
 const compressImageToDataUrl = (file, maxWidth = 1100, quality = 0.72) =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -93,7 +291,7 @@ export const PurchaseBuilderModal = ({
   const [freightCharges, setFreightCharges] = useState('0');
   const [notes, setNotes] = useState('');
   const [rows, setRows] = useState([EMPTY_ROW()]);
-  const [attachment, setAttachment] = useState(null); // { name, mime, dataUrl }
+  const [attachment, setAttachment] = useState(null);
   const [keepExistingAttachment, setKeepExistingAttachment] = useState(true);
   const [syncStock, setSyncStock] = useState(true);
   const [updateCost, setUpdateCost] = useState(true);
@@ -125,14 +323,17 @@ export const PurchaseBuilderModal = ({
         );
         const mappedRows = (purchaseToEdit.items || []).map((it) => {
           if (it.product_id) fetchProductIntel(it.product_id);
+          const rawUnit = String(it.unit || 'PACKET').toUpperCase();
+          const isHalf = rawUnit === '0.5 KG' || rawUnit === 'HALF_KG';
+          const rawDiv = parseFloat(it.pack_divisor ?? '1') || 1;
           return {
             product_id: it.product_id || '',
             raw_description: it.raw_description || '',
             pack_size: it.pack_size || '',
             qty: String(it.qty ?? '1'),
             units_per_pack: String(it.units_per_pack ?? '1'),
-            pack_divisor: String(it.pack_divisor ?? '1'),
-            unit: it.unit || 'PACKET',
+            pack_divisor: isHalf ? String(parseFloat((rawDiv / 2).toFixed(3))) : String(rawDiv),
+            unit: isHalf ? 'HALF_KG' : rawUnit,
             unit_price: String(it.unit_price ?? '0'),
             discount: String(it.discount ?? '0'),
             tax_rate: String(it.tax_rate ?? '0'),
@@ -178,7 +379,6 @@ export const PurchaseBuilderModal = ({
     setParsing(true);
 
     try {
-      // 1. Prepare lightweight attachment (< 480 KB base64)
       let dataUrl = null;
       let mime = file.type || 'application/octet-stream';
       if (mime.startsWith('image/')) {
@@ -197,7 +397,6 @@ export const PurchaseBuilderModal = ({
         setParseBanner('Bill parsed, but file was too large to store (>450 KB). Save an image under 450 KB or compressed photo.');
       }
 
-      // 2. Call existing free local invoice parser (passing vendor_id for ProductAlias matching)
       const fd = new FormData();
       fd.append('file', file);
       const parserUrl = vendorId
@@ -222,7 +421,9 @@ export const PurchaseBuilderModal = ({
         const mapped = parsed.items.map((it) => {
           const pId = it.product_id || it.matched_product_id || '';
           const matchedProd = pId ? products.find((p) => String(p.id) === String(pId)) : null;
-          const billUnit = String(it.unit || 'PACKET').toUpperCase();
+          const rawBillUnit = String(it.unit || 'PACKET').toUpperCase();
+          const isHalf = rawBillUnit === '0.5 KG' || rawBillUnit === 'HALF_KG';
+          const uiUnit = isHalf ? 'HALF_KG' : rawBillUnit;
           if (pId) fetchProductIntel(pId);
           return {
             product_id: pId,
@@ -232,11 +433,11 @@ export const PurchaseBuilderModal = ({
             units_per_pack: String(it.units_per_pack || 1),
             pack_divisor: String(
               it.pack_divisor ||
-              (billUnit === 'KG' || billUnit === 'NOS'
-                ? inferPackFactor(matchedProd, it.supplier_item || it.product_name, billUnit)
+              (uiUnit === 'KG' || uiUnit === 'HALF_KG' || uiUnit === 'NOS'
+                ? inferPackFactor(matchedProd, it.supplier_item || it.product_name, uiUnit)
                 : 1)
             ),
-            unit: billUnit,
+            unit: uiUnit,
             unit_price: String(it.purchase_cost || it.cost_per_packet || it.unit_price || it.rate || 0),
             discount: '0',
             tax_rate: String(it.tax_rate ?? '0'),
@@ -260,21 +461,23 @@ export const PurchaseBuilderModal = ({
       prev.map((row, i) => {
         if (i !== idx) return row;
         const next = { ...row, [field]: val };
-        if (field === 'product_id' && val) {
-          const prod = products.find((p) => String(p.id) === String(val));
-          if (prod && !next.raw_description) next.raw_description = prod.name;
-          const curUnit = String(next.unit || 'PACKET').toUpperCase();
-          if (curUnit === 'KG' || curUnit === 'NOS') {
-            next.pack_divisor = inferPackFactor(prod, next.raw_description, curUnit);
-          } else if (prod?.unit && !row.unit) {
-            next.unit = prod.unit;
+        if (field === 'product_id') {
+          if (val) {
+            const prod = products.find((p) => String(p.id) === String(val));
+            if (prod && !next.raw_description) next.raw_description = prod.name;
+            const curUnit = String(next.unit || 'PACKET').toUpperCase();
+            if (curUnit === 'KG' || curUnit === 'HALF_KG' || curUnit === 'NOS') {
+              next.pack_divisor = inferPackFactor(prod, next.raw_description, curUnit);
+            } else if (prod?.unit && !row.unit) {
+              next.unit = prod.unit;
+            }
+            fetchProductIntel(val);
           }
-          fetchProductIntel(val);
         } else if (field === 'unit') {
           const u = String(val || 'PACKET').toUpperCase();
           next.unit = u;
           const prod = next.product_id ? products.find((p) => String(p.id) === String(next.product_id)) : null;
-          if (u === 'KG' || u === 'NOS') {
+          if (u === 'KG' || u === 'HALF_KG' || u === 'NOS') {
             next.pack_divisor = inferPackFactor(prod, next.raw_description, u);
             next.units_per_pack = '1';
           } else if (u === 'CASE' || u === 'BOX') {
@@ -285,6 +488,17 @@ export const PurchaseBuilderModal = ({
           }
         }
         return next;
+      })
+    );
+  };
+
+  const stepRupees = (idx, field, delta) => {
+    setRows((prev) =>
+      prev.map((row, i) => {
+        if (i !== idx) return row;
+        const cur = parseFloat(row[field] || 0) || 0;
+        const nextVal = Math.max(0, Math.round((cur + delta) * 100) / 100);
+        return { ...row, [field]: String(nextVal) };
       })
     );
   };
@@ -322,15 +536,20 @@ export const PurchaseBuilderModal = ({
       const approveNow = mode === 'approve' && isAdmin;
       const submitNow = mode === 'submit';
       const baseItems = validRows.map((r) => {
-        const billUnit = String(r.unit || 'PACKET').toUpperCase();
+        const uiUnit = String(r.unit || 'PACKET').toUpperCase();
+        const isHalfKg = uiUnit === 'HALF_KG';
+        const isDivMode = uiUnit === 'KG' || uiUnit === 'NOS' || isHalfKg;
+        const isCaseMode = uiUnit === 'CASE' || uiUnit === 'BOX';
+        const rawDiv = Math.max(0.01, parseFloat(r.pack_divisor || 1) || 1);
+        const backendDiv = isHalfKg ? parseFloat((rawDiv * 2).toFixed(4)) : rawDiv;
         return {
           product_id: r.product_id || null,
           raw_description: r.raw_description.trim(),
           pack_size: r.pack_size || null,
           qty: parseFloat(r.qty),
-          units_per_pack: (billUnit === 'CASE' || billUnit === 'BOX') ? Math.max(0.01, parseFloat(r.units_per_pack || 1) || 1) : 1,
-          pack_divisor: (billUnit === 'KG' || billUnit === 'NOS') ? Math.max(0.01, parseFloat(r.pack_divisor || 1) || 1) : 1,
-          unit: billUnit,
+          units_per_pack: isCaseMode ? Math.max(0.01, parseFloat(r.units_per_pack || 1) || 1) : 1,
+          pack_divisor: isDivMode ? backendDiv : 1,
+          unit: isHalfKg ? '0.5 KG' : uiUnit,
           unit_price: parseFloat(r.unit_price || 0),
           discount: parseFloat(r.discount || 0),
           tax_rate: parseFloat(r.tax_rate || 0),
@@ -395,16 +614,16 @@ export const PurchaseBuilderModal = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[94vh] flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[94vh] flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
         {/* Header */}
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950/60">
+        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950/60">
           <div>
             <h2 className="text-lg font-extrabold flex items-center gap-2">
               <FileText className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
               {isEditMode ? `Edit Purchase Bill ${purchaseToEdit.purchase_number}` : 'New Purchase Bill Entry'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Preview stock impact, case-to-packet conversion, cost & margin before saving
+              Search SKUs quickly, convert kg / ½ kg / cases to depot packets, and verify cost & margin in real time
             </p>
           </div>
           <button onClick={onClose} className="p-2 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800">
@@ -412,32 +631,34 @@ export const PurchaseBuilderModal = ({
           </button>
         </div>
 
-        {/* Mode Switcher */}
-        <div className="px-4 sm:px-6 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-2 bg-white dark:bg-slate-900">
-          {[
-            { id: 'DOCUMENT', label: 'Upload Bill (PDF / Photo)', icon: Upload },
-            { id: 'STRUCTURED', label: 'Structured Tax Bill', icon: FileText },
-            { id: 'QUICK', label: 'Quick / Rough Entry', icon: Zap },
-          ].map((m) => {
-            const Icon = m.icon;
-            const active = entryMode === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setEntryMode(m.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                  active
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {m.label}
-              </button>
-            );
-          })}
-        </div>
+        {/* Mode Switcher (Hidden when editing an existing bill to maximize workspace) */}
+        {!isEditMode && (
+          <div className="px-4 sm:px-6 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-2 bg-white dark:bg-slate-900">
+            {[
+              { id: 'DOCUMENT', label: 'Upload Bill (PDF / Photo)', icon: Upload },
+              { id: 'STRUCTURED', label: 'Structured Tax Bill', icon: FileText },
+              { id: 'QUICK', label: 'Quick / Rough Entry', icon: Zap },
+            ].map((m) => {
+              const Icon = m.icon;
+              const active = entryMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setEntryMode(m.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    active
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
@@ -449,9 +670,9 @@ export const PurchaseBuilderModal = ({
           )}
 
           {/* Upload Bill Dropzone */}
-          <div className="p-3.5 rounded-xl border-2 border-dashed border-emerald-300 dark:border-emerald-700/70 bg-emerald-50/50 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3">
+          <div className="p-3 rounded-xl border-2 border-dashed border-emerald-300 dark:border-emerald-700/70 bg-emerald-50/50 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300">
+              <div className="p-2 rounded-xl bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300">
                 {parsing ? <Loader2 className="w-5 h-5 animate-spin" /> : <Camera className="w-5 h-5" />}
               </div>
               <div>
@@ -463,39 +684,26 @@ export const PurchaseBuilderModal = ({
                 </div>
               </div>
             </div>
-            <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">
+            <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
               <Upload className="w-3.5 h-3.5" />
-              {parsing ? 'Parsing...' : attachment ? 'Change Bill' : 'Choose / Camera'}
+              <span>{parsing ? 'Parsing...' : attachment ? 'Replace Bill' : 'Choose / Camera'}</span>
               <input
                 type="file"
-                accept=".pdf,.png,.jpg,.jpeg,.csv,.txt"
-                capture="environment"
+                accept=".pdf,.jpg,.jpeg,.png,.webp,.csv,image/*"
                 onChange={handleFileUpload}
                 className="hidden"
-                disabled={parsing}
               />
             </label>
           </div>
 
           {parseBanner && (
-            <div className="p-2.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 text-xs flex items-center gap-2">
-              <Sparkles className="w-4 h-4 shrink-0" />
+            <div className="p-2.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 text-xs font-medium">
               {parseBanner}
             </div>
           )}
 
-          {attachment?.mime?.startsWith('image/') && (
-            <div className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 flex items-center gap-3">
-              <img src={attachment.dataUrl} alt="Supplier bill preview" className="h-20 w-20 object-cover rounded-lg border border-slate-300 dark:border-slate-700" />
-              <div className="text-xs text-slate-600 dark:text-slate-300">
-                <div className="font-bold">Compressed Bill Photo Ready</div>
-                <div className="text-[11px] text-slate-500">Will be attached securely to this purchase voucher.</div>
-              </div>
-            </div>
-          )}
-
-          {/* Header Fields */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Bill Metadata Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
             <div>
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Vendor / Supplier *</label>
               <select
@@ -506,7 +714,7 @@ export const PurchaseBuilderModal = ({
                 <option value="">Select vendor...</option>
                 {vendors.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.business_name} ({v.party_type})
+                    {v.business_name} {v.party_type === 'BOTH' ? '(Dual-Role)' : ''}
                   </option>
                 ))}
               </select>
@@ -535,7 +743,8 @@ export const PurchaseBuilderModal = ({
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Freight / Delivery (₹)</label>
               <input
                 type="number"
-                step="0.01"
+                step="1"
+                min="0"
                 value={freightCharges}
                 onChange={(e) => setFreightCharges(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"
@@ -543,8 +752,8 @@ export const PurchaseBuilderModal = ({
             </div>
           </div>
 
-          {/* Multi-Row Items */}
-          <div className="space-y-2">
+          {/* Spacious 2-Tier Line Items */}
+          <div className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 Line Items ({rows.length})
@@ -562,14 +771,19 @@ export const PurchaseBuilderModal = ({
               const intel = r.product_id ? priceCache[r.product_id] : null;
               const matchedProd = r.product_id ? products.find((p) => String(p.id) === String(r.product_id)) : null;
               const billUnit = String(r.unit || 'PACKET').toUpperCase();
-              const isDivisorMode = billUnit === 'KG' || billUnit === 'NOS';
+              const isHalfKg = billUnit === 'HALF_KG';
+              const isDivisorMode = billUnit === 'KG' || billUnit === 'NOS' || isHalfKg;
               const isCaseMode = billUnit === 'CASE' || billUnit === 'BOX';
               const up = isCaseMode ? Math.max(0.01, parseFloat(r.units_per_pack || 1) || 1) : 1;
-              const div = isDivisorMode ? Math.max(0.01, parseFloat(r.pack_divisor || 1) || 1) : 1;
+              const rawDiv = isDivisorMode ? Math.max(0.01, parseFloat(r.pack_divisor || 1) || 1) : 1;
               const qtyNum = Math.max(0, parseFloat(r.qty || 0));
-              const addStockUnits = parseFloat((isDivisorMode ? (qtyNum / div) : (qtyNum * up)).toFixed(2));
+              const addStockUnits = parseFloat(
+                (isHalfKg ? ((qtyNum * 0.5) / rawDiv) : isDivisorMode ? (qtyNum / rawDiv) : (qtyNum * up)).toFixed(2)
+              );
               const enteredRate = parseFloat(r.unit_price || 0);
-              const effUnitCost = addStockUnits > 0 ? (computed.lineTotals[idx] / addStockUnits) : (isDivisorMode ? enteredRate * div : enteredRate / up);
+              const effUnitCost = addStockUnits > 0
+                ? (computed.lineTotals[idx] / addStockUnits)
+                : (isHalfKg ? ((enteredRate * rawDiv) / 0.5) : isDivisorMode ? enteredRate * rawDiv : enteredRate / up);
               const prevRate = intel?.latest_rate;
               const isHike = Boolean(prevRate && effUnitCost > prevRate);
               const hikePct = isHike ? (((effUnitCost - prevRate) / prevRate) * 100).toFixed(1) : null;
@@ -578,130 +792,49 @@ export const PurchaseBuilderModal = ({
               const estMarginPct = sellPrice > 0 && effUnitCost > 0 ? (((sellPrice - effUnitCost) / sellPrice) * 100).toFixed(1) : null;
 
               return (
-                <div key={idx} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                    <div className="sm:col-span-3">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Map RAIS SKU (For Stock & Cost)</label>
-                      <select
+                <div
+                  key={idx}
+                  className={`p-3 rounded-xl border space-y-2.5 ${
+                    !matchedProd && r.raw_description.trim()
+                      ? 'bg-amber-50/40 dark:bg-amber-950/10 border-amber-300 dark:border-amber-800/70'
+                      : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {/* Row Tier 1: Identity (Searchable SKU Picker + Bill Item Name + Line Total + Delete) */}
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-start">
+                    <div className="md:col-span-5">
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                        Map RAIS SKU (For Stock & Cost)
+                      </label>
+                      <SkuSearchPicker
                         value={r.product_id}
-                        onChange={(e) => updateRow(idx, 'product_id', e.target.value)}
-                        className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
-                      >
-                        <option value="">-- Raw Item --</option>
-                        {products.map((p) => (
-                          <option key={p.id} value={p.id}>{p.name} (Stock: {p.current_stock ?? 0})</option>
-                        ))}
-                      </select>
+                        products={products}
+                        rawDescription={r.raw_description}
+                        onSelect={(pid) => updateRow(idx, 'product_id', pid)}
+                      />
                     </div>
-                    <div className="sm:col-span-2">
+                    <div className="md:col-span-5">
                       <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Bill Item Name *</label>
                       <input
                         value={r.raw_description}
                         onChange={(e) => updateRow(idx, 'raw_description', e.target.value)}
-                        placeholder="e.g. Mozzarella 2kg"
-                        className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
+                        placeholder="e.g. Delmonte Pizza Pasta Sauce 1kg"
+                        className="w-full px-2.5 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
                       />
                     </div>
-                    <div className="sm:col-span-1">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Qty *</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={r.qty}
-                        onChange={(e) => updateRow(idx, 'qty', e.target.value)}
-                        className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
-                      />
-                    </div>
-                    <div className="sm:col-span-1">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5" title="Unit billed on supplier invoice">Bill Unit</label>
-                      <select
-                        value={billUnit}
-                        onChange={(e) => updateRow(idx, 'unit', e.target.value)}
-                        className="w-full px-1.5 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-                      >
-                        <option value="PACKET">PACKET</option>
-                        <option value="KG">KG</option>
-                        <option value="CASE">CASE</option>
-                        <option value="NOS">NOS</option>
-                      </select>
-                    </div>
-                    <div className="sm:col-span-1">
-                      <label
-                        className="block text-[10px] font-bold text-slate-500 mb-0.5 truncate"
-                        title={
-                          billUnit === 'KG'
-                            ? 'Weight per packet in KG (e.g. 2.5 for 2.5kg packet)'
-                            : billUnit === 'NOS'
-                              ? 'Pieces per packet (e.g. 100 nos)'
-                              : isCaseMode
-                                ? 'Packets per Case/Box'
-                                : '1:1 Packet'
-                        }
-                      >
-                        {billUnit === 'KG' ? 'Kg / Pkt' : billUnit === 'NOS' ? 'Pcs / Pkt' : isCaseMode ? 'Pkts / Case' : 'Pack 1:1'}
-                      </label>
-                      {isDivisorMode ? (
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          value={r.pack_divisor}
-                          onChange={(e) => updateRow(idx, 'pack_divisor', e.target.value)}
-                          className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-sky-400 dark:border-sky-600 text-xs font-semibold"
-                        />
-                      ) : isCaseMode ? (
-                        <input
-                          type="number"
-                          step="1"
-                          min="1"
-                          value={r.units_per_pack}
-                          onChange={(e) => updateRow(idx, 'units_per_pack', e.target.value)}
-                          className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-                        />
-                      ) : (
-                        <input
-                          type="text"
-                          disabled
-                          value="1 : 1"
-                          className="w-full px-2 py-1.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-400 text-center"
-                        />
-                      )}
-                    </div>
-                    <div className="sm:col-span-1">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Rate (₹) *</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={r.unit_price}
-                        onChange={(e) => updateRow(idx, 'unit_price', e.target.value)}
-                        placeholder="0.00"
-                        className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold"
-                      />
-                    </div>
-                    <div className="sm:col-span-1">
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">GST %</label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0"
-                        value={r.tax_rate}
-                        onChange={(e) => updateRow(idx, 'tax_rate', e.target.value)}
-                        placeholder="0"
-                        className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
-                      />
-                    </div>
-                    <div className="sm:col-span-1 text-right">
-                      <div className="text-[10px] font-bold text-slate-500">Total</div>
-                      <div className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400">
-                        ₹{computed.lineTotals[idx].toFixed(2)}
+                    <div className="md:col-span-2 flex items-center justify-between md:justify-end gap-3 pt-1 md:pt-4">
+                      <div className="text-left md:text-right">
+                        <div className="text-[10px] font-bold text-slate-500">Line Total</div>
+                        <div className="text-sm font-black text-emerald-600 dark:text-emerald-400">
+                          ₹{computed.lineTotals[idx].toFixed(2)}
+                        </div>
                       </div>
-                    </div>
-                    <div className="sm:col-span-1 flex justify-end">
                       {rows.length > 1 && (
                         <button
                           type="button"
                           onClick={() => setRows((p) => p.filter((_, i) => i !== idx))}
-                          className="p-1.5 rounded text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-950"
+                          className="p-2 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-950"
+                          title="Remove item"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -709,14 +842,178 @@ export const PurchaseBuilderModal = ({
                     </div>
                   </div>
 
-                  {/* Pre-Save Stock & Margin Live Preview Strip */}
-                  {matchedProd && (
+                  {/* Row Tier 2: Qty, Unit, Pack Factor (+ ½ kg chips), Rupee Rate Stepper, Disc, GST % */}
+                  <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end">
+                    <div className="col-span-1 sm:col-span-2">
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Qty *</label>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          step={billUnit === 'KG' ? '0.5' : '1'}
+                          min="0"
+                          value={r.qty}
+                          onChange={(e) => updateRow(idx, 'qty', e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                        />
+                        {billUnit === 'KG' && (
+                          <button
+                            type="button"
+                            onClick={() => updateRow(idx, 'qty', '0.5')}
+                            title="Set half kilo (0.5 kg)"
+                            className="px-2 py-1.5 rounded-lg bg-sky-100 dark:bg-sky-900/50 hover:bg-sky-200 text-[10.5px] font-bold text-sky-800 dark:text-sky-200 shrink-0"
+                          >
+                            ½ kg
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="col-span-1 sm:col-span-2">
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Bill Unit</label>
+                      <select
+                        value={billUnit}
+                        onChange={(e) => updateRow(idx, 'unit', e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                      >
+                        <option value="PACKET">PACKET</option>
+                        <option value="KG">KG (Kilo)</option>
+                        <option value="HALF_KG">½ KG (500g)</option>
+                        <option value="CASE">CASE / BOX</option>
+                        <option value="NOS">NOS / PCS</option>
+                      </select>
+                    </div>
+
+                    {(isDivisorMode || isCaseMode) && (
+                      <div className="col-span-2 sm:col-span-2">
+                        <label
+                          className="block text-[10px] font-bold text-slate-500 mb-0.5"
+                          title={
+                            isDivisorMode && billUnit !== 'NOS'
+                              ? 'Packet weight in KG (e.g. 0.5 for 500g, 2.5 for 2.5kg packet)'
+                              : billUnit === 'NOS'
+                                ? 'Pieces per packet'
+                                : 'Packets per Case/Box'
+                          }
+                        >
+                          {billUnit === 'NOS' ? 'Pcs / Pkt' : isCaseMode ? 'Pkts / Case' : 'Kg / Pkt'}
+                        </label>
+                        {isDivisorMode ? (
+                          <input
+                            type="number"
+                            step="0.25"
+                            min="0.01"
+                            value={r.pack_divisor}
+                            onChange={(e) => updateRow(idx, 'pack_divisor', e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-sky-400 dark:border-sky-600 text-xs font-semibold"
+                          />
+                        ) : (
+                          <input
+                            type="number"
+                            step="1"
+                            min="1"
+                            value={r.units_per_pack}
+                            onChange={(e) => updateRow(idx, 'units_per_pack', e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    <div className={`col-span-2 ${(isDivisorMode || isCaseMode) ? 'sm:col-span-3' : 'sm:col-span-4'}`}>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Rate (₹ / {isHalfKg ? '½ kg' : billUnit}) *</label>
+                      <div className="flex items-center">
+                        <button
+                          type="button"
+                          onClick={() => stepRupees(idx, 'unit_price', -1)}
+                          title="Decrease by ₹1"
+                          className="px-2 py-1.5 rounded-l-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-xs font-black border border-r-0 border-slate-300 dark:border-slate-600"
+                        >
+                          −₹1
+                        </button>
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          value={r.unit_price}
+                          onChange={(e) => updateRow(idx, 'unit_price', e.target.value)}
+                          placeholder="0"
+                          className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border-y border-slate-300 dark:border-slate-600 text-xs font-bold text-center"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => stepRupees(idx, 'unit_price', 1)}
+                          title="Increase by ₹1"
+                          className="px-2 py-1.5 rounded-r-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-xs font-black border border-l-0 border-slate-300 dark:border-slate-600"
+                        >
+                          +₹1
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="col-span-1 sm:col-span-1">
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Disc (₹)</label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        value={r.discount}
+                        onChange={(e) => updateRow(idx, 'discount', e.target.value)}
+                        placeholder="0"
+                        className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
+                      />
+                    </div>
+
+                    <div className={`col-span-1 ${(isDivisorMode || isCaseMode) ? 'sm:col-span-2' : 'sm:col-span-3'}`}>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">GST %</label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        value={r.tax_rate}
+                        onChange={(e) => updateRow(idx, 'tax_rate', e.target.value)}
+                        placeholder="0"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Quick Kg/Pkt Weight Preset Chips (1-tap 250g, ½ kg, 1 kg, 1.5 kg, 2 kg, 2.5 kg, 5 kg) */}
+                  {(billUnit === 'KG' || isHalfKg) && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[10px] font-bold text-slate-500">Packet Weight:</span>
+                      {KG_WEIGHT_PRESETS.map((wp) => {
+                        const active = String(parseFloat(r.pack_divisor || 0)) === String(parseFloat(wp.val));
+                        return (
+                          <button
+                            key={wp.val}
+                            type="button"
+                            onClick={() => updateRow(idx, 'pack_divisor', wp.val)}
+                            className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold transition border ${
+                              active
+                                ? 'bg-sky-600 text-white border-sky-600'
+                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:border-sky-500'
+                            }`}
+                          >
+                            {wp.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Pre-Save Stock & Margin Live Preview Strip OR Unmapped Warning */}
+                  {matchedProd ? (
                     <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-sky-700 dark:text-sky-300">
                         Stock Preview: {currStock} ➜ <strong>{(currStock + addStockUnits).toFixed(2).replace(/\.00$/, '')}</strong> (+{addStockUnits} {matchedProd.packaging_unit || 'pkts'})
-                        {isDivisorMode && div > 0 && (
+                        {isHalfKg && (
                           <span className="ml-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                            • {qtyNum} {billUnit.toLowerCase()} ÷ {div} = {addStockUnits} pkts
+                            • {qtyNum} × ½ kg = {(qtyNum * 0.5).toFixed(2).replace(/\.00$/, '')} kg ÷ {rawDiv} = {addStockUnits} pkts
+                          </span>
+                        )}
+                        {!isHalfKg && isDivisorMode && rawDiv > 0 && (
+                          <span className="ml-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                            • {qtyNum} {billUnit.toLowerCase()} ÷ {rawDiv} = {addStockUnits} pkts
                           </span>
                         )}
                         {isCaseMode && up > 1 && (
@@ -734,7 +1031,11 @@ export const PurchaseBuilderModal = ({
                         )}
                       </span>
                     </div>
-                  )}
+                  ) : r.raw_description.trim() ? (
+                    <div className="text-[11px] px-2.5 py-1 rounded-lg bg-amber-100/70 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 font-semibold">
+                      Not linked to a RAIS SKU — depot stock and buying cost won’t update for this row.
+                    </div>
+                  ) : null}
 
                   {intel?.latest_rate != null && (
                     <div className={`text-[11px] px-2.5 py-1 rounded-lg flex flex-wrap items-center justify-between gap-2 ${
@@ -744,8 +1045,8 @@ export const PurchaseBuilderModal = ({
                     }`}>
                       <span>
                         {isHike
-                          ? `⚠️ Price Hike: Last ₹${prevRate} → ₹${effUnitCost.toFixed(2)} (+${hikePct}%)`
-                          : `✓ Historical Rate: Last ₹${prevRate} • Min ₹${intel.lowest_rate} • Max ₹${intel.highest_rate}`}
+                          ? `Price Hike: Last ₹${prevRate} → ₹${effUnitCost.toFixed(2)} (+${hikePct}%)`
+                          : `Historical Rate: Last ₹${prevRate} • Min ₹${intel.lowest_rate} • Max ₹${intel.highest_rate}`}
                       </span>
                       {isHike && (
                         <input
@@ -760,6 +1061,17 @@ export const PurchaseBuilderModal = ({
                 </div>
               );
             })}
+
+            {/* Bottom Add Row button for fast continuous entry */}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setRows((p) => [...p, EMPTY_ROW()])}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-xs font-bold"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Another Item
+              </button>
+            </div>
           </div>
 
           {/* Inventory & Cost Sync Controls */}
@@ -767,11 +1079,11 @@ export const PurchaseBuilderModal = ({
             <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/60 flex flex-wrap gap-4 text-xs">
               <label className="inline-flex items-center gap-2 font-bold text-emerald-800 dark:text-emerald-300 cursor-pointer">
                 <input type="checkbox" checked={syncStock} onChange={(e) => setSyncStock(e.target.checked)} className="rounded accent-emerald-600" />
-                <span>Add Qty to Depot Inventory Stock (Real Stock Sync)</span>
+                <span>Add Qty to Depot Inventory Stock</span>
               </label>
               <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input type="checkbox" checked={updateCost} onChange={(e) => setUpdateCost(e.target.checked)} className="rounded accent-emerald-600" />
-                <span>Update Catalogue Cost (purchase_cost)</span>
+                <span>Update Buying Cost Prices</span>
               </label>
               <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input type="checkbox" checked={rememberAliases} onChange={(e) => setRememberAliases(e.target.checked)} className="rounded accent-emerald-600" />
@@ -794,6 +1106,12 @@ export const PurchaseBuilderModal = ({
             </div>
             <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 space-y-1 text-xs">
               <div className="flex justify-between"><span>Subtotal:</span><span>₹{computed.subtotal.toFixed(2)}</span></div>
+              {computed.discountTotal > 0 && (
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                  <span>Discount:</span>
+                  <span>-₹{computed.discountTotal.toFixed(2)}</span>
+                </div>
+              )}
               <div className="flex justify-between"><span>GST / Tax:</span><span>₹{computed.taxTotal.toFixed(2)}</span></div>
               <div className="flex justify-between"><span>Freight:</span><span>₹{computed.freight.toFixed(2)}</span></div>
               <div className="flex justify-between text-sm font-black text-emerald-700 dark:text-emerald-400 pt-1 border-t border-slate-300 dark:border-slate-700">
@@ -804,56 +1122,64 @@ export const PurchaseBuilderModal = ({
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="px-4 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700"
-          >
-            Cancel
-          </button>
-          {isEditMode ? (
+        {/* Sticky Footer with Live Bill Summary */}
+        <div className="px-4 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-bold text-slate-600 dark:text-slate-300">
+            {rows.filter((r) => r.raw_description.trim()).length} item(s) • Total:{' '}
+            <span className="text-sm font-black text-emerald-600 dark:text-emerald-400">
+              ₹{computed.grandTotal.toFixed(2)}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={saving}
-              onClick={() => handleSave('edit')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700"
             >
-              <CheckCircle2 className="w-4 h-4" />
-              {saving ? 'Updating...' : 'Save Changes & Sync'}
+              Cancel
             </button>
-          ) : (
-            <>
+            {isEditMode ? (
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => handleSave('draft')}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 dark:bg-slate-700 text-white hover:bg-slate-700 disabled:opacity-50"
+                onClick={() => handleSave('edit')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50"
               >
-                Save Draft
+                <CheckCircle2 className="w-4 h-4" />
+                {saving ? 'Updating...' : 'Save Changes & Sync'}
               </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => handleSave('submit')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white shadow-sm disabled:opacity-50"
-              >
-                {saving ? 'Saving...' : 'Save & Submit'}
-              </button>
-              {isAdmin && (
+            ) : (
+              <>
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={() => handleSave('approve')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50"
+                  onClick={() => handleSave('draft')}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 dark:bg-slate-700 text-white hover:bg-slate-700 disabled:opacity-50"
                 >
-                  <CheckCircle2 className="w-4 h-4" />
-                  {saving ? 'Processing...' : (syncStock ? 'Approve & Add to Stock' : 'Save & Approve')}
+                  Save Draft
                 </button>
-              )}
-            </>
-          )}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleSave('submit')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-700 text-white shadow-sm disabled:opacity-50"
+                >
+                  {saving ? 'Saving...' : 'Save & Submit'}
+                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => handleSave('approve')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    {saving ? 'Processing...' : (syncStock ? 'Approve & Add to Stock' : 'Save & Approve')}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>
