@@ -19,6 +19,7 @@ class PurchaseItemCreate(BaseModel):
     unit_price: Decimal = Field(..., ge=0)
     discount: Decimal = Decimal("0.00")
     tax_rate: Decimal = Decimal("0.00")
+    rate_includes_gst: bool = False
     override_reason: Optional[str] = None
 
 
@@ -29,6 +30,8 @@ class PurchaseCreate(BaseModel):
     receipt_date: Optional[date] = None
     entry_mode: EntryMode = "STRUCTURED"
     freight_charges: Decimal = Decimal("0.00")
+    round_off: Decimal = Decimal("0.00")
+    spread_freight: bool = False
     notes: Optional[str] = None
     attachment_name: Optional[str] = None
     attachment_mime: Optional[str] = None
@@ -47,6 +50,8 @@ class PurchaseUpdate(BaseModel):
     receipt_date: Optional[date] = None
     entry_mode: Optional[EntryMode] = None
     freight_charges: Decimal = Decimal("0.00")
+    round_off: Decimal = Decimal("0.00")
+    spread_freight: bool = False
     notes: Optional[str] = None
     attachment_name: Optional[str] = None
     attachment_mime: Optional[str] = None
@@ -62,6 +67,7 @@ class PurchaseApproveRequest(BaseModel):
     sync_stock: bool = False
     update_cost: bool = True
     remember_aliases: bool = True
+    spread_freight: bool = False
 
 
 class PurchaseRejectRequest(BaseModel):
@@ -101,6 +107,7 @@ class PurchaseResponse(BaseModel):
     discount_total: Decimal
     tax_total: Decimal
     freight_charges: Decimal
+    round_off: Decimal = Decimal("0.00")
     grand_total: Decimal
     status: str
     notes: Optional[str] = None

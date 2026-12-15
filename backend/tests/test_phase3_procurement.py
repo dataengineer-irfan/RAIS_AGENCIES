@@ -235,6 +235,41 @@ def test_purchase_edit_delete_stock_sync_case_conversion_and_bulk_audit(db):
         assert product.current_stock == Decimal("55.00")
         assert product.purchase_cost == Decimal("75.00")
 
+        # 4c. Rate-inclusive GST + Freight spread + Round Off exact calculation
+        r_incl = adm_client.post(
+            "/api/purchases",
+            json={
+                "vendor_id": vendor.id,
+                "entry_mode": "STRUCTURED",
+                "supplier_invoice_no": "JE/INCL-FRT",
+                "invoice_date": "2026-12-15",
+                "freight_charges": "100.00",
+                "round_off": "-0.40",
+                "spread_freight": True,
+                "auto_approve": True,
+                "sync_stock": True,
+                "update_cost": True,
+                "items": [
+                    {
+                        "product_id": product.id,
+                        "raw_description": "DELMONTE PIZZA SAUCE",
+                        "qty": "10.00",
+                        "unit": "PACKET",
+                        "unit_price": "205.00",
+                        "tax_rate": "5.00",
+                        "rate_includes_gst": True,
+                    }
+                ],
+            },
+        )
+        assert r_incl.status_code == 200, r_incl.text
+        incl_body = r_incl.json()
+        assert Decimal(str(incl_body["items"][0]["line_total"])) == Decimal("2050.00")
+        assert Decimal(str(incl_body["grand_total"])) == Decimal("2149.60")
+        assert Decimal(str(incl_body["round_off"])) == Decimal("-0.40")
+        db.refresh(product)
+        assert product.purchase_cost == Decimal("215.00")  # (2050 + 100 freight) / 10 pkts
+
         # 5. Bulk Physical Stock Audit sets real shelf count cleanly in 1 transaction
         r_aud = adm_client.post(
             "/api/inventory/bulk-audit",

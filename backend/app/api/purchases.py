@@ -88,6 +88,10 @@ def _to_purchase_response(
 ) -> PurchaseResponse:
     res = PurchaseResponse.model_validate(p, from_attributes=True)
     res.has_attachment = bool(p.attachment_name)
+    res.round_off = (
+        Decimal(str(res.grand_total))
+        - (Decimal(str(res.subtotal)) - Decimal(str(res.discount_total)) + Decimal(str(res.tax_total)) + Decimal(str(res.freight_charges)))
+    ).quantize(Decimal("0.01"))
     for item_res in res.items:
         mul, div = _extract_pack_conversion(item_res.pack_size)
         item_res.units_per_pack = mul
@@ -123,19 +127,35 @@ def _build_purchase_items(db: Session, items_in) -> tuple:
     item_models = []
 
     for it in items_in:
-        base = (it.qty * it.unit_price).quantize(Decimal("0.01"))
-        net = max(Decimal("0.00"), base - it.discount)
-        tax_amt = (net * it.tax_rate / Decimal("100.00")).quantize(Decimal("0.01"))
-        line_total = net + tax_amt
-        subtotal += base
-        discount_total += it.discount
-        tax_total += tax_amt
+        rate_incl_gst = bool(getattr(it, "rate_includes_gst", False)) and Decimal(str(it.tax_rate)) > Decimal("0.00")
+        if rate_incl_gst:
+            factor = Decimal("1.00") + (Decimal(str(it.tax_rate)) / Decimal("100.00"))
+            inclusive_gross = (it.qty * it.unit_price).quantize(Decimal("0.01"))
+            inclusive_net = max(Decimal("0.00"), inclusive_gross - it.discount)
+            net_excl = (inclusive_net / factor).quantize(Decimal("0.01"))
+            tax_amt = (inclusive_net - net_excl).quantize(Decimal("0.01"))
+            base = (inclusive_gross / factor).quantize(Decimal("0.01"))
+            disc_excl = max(Decimal("0.00"), base - net_excl)
+            stored_unit_price = (inclusive_gross / factor / it.qty).quantize(Decimal("0.01")) if it.qty > 0 else it.unit_price
+            line_total = inclusive_net
+            subtotal += base
+            discount_total += disc_excl
+            tax_total += tax_amt
+        else:
+            base = (it.qty * it.unit_price).quantize(Decimal("0.01"))
+            net = max(Decimal("0.00"), base - it.discount)
+            tax_amt = (net * it.tax_rate / Decimal("100.00")).quantize(Decimal("0.01"))
+            stored_unit_price = it.unit_price
+            line_total = net + tax_amt
+            subtotal += base
+            discount_total += it.discount
+            tax_total += tax_amt
 
         anomaly = False
         if it.product_id:
             up = Decimal(str(getattr(it, "units_per_pack", Decimal("1")) or Decimal("1")))
             div_val = Decimal(str(getattr(it, "pack_divisor", None) or Decimal("1")))
-            eff_unit_rate = ((Decimal(str(it.unit_price)) * div_val) / up).quantize(Decimal("0.01")) if up > 0 else Decimal(str(it.unit_price))
+            eff_unit_rate = ((Decimal(str(stored_unit_price)) * div_val) / up).quantize(Decimal("0.01")) if up > 0 else Decimal(str(stored_unit_price))
             prev_hist = (
                 db.query(PurchasePriceHistory)
                 .filter(PurchasePriceHistory.product_id == it.product_id)
@@ -157,8 +177,8 @@ def _build_purchase_items(db: Session, items_in) -> tuple:
                 ),
                 qty=it.qty,
                 unit=it.unit,
-                unit_price=it.unit_price,
-                discount=it.discount,
+                unit_price=stored_unit_price,
+                discount=disc_excl if rate_incl_gst else it.discount,
                 tax_rate=it.tax_rate,
                 line_total=line_total,
                 price_anomaly_flag=anomaly,
@@ -175,9 +195,14 @@ def _apply_approval_effects(
     sync_stock: bool = False,
     update_cost: bool = True,
     remember_aliases: bool = True,
+    spread_freight: bool = False,
 ) -> None:
     vendor = purchase.vendor or db.query(Customer).filter(Customer.id == purchase.vendor_id).first()
     vendor_name = vendor.business_name if vendor else "Supplier"
+
+    freight_pool = Decimal(str(purchase.freight_charges or "0.00")) if spread_freight else Decimal("0.00")
+    mapped_items = [x for x in purchase.items if x.product_id]
+    mapped_value_sum = sum((Decimal(str(x.line_total or "0.00")) for x in mapped_items), Decimal("0.00"))
 
     for it in purchase.items:
         if not it.product_id:
@@ -187,7 +212,13 @@ def _apply_approval_effects(
         if stock_qty <= Decimal("0.00"):
             continue
         base_per_unit = ((Decimal(str(it.unit_price)) * div) / mul).quantize(Decimal("0.01"))
-        landed = (Decimal(str(it.line_total)) / stock_qty).quantize(Decimal("0.01"))
+        freight_share = Decimal("0.00")
+        if freight_pool > Decimal("0.00") and len(mapped_items) > 0:
+            if mapped_value_sum > Decimal("0.00"):
+                freight_share = freight_pool * (Decimal(str(it.line_total or "0.00")) / mapped_value_sum)
+            else:
+                freight_share = freight_pool / Decimal(str(len(mapped_items)))
+        landed = ((Decimal(str(it.line_total)) + freight_share) / stock_qty).quantize(Decimal("0.01"))
 
         db.add(
             PurchasePriceHistory(
@@ -382,7 +413,7 @@ def create_purchase(
         raise HTTPException(status_code=400, detail="Attachment too large (max ~500 KB compressed)")
 
     subtotal, discount_total, tax_total, item_models = _build_purchase_items(db, data.items)
-    grand_total = max(Decimal("0.00"), subtotal - discount_total + tax_total + data.freight_charges)
+    grand_total = max(Decimal("0.00"), subtotal - discount_total + tax_total + data.freight_charges + data.round_off)
     pur_no = f"PUR-{data.invoice_date.strftime('%Y%m')}-{str(uuid.uuid4())[:6].upper()}"
 
     is_admin = getattr(current_user, "role", "").upper() == "ADMIN"
@@ -422,6 +453,7 @@ def create_purchase(
             sync_stock=data.sync_stock,
             update_cost=data.update_cost,
             remember_aliases=data.remember_aliases,
+            spread_freight=data.spread_freight,
         )
 
     db.commit()
@@ -484,7 +516,7 @@ def update_purchase(
     purchase.subtotal = subtotal
     purchase.discount_total = discount_total
     purchase.tax_total = tax_total
-    purchase.grand_total = max(Decimal("0.00"), subtotal - discount_total + tax_total + purchase.freight_charges)
+    purchase.grand_total = max(Decimal("0.00"), subtotal - discount_total + tax_total + purchase.freight_charges + data.round_off)
     db.flush()
 
     if was_approved:
@@ -496,6 +528,7 @@ def update_purchase(
             sync_stock=target_sync,
             update_cost=data.update_cost,
             remember_aliases=data.remember_aliases,
+            spread_freight=data.spread_freight,
         )
 
     AuditService.log(
@@ -610,6 +643,7 @@ def approve_purchase(
         sync_stock=bool(req.sync_stock) if req else False,
         update_cost=bool(req.update_cost) if req else True,
         remember_aliases=bool(req.remember_aliases) if req else True,
+        spread_freight=bool(req.spread_freight) if req else False,
     )
     db.commit()
     db.refresh(purchase)

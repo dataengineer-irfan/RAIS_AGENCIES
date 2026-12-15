@@ -283,12 +283,20 @@ export const PurchaseBuilderModal = ({
   useBodyScrollLock(isOpen);
 
   const isEditMode = Boolean(purchaseToEdit?.id);
-  const [entryMode, setEntryMode] = useState('DOCUMENT');
+  const [entryMode, setEntryMode] = useState('STRUCTURED');
+  const [showUploader, setShowUploader] = useState(false);
   const [vendorId, setVendorId] = useState(initialVendorId || '');
   const [supplierInvoiceNo, setSupplierInvoiceNo] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
   const [receiptDate, setReceiptDate] = useState(new Date().toISOString().slice(0, 10));
   const [freightCharges, setFreightCharges] = useState('0');
+  const [roundOff, setRoundOff] = useState('0');
+  const [rateInclGst, setRateInclGst] = useState(false);
+  const [spreadFreight, setSpreadFreight] = useState(true);
+  const [payStatusMode, setPayStatusMode] = useState('UNPAID'); // UNPAID | FULL | PARTIAL
+  const [payMethod, setPayMethod] = useState('CASH');
+  const [payAmount, setPayAmount] = useState('');
+  const [payRef, setPayRef] = useState('');
   const [notes, setNotes] = useState('');
   const [rows, setRows] = useState([EMPTY_ROW()]);
   const [attachment, setAttachment] = useState(null);
@@ -306,11 +314,19 @@ export const PurchaseBuilderModal = ({
     if (isOpen) {
       if (purchaseToEdit) {
         setEntryMode(purchaseToEdit.entry_mode || 'STRUCTURED');
+        setShowUploader(false);
         setVendorId(purchaseToEdit.vendor_id || initialVendorId || vendors[0]?.id || '');
         setSupplierInvoiceNo(purchaseToEdit.supplier_invoice_no || '');
         setInvoiceDate(String(purchaseToEdit.invoice_date || '').slice(0, 10) || new Date().toISOString().slice(0, 10));
         setReceiptDate(String(purchaseToEdit.receipt_date || '').slice(0, 10) || new Date().toISOString().slice(0, 10));
         setFreightCharges(String(purchaseToEdit.freight_charges ?? '0'));
+        setRoundOff(String(purchaseToEdit.round_off ?? '0'));
+        setRateInclGst(false);
+        setSpreadFreight(true);
+        setPayStatusMode('UNPAID');
+        setPayMethod('CASH');
+        setPayAmount('');
+        setPayRef('');
         setNotes(purchaseToEdit.notes || '');
         setSyncStock(purchaseToEdit.status === 'APPROVED' ? Boolean(purchaseToEdit.stock_synced) : true);
         setUpdateCost(true);
@@ -342,12 +358,20 @@ export const PurchaseBuilderModal = ({
         });
         setRows(mappedRows.length > 0 ? mappedRows : [EMPTY_ROW()]);
       } else {
-        setEntryMode('DOCUMENT');
+        setEntryMode('STRUCTURED');
+        setShowUploader(false);
         setVendorId(initialVendorId || vendors[0]?.id || '');
         setSupplierInvoiceNo('');
         setInvoiceDate(new Date().toISOString().slice(0, 10));
         setReceiptDate(new Date().toISOString().slice(0, 10));
         setFreightCharges('0');
+        setRoundOff('0');
+        setRateInclGst(false);
+        setSpreadFreight(true);
+        setPayStatusMode('UNPAID');
+        setPayMethod('CASH');
+        setPayAmount('');
+        setPayRef('');
         setNotes('');
         setRows([EMPTY_ROW()]);
         setAttachment(null);
@@ -512,6 +536,18 @@ export const PurchaseBuilderModal = ({
       const rate = Math.max(0, parseFloat(r.unit_price || 0));
       const disc = Math.max(0, parseFloat(r.discount || 0));
       const taxPct = Math.max(0, parseFloat(r.tax_rate || 0));
+      if (rateInclGst && taxPct > 0) {
+        const factor = 1 + taxPct / 100;
+        const inclGross = q * rate;
+        const inclNet = Math.max(0, inclGross - disc);
+        const netExcl = inclNet / factor;
+        const baseExcl = inclGross / factor;
+        const tax = inclNet - netExcl;
+        subtotal += baseExcl;
+        discountTotal += Math.max(0, baseExcl - netExcl);
+        taxTotal += tax;
+        return inclNet;
+      }
       const base = q * rate;
       const net = Math.max(0, base - disc);
       const tax = (net * taxPct) / 100;
@@ -521,9 +557,23 @@ export const PurchaseBuilderModal = ({
       return net + tax;
     });
     const freight = Math.max(0, parseFloat(freightCharges || 0));
-    const grandTotal = Math.max(0, subtotal - discountTotal + taxTotal + freight);
-    return { subtotal, discountTotal, taxTotal, freight, grandTotal, lineTotals };
-  }, [rows, freightCharges]);
+    const roundVal = parseFloat(roundOff || 0) || 0;
+    const rawBeforeRound = Math.max(0, subtotal - discountTotal + taxTotal + freight);
+    const grandTotal = Math.max(0, rawBeforeRound + roundVal);
+    const mappedLineSum = rows.reduce(
+      (acc, r, i) => (r.product_id ? acc + (lineTotals[i] || 0) : acc),
+      0
+    );
+    const freightPerRow = rows.map((r, i) => {
+      if (!spreadFreight || freight <= 0 || !r.product_id) return 0;
+      if (mappedLineSum > 0) return freight * ((lineTotals[i] || 0) / mappedLineSum);
+      const mappedCount = rows.filter((x) => Boolean(x.product_id)).length;
+      return mappedCount > 0 ? freight / mappedCount : 0;
+    });
+    return { subtotal, discountTotal, taxTotal, freight, roundVal, rawBeforeRound, grandTotal, lineTotals, freightPerRow };
+  }, [rows, freightCharges, roundOff, rateInclGst, spreadFreight]);
+
+  const existingPaidAmt = useMemo(() => parseFloat(purchaseToEdit?.paid_amount || 0), [purchaseToEdit]);
 
   const handleSave = async (mode = 'draft') => {
     setError('');
@@ -553,6 +603,7 @@ export const PurchaseBuilderModal = ({
           unit_price: parseFloat(r.unit_price || 0),
           discount: parseFloat(r.discount || 0),
           tax_rate: parseFloat(r.tax_rate || 0),
+          rate_includes_gst: rateInclGst,
           override_reason: r.override_reason?.trim() || null,
         };
       });
@@ -566,6 +617,8 @@ export const PurchaseBuilderModal = ({
           receipt_date: receiptDate || null,
           entry_mode: entryMode,
           freight_charges: parseFloat(freightCharges || 0),
+          round_off: parseFloat(roundOff || 0) || 0,
+          spread_freight: spreadFreight,
           notes: notes.trim() || null,
           attachment_name: attachment?.existing ? purchaseToEdit.attachment_name : (attachment?.name || null),
           attachment_mime: attachment?.existing ? purchaseToEdit.attachment_mime : (attachment?.mime || null),
@@ -584,6 +637,8 @@ export const PurchaseBuilderModal = ({
           receipt_date: receiptDate || null,
           entry_mode: entryMode,
           freight_charges: parseFloat(freightCharges || 0),
+          round_off: parseFloat(roundOff || 0) || 0,
+          spread_freight: spreadFreight,
           notes: notes.trim() || null,
           attachment_name: attachment?.name || null,
           attachment_mime: attachment?.mime || null,
@@ -596,6 +651,27 @@ export const PurchaseBuilderModal = ({
         });
         if (submitNow && res.data?.id) {
           await api.post(`/purchases/${res.data.id}/submit`);
+        }
+      }
+
+      // Optional 1-step Counter Settlement ("Paid Now")
+      if (payStatusMode !== 'UNPAID' && res?.data?.id) {
+        const settleAmt = payStatusMode === 'FULL'
+          ? Math.max(0, (parseFloat(res.data.grand_total || computed.grandTotal) - existingPaidAmt))
+          : Math.max(0, parseFloat(payAmount || 0));
+        if (settleAmt > 0.01) {
+          const vpRes = await api.post('/vendor-accounting/payments', {
+            vendor_id: vendorId,
+            purchase_id: res.data.id,
+            payment_date: invoiceDate,
+            amount: Number(settleAmt.toFixed(2)),
+            payment_mode: payMethod,
+            reference_number: payRef.trim() || null,
+            notes: `Settled on bill entry (${res.data.purchase_number})`,
+          });
+          if (isAdmin && vpRes.data?.id) {
+            await api.post(`/vendor-accounting/payments/${vpRes.data.id}/approve`);
+          }
         }
       }
 
@@ -631,32 +707,45 @@ export const PurchaseBuilderModal = ({
           </button>
         </div>
 
-        {/* Mode Switcher (Hidden when editing an existing bill to maximize workspace) */}
+        {/* Mode Switcher (Manual default; Scan/Upload compact optional toggle) */}
         {!isEditMode && (
-          <div className="px-4 sm:px-6 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-2 bg-white dark:bg-slate-900">
-            {[
-              { id: 'DOCUMENT', label: 'Upload Bill (PDF / Photo)', icon: Upload },
-              { id: 'STRUCTURED', label: 'Structured Tax Bill', icon: FileText },
-              { id: 'QUICK', label: 'Quick / Rough Entry', icon: Zap },
-            ].map((m) => {
-              const Icon = m.icon;
-              const active = entryMode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setEntryMode(m.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                    active
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  {m.label}
-                </button>
-              );
-            })}
+          <div className="px-4 sm:px-6 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900">
+            <div className="flex flex-wrap gap-2">
+              {[
+                { id: 'STRUCTURED', label: 'Manual / Tax Bill', icon: FileText },
+                { id: 'QUICK', label: 'Quick / Rough Entry', icon: Zap },
+              ].map((m) => {
+                const Icon = m.icon;
+                const active = entryMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setEntryMode(m.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                      active
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowUploader((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                showUploader || attachment
+                  ? 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-300 dark:border-sky-700'
+                  : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{attachment ? `Attached: ${attachment.name}` : 'Attach / Scan Bill (Optional)'}</span>
+            </button>
           </div>
         )}
 
@@ -669,32 +758,40 @@ export const PurchaseBuilderModal = ({
             </div>
           )}
 
-          {/* Upload Bill Dropzone */}
-          <div className="p-3 rounded-xl border-2 border-dashed border-emerald-300 dark:border-emerald-700/70 bg-emerald-50/50 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300">
-                {parsing ? <Loader2 className="w-5 h-5 animate-spin" /> : <Camera className="w-5 h-5" />}
-              </div>
-              <div>
+          {/* Collapsible Upload Dropzone (only shown when user opens it or when editing with attachment) */}
+          {(showUploader || attachment) && (
+            <div className="p-2.5 rounded-xl border border-dashed border-emerald-300 dark:border-emerald-700/70 bg-emerald-50/40 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="p-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300">
+                  {parsing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
+                </div>
                 <div className="text-xs font-bold">
-                  {attachment ? `Attached: ${attachment.name}` : 'Upload / Snap Supplier Bill (PDF, JPG, PNG, CSV)'}
+                  {attachment ? `Attached: ${attachment.name}` : 'Snap or upload PDF/JPG bill to auto-fill items'}
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Auto-extracts bill items & matches your RAIS SKU catalogue (100% free local parser)
-                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="cursor-pointer inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{parsing ? 'Parsing...' : attachment ? 'Replace Bill' : 'Choose / Camera'}</span>
+                  <input
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp,.csv,image/*"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                </label>
+                {showUploader && (
+                  <button
+                    type="button"
+                    onClick={() => setShowUploader(false)}
+                    className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Hide
+                  </button>
+                )}
               </div>
             </div>
-            <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
-              <Upload className="w-3.5 h-3.5" />
-              <span>{parsing ? 'Parsing...' : attachment ? 'Replace Bill' : 'Choose / Camera'}</span>
-              <input
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png,.webp,.csv,image/*"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-            </label>
-          </div>
+          )}
 
           {parseBanner && (
             <div className="p-2.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 text-xs font-medium">
@@ -754,10 +851,21 @@ export const PurchaseBuilderModal = ({
 
           {/* Spacious 2-Tier Line Items */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                Line Items ({rows.length})
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                  Line Items ({rows.length})
+                </span>
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-[11px] font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rateInclGst}
+                    onChange={(e) => setRateInclGst(e.target.checked)}
+                    className="rounded accent-emerald-600"
+                  />
+                  <span>Rates Include GST</span>
+                </label>
+              </div>
               <button
                 type="button"
                 onClick={() => setRows((p) => [...p, EMPTY_ROW()])}
@@ -781,8 +889,9 @@ export const PurchaseBuilderModal = ({
                 (isHalfKg ? ((qtyNum * 0.5) / rawDiv) : isDivisorMode ? (qtyNum / rawDiv) : (qtyNum * up)).toFixed(2)
               );
               const enteredRate = parseFloat(r.unit_price || 0);
+              const freightShare = computed.freightPerRow[idx] || 0;
               const effUnitCost = addStockUnits > 0
-                ? (computed.lineTotals[idx] / addStockUnits)
+                ? ((computed.lineTotals[idx] + freightShare) / addStockUnits)
                 : (isHalfKg ? ((enteredRate * rawDiv) / 0.5) : isDivisorMode ? enteredRate * rawDiv : enteredRate / up);
               const prevRate = intel?.latest_rate;
               const isHike = Boolean(prevRate && effUnitCost > prevRate);
@@ -920,7 +1029,9 @@ export const PurchaseBuilderModal = ({
                     )}
 
                     <div className={`col-span-2 ${(isDivisorMode || isCaseMode) ? 'sm:col-span-3' : 'sm:col-span-4'}`}>
-                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Rate (₹ / {isHalfKg ? '½ kg' : billUnit}) *</label>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                        Rate {rateInclGst ? 'Incl. GST' : 'Excl. GST'} (₹ / {isHalfKg ? '½ kg' : billUnit}) *
+                      </label>
                       <div className="flex items-center">
                         <button
                           type="button"
@@ -1024,6 +1135,11 @@ export const PurchaseBuilderModal = ({
                       </span>
                       <span className="font-semibold text-slate-600 dark:text-slate-300">
                         Landed/Unit: <strong>₹{effUnitCost.toFixed(2)}</strong>
+                        {freightShare > 0.01 && (
+                          <span className="ml-1 text-[10px] text-sky-700 dark:text-sky-300">
+                            (incl. ₹{freightShare.toFixed(0)} freight)
+                          </span>
+                        )}
                         {sellPrice > 0 && (
                           <span className={`ml-2 font-bold ${parseFloat(estMarginPct || 0) >= 10 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                             • Sell ₹{sellPrice.toFixed(0)} (Margin {estMarginPct}%)
@@ -1086,25 +1202,94 @@ export const PurchaseBuilderModal = ({
                 <span>Update Buying Cost Prices</span>
               </label>
               <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input type="checkbox" checked={spreadFreight} onChange={(e) => setSpreadFreight(e.target.checked)} className="rounded accent-emerald-600" />
+                <span>Include Freight in Buying Cost</span>
+              </label>
+              <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input type="checkbox" checked={rememberAliases} onChange={(e) => setRememberAliases(e.target.checked)} className="rounded accent-emerald-600" />
                 <span>Remember Vendor Item Names</span>
               </label>
             </div>
           )}
 
-          {/* Notes & Summary */}
+          {/* Notes, Settlement Now & Summary */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Remarks / Delivery Notes</label>
-              <textarea
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="e.g. Cold-chain carton received in good condition..."
-                className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"
-              />
+            <div className="space-y-2.5">
+              {/* Optional 1-Step Counter Settlement */}
+              {(!isEditMode || existingPaidAmt < computed.grandTotal - 0.01) && (
+                <div className="p-2.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Payment on Delivery:</span>
+                    <div className="flex gap-1">
+                      {[
+                        { id: 'UNPAID', label: 'Credit / Unpaid' },
+                        { id: 'FULL', label: 'Paid Full' },
+                        { id: 'PARTIAL', label: 'Partial' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setPayStatusMode(opt.id);
+                            if (opt.id === 'PARTIAL' && !payAmount) {
+                              setPayAmount(String(Math.round(Math.max(0, computed.grandTotal - existingPaidAmt))));
+                            }
+                          }}
+                          className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition ${
+                            payStatusMode === opt.id
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {payStatusMode !== 'UNPAID' && (
+                    <div className="grid grid-cols-3 gap-2">
+                      <select
+                        value={payMethod}
+                        onChange={(e) => setPayMethod(e.target.value)}
+                        className="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                      >
+                        <option value="CASH">CASH</option>
+                        <option value="UPI">UPI</option>
+                        <option value="BANK">BANK</option>
+                      </select>
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        disabled={payStatusMode === 'FULL'}
+                        value={payStatusMode === 'FULL' ? Math.max(0, computed.grandTotal - existingPaidAmt).toFixed(2) : payAmount}
+                        onChange={(e) => setPayAmount(e.target.value)}
+                        placeholder="Amount ₹"
+                        className="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold disabled:opacity-70"
+                      />
+                      <input
+                        value={payRef}
+                        onChange={(e) => setPayRef(e.target.value)}
+                        placeholder="UTR / Ref (opt)"
+                        className="px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Remarks / Delivery Notes</label>
+                <textarea
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="e.g. Cold-chain carton received in good condition..."
+                  className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs"
+                />
+              </div>
             </div>
-            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 space-y-1 text-xs">
+            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 space-y-1 text-xs self-start">
               <div className="flex justify-between"><span>Subtotal:</span><span>₹{computed.subtotal.toFixed(2)}</span></div>
               {computed.discountTotal > 0 && (
                 <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
@@ -1114,6 +1299,29 @@ export const PurchaseBuilderModal = ({
               )}
               <div className="flex justify-between"><span>GST / Tax:</span><span>₹{computed.taxTotal.toFixed(2)}</span></div>
               <div className="flex justify-between"><span>Freight:</span><span>₹{computed.freight.toFixed(2)}</span></div>
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="flex items-center gap-1.5">
+                  <span>Round Off (±):</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const diff = Math.round(computed.rawBeforeRound) - computed.rawBeforeRound;
+                      setRoundOff(diff.toFixed(2));
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-[10px] font-bold hover:border-emerald-500"
+                    title="Auto-round Grand Total to nearest whole Rupee"
+                  >
+                    Auto ₹1
+                  </button>
+                </span>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={roundOff}
+                  onChange={(e) => setRoundOff(e.target.value)}
+                  className="w-20 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-right text-xs font-mono"
+                />
+              </div>
               <div className="flex justify-between text-sm font-black text-emerald-700 dark:text-emerald-400 pt-1 border-t border-slate-300 dark:border-slate-700">
                 <span>GRAND TOTAL:</span>
                 <span>₹{computed.grandTotal.toFixed(2)}</span>
