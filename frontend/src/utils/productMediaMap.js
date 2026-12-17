@@ -107,6 +107,7 @@ const KEYWORD_RULES = [
   { pattern: /PANKO|BREAD\s*CRUMB/i, file: 'chefs_art_panko_breadcrumbs.jpg', te: 'క్రిస్పీ పాంకో బ్రెడ్ క్రంబ్స్' },
   { pattern: /KETCHUP|KECHUP|TOMATO\s*SAUCE/i, file: 'delmonte_ketchup_1_1kg.jpg', te: 'డెల్మోంటే కెచప్ బాటిల్స్ & పౌచ్‌లు' },
   { pattern: /CHEESE\s*SLICE/i, file: 'milky_mist_cheese_slices.jpg', te: 'మిల్కీ మిస్ట్ చీజ్ స్లైసెస్' },
+  { pattern: /GODREJ.*PANEER|YUMMIEZ.*PANEER/i, file: 'godrej_paneer_patty.jpg', te: 'గోద్రెజ్ పనీర్ ప్యాటీ డిపోలో సిద్ధం' },
   { pattern: /PANEER\s*PATTY/i, file: 'itc_spicy_paneer_patty.jpg', te: 'ఐటీసీ పనీర్ ప్యాటీ' },
   { pattern: /PANEER/i, file: 'paneer_diced_cubes.jpg', te: 'మిల్కీ మిస్ట్ మలై పనీర్' },
   { pattern: /MOZZARELLA|MOZEROLLA|CHEESE/i, file: 'milky_mist_mozzarella_2kg.jpg', te: 'మిల్కీ మిస్ట్ మొజారెల్లా చీజ్' },
@@ -121,6 +122,7 @@ const KEYWORD_RULES = [
   { pattern: /VEG.*PATTY/i, file: 'chill_fill_veg_patty.jpg', te: 'క్రిస్పీ వెజ్ బర్గర్ ప్యాటీ' },
   { pattern: /PATTY/i, file: 'chicken_patty.jpg', te: 'చికెన్ బర్గర్ ప్యాటీ' },
   { pattern: /SPRING\s*ROLL/i, file: 'spring_rolls.jpg', te: 'క్రిస్పీ స్ప్రింగ్ రోల్స్' },
+  { pattern: /VEGGIE\s*BITE|CRISPY\s*VEGGIE|HYFUN/i, file: 'hyfun_crispy_veggie_bites.jpg', te: 'క్రిస్పీ వెజ్జీ బైట్స్ డిపో స్టాక్' },
   { pattern: /VEGGIE\s*BALL/i, file: 'veggie_balls.jpg', te: 'వెజ్జీ బాల్స్ డిపో స్టాక్' },
   { pattern: /CHEESY.*TRIANGLE|CORN\s*TRIANGLE/i, file: 'cheesy_triangle.jpg', te: 'చీజీ కార్న్ ట్రయాంగిల్స్' },
   { pattern: /BREADING|CAJUN/i, file: 'vkl_crispy_cajun_breading.jpg', te: 'వికెఎల్ క్రిస్పీ బ్రెడ్డింగ్ మిక్స్' },
@@ -268,6 +270,9 @@ export function getProductImageFilename(sku, name = '') {
   if (/VEG.*PATTY/i.test(rawName)) {
     return 'chill_fill_veg_patty.jpg';
   }
+  if (/GODREJ.*PANEER|YUMMIEZ.*PANEER/i.test(rawName)) {
+    return 'godrej_paneer_patty.jpg';
+  }
   if (/PANEER\s*PATTY/i.test(rawName)) {
     return 'itc_spicy_paneer_patty.jpg';
   }
@@ -279,6 +284,9 @@ export function getProductImageFilename(sku, name = '') {
   }
   if (/SPRING\s*ROLL/i.test(rawName)) {
     return 'spring_rolls.jpg';
+  }
+  if (/VEGGIE\s*BITE|CRISPY\s*VEGGIE|HYFUN/i.test(rawName)) {
+    return 'hyfun_crispy_veggie_bites.jpg';
   }
   if (/VEGGIE\s*BALL/i.test(rawName)) {
     return 'veggie_balls.jpg';

@@ -449,6 +449,7 @@ class RecommendationService:
             "RAIS-CHS-02": "milky_mist_mozzarella_2kg.jpg",
             "RAIS-VEG-01": "amul_french_fries_6mm.jpg",
             "RAIS-VEG-02": "amul_french_fries_6mm.jpg",
+            "RAIS-VEG-07": "cheesy_triangle.jpg",
             "RAIS-MOM-01": "triken_chicken_momos.jpg",
             "RAIS-CHK-01": "fresh2go_tortilla_8_5.jpg",
             "RAIS-CHK-02": "fresh2go_tortilla_10.jpg"
@@ -476,6 +477,12 @@ class RecommendationService:
             return "delmonte_pizza_pasta_sauce.jpg"
         if "KETCHUP" in combined:
             return "delmonte_ketchup_bottle.jpg"
+        if "TRIANGLE" in combined and ("CORN" in combined or "CHEESY" in combined):
+            return "cheesy_triangle.jpg"
+        if "VEGGIE BITE" in combined or "VEGGIE BALL" in combined or "HYFUN" in combined:
+            return "hyfun_crispy_veggie_bites.jpg"
+        if "GODREJ" in combined and "PANEER" in combined:
+            return "godrej_paneer_patty.jpg"
         if "MOZZARELLA" in combined or "CHEESE" in combined:
             return "milky_mist_mozzarella_1kg.jpg"
         if "FRIES" in combined:
