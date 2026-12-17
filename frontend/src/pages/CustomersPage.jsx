@@ -226,8 +226,9 @@ export const CustomersPage = ({
   const loadCustomers = async (selectId = null) => {
     if (customers.length === 0) setLoading(true);
     try {
-      const data = await customerApi.list({ limit: 100 });
-      const items = Array.isArray(data) ? data : (data?.items || data?.data || []);
+      const data = await customerApi.list({ limit: 500 });
+      const itemsRaw = Array.isArray(data) ? data : (data?.items || data?.data || []);
+      const items = itemsRaw.filter(c => (c.party_type || 'CUSTOMER') !== 'SUPPLIER');
       if (items.length > 0) {
         setCustomers(items);
         const sortedItems = sortCustomerItems(items, sortBy);

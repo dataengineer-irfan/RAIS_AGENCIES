@@ -254,15 +254,175 @@ class CustomerService:
         return total_profit.quantize(Decimal("0.01"))
 
     @staticmethod
+    def normalize_party_name(name: Optional[str]) -> str:
+        """Normalizes a business/party name for safe duplicate detection."""
+        return " ".join((name or "").strip().lower().split())
+
+    @staticmethod
+    def is_generic_cash_party(customer: Optional[Customer]) -> bool:
+        """Identifies shared walk-in/cash accounts that must never be auto-merged."""
+        if not customer:
+            return False
+        code = (getattr(customer, "customer_code", None) or "").upper().strip()
+        bname = (getattr(customer, "business_name", None) or "").lower().strip()
+        return (
+            code == "CUST-0051"
+            or "walk-in" in bname
+            or "walkin" in bname
+            or "cash" in bname
+        )
+
+    @staticmethod
+    def find_party_by_normalized_name(db: Session, business_name: Optional[str]) -> Optional[Customer]:
+        """Finds an existing non-generic party matching the normalized business name, preferring CUST- records."""
+        norm = CustomerService.normalize_party_name(business_name)
+        if not norm:
+            return None
+        candidates = db.query(Customer).order_by(Customer.created_at.asc()).all()
+        matches = [
+            c for c in candidates
+            if not CustomerService.is_generic_cash_party(c)
+            and CustomerService.normalize_party_name(c.business_name) == norm
+        ]
+        if not matches:
+            return None
+        matches.sort(key=lambda c: (0 if (c.customer_code or "").upper().startswith("CUST-") else 1, c.created_at))
+        return matches[0]
+
+    @staticmethod
+    def merge_parties(db: Session, master_id: str, duplicate_id: str) -> Customer:
+        """
+        Merges a duplicate Customer/Vendor row into the canonical master row.
+        Reassigns all sales, ledger, purchase, vendor-accounting, and alias records
+        without losing any invoices, pricing history, or supplier payables.
+        """
+        from app.models.quotation import Quotation
+        from app.models.customer_ledger import CustomerLedgerEntry
+        from app.models.analytics import CustomerHealthSnapshot
+        from app.models.purchase import Purchase
+        from app.models.purchase_price_history import PurchasePriceHistory
+        from app.models.product_alias import ProductAlias
+        from app.models.vendor_accounting import VendorPayment, ContraSettlement, PurchaseReturn
+
+        if master_id == duplicate_id:
+            master = db.query(Customer).filter(Customer.id == master_id).first()
+            if not master:
+                raise EntityNotFoundException("Customer", master_id)
+            return master
+
+        master = db.query(Customer).filter(Customer.id == master_id).first()
+        dup = db.query(Customer).filter(Customer.id == duplicate_id).first()
+        if not master:
+            raise EntityNotFoundException("Customer", master_id)
+        if not dup:
+            raise EntityNotFoundException("Customer", duplicate_id)
+
+        # Re-point sales & customer ledger foreign keys
+        db.query(Invoice).filter(Invoice.customer_id == dup.id).update({"customer_id": master.id}, synchronize_session=False)
+        db.query(Payment).filter(Payment.customer_id == dup.id).update({"customer_id": master.id}, synchronize_session=False)
+        db.query(Order).filter(Order.customer_id == dup.id).update({"customer_id": master.id}, synchronize_session=False)
+        db.query(Quotation).filter(Quotation.customer_id == dup.id).update({"customer_id": master.id}, synchronize_session=False)
+        db.query(CustomerLedgerEntry).filter(CustomerLedgerEntry.customer_id == dup.id).update({"customer_id": master.id}, synchronize_session=False)
+        db.query(CustomerHealthSnapshot).filter(CustomerHealthSnapshot.customer_id == dup.id).update({"customer_id": master.id}, synchronize_session=False)
+
+        # Re-point supplier & vendor-accounting foreign keys
+        db.query(Purchase).filter(Purchase.vendor_id == dup.id).update({"vendor_id": master.id}, synchronize_session=False)
+        db.query(VendorPayment).filter(VendorPayment.vendor_id == dup.id).update({"vendor_id": master.id}, synchronize_session=False)
+        db.query(PurchaseReturn).filter(PurchaseReturn.vendor_id == dup.id).update({"vendor_id": master.id}, synchronize_session=False)
+        db.query(ContraSettlement).filter(ContraSettlement.party_id == dup.id).update({"party_id": master.id}, synchronize_session=False)
+        db.query(PurchasePriceHistory).filter(PurchasePriceHistory.vendor_id == dup.id).update({"vendor_id": master.id}, synchronize_session=False)
+        db.query(ProductAlias).filter(ProductAlias.vendor_id == dup.id).update({"vendor_id": master.id}, synchronize_session=False)
+
+        # Determine unified party_type
+        roles = {master.party_type or "CUSTOMER", dup.party_type or "CUSTOMER"}
+        if (master.customer_code or "").upper().startswith("VEND-"):
+            roles.add("SUPPLIER")
+        if (dup.customer_code or "").upper().startswith("VEND-"):
+            roles.add("SUPPLIER")
+        if (master.customer_code or "").upper().startswith("CUST-"):
+            roles.add("CUSTOMER")
+        if (dup.customer_code or "").upper().startswith("CUST-"):
+            roles.add("CUSTOMER")
+        if "BOTH" in roles or ("CUSTOMER" in roles and "SUPPLIER" in roles):
+            master.party_type = "BOTH"
+
+        # Merge additive opening balances and missing profile fields
+        master.opening_balance = Decimal(str(master.opening_balance or "0.00")) + Decimal(str(dup.opening_balance or "0.00"))
+        master.opening_payable_balance = Decimal(str(master.opening_payable_balance or "0.00")) + Decimal(str(dup.opening_payable_balance or "0.00"))
+
+        for field in ("gstin", "payment_terms", "preferred_payment_method", "email", "secondary_phone"):
+            if not getattr(master, field, None) and getattr(dup, field, None):
+                setattr(master, field, getattr(dup, field))
+
+        if dup.notes and dup.notes.strip():
+            existing_notes = (master.notes or "").strip()
+            if dup.notes.strip() not in existing_notes:
+                master.notes = f"{existing_notes}\n{dup.notes.strip()}".strip() if existing_notes else dup.notes.strip()
+
+        db.delete(dup)
+        db.commit()
+        db.refresh(master)
+        CustomerService.invalidate_alerts_cache()
+        return master
+
+    @staticmethod
+    def consolidate_duplicate_parties(db: Session) -> int:
+        """
+        Safely merges exact-name duplicate CUST- + VEND- rows (e.g. 'Citi Agencies'
+        created separately under Customers and Vendors) onto the canonical CUST- record
+        with party_type='BOTH'. Returns the number of duplicate rows merged.
+        """
+        all_parties = db.query(Customer).order_by(Customer.created_at.asc()).all()
+        groups: Dict[str, List[Customer]] = {}
+        for p in all_parties:
+            if CustomerService.is_generic_cash_party(p):
+                continue
+            norm = CustomerService.normalize_party_name(p.business_name)
+            if not norm:
+                continue
+            groups.setdefault(norm, []).append(p)
+
+        merged_count = 0
+        for _, members in groups.items():
+            if len(members) < 2:
+                continue
+            has_cust = any((m.customer_code or "").upper().startswith("CUST-") for m in members)
+            has_vend = any((m.customer_code or "").upper().startswith("VEND-") for m in members)
+            if not (has_cust and has_vend):
+                continue
+
+            # Prefer CUST- record with existing sales invoices, then earliest CUST-
+            inv_counts = dict(
+                db.query(Invoice.customer_id, func.count(Invoice.id))
+                .filter(Invoice.customer_id.in_([m.id for m in members]))
+                .group_by(Invoice.customer_id)
+                .all()
+            )
+            members.sort(
+                key=lambda m: (
+                    0 if (m.customer_code or "").upper().startswith("CUST-") else 1,
+                    -(inv_counts.get(m.id, 0)),
+                    m.created_at,
+                )
+            )
+            master = members[0]
+            for dup in members[1:]:
+                if (dup.customer_code or "").upper().startswith("VEND-"):
+                    CustomerService.merge_parties(db, master.id, dup.id)
+                    merged_count += 1
+        return merged_count
+
+    @staticmethod
     def list_customers(
         db: Session,
         search: Optional[str] = None,
         status: Optional[str] = None,
+        party_type: Optional[str] = None,
         skip: int = 0,
         limit: int = 100
     ) -> List[CustomerResponse]:
         db_bind_id = id(db.get_bind()) if db.get_bind() is not None else "no_bind"
-        cache_key = f"{db_bind_id}_{search}_{status}_{skip}_{limit}"
+        cache_key = f"{db_bind_id}_{search}_{status}_{party_type}_{skip}_{limit}"
         now_ts = time.time()
         if cache_key in _CUSTOMERS_LIST_CACHE:
             ts, cached_data = _CUSTOMERS_LIST_CACHE[cache_key]
@@ -270,6 +430,17 @@ class CustomerService:
                 return cached_data
 
         query = db.query(Customer)
+        if party_type and party_type.upper() != "ALL":
+            pt = party_type.upper()
+            if pt == "CUSTOMER":
+                query = query.filter(Customer.party_type.in_(["CUSTOMER", "BOTH"]))
+            elif pt == "SUPPLIER":
+                query = query.filter(Customer.party_type.in_(["SUPPLIER", "BOTH"]))
+            else:
+                query = query.filter(Customer.party_type == pt)
+        elif not party_type:
+            # Default sales/billing view excludes pure SUPPLIER-only vendors
+            query = query.filter(Customer.party_type.in_(["CUSTOMER", "BOTH"]))
         if status:
             query = query.filter(Customer.status == status)
         if search:
@@ -399,6 +570,7 @@ class CustomerService:
             c_resp = CustomerResponse(
                 id=c.id,
                 customer_code=c.customer_code,
+                party_type=c.party_type or "CUSTOMER",
                 business_name=c.business_name,
                 contact_person=c.contact_person,
                 phone=c.phone,
@@ -461,6 +633,7 @@ class CustomerService:
         return CustomerResponse(
             id=c.id,
             customer_code=c.customer_code,
+            party_type=c.party_type or "CUSTOMER",
             business_name=c.business_name,
             contact_person=c.contact_person,
             phone=c.phone,
@@ -511,7 +684,14 @@ class CustomerService:
         if cls._ALERTS_CACHE is not None and (now_ts - cls._ALERTS_CACHE_TIME) < cls._ALERTS_CACHE_TTL:
             all_alerts = cls._ALERTS_CACHE
         else:
-            customers = db.query(Customer).filter(Customer.status == CustomerStatus.ACTIVE.value).all()
+            customers = (
+                db.query(Customer)
+                .filter(
+                    Customer.status == CustomerStatus.ACTIVE.value,
+                    Customer.party_type.in_(["CUSTOMER", "BOTH"]),
+                )
+                .all()
+            )
             if not customers:
                 return []
 
@@ -623,6 +803,30 @@ class CustomerService:
 
     @staticmethod
     def create_customer(db: Session, data: CustomerCreate, user_id: Optional[str] = None) -> Customer:
+        existing_party = CustomerService.find_party_by_normalized_name(db, data.business_name)
+        if existing_party and (existing_party.party_type or "").upper() == "SUPPLIER":
+            existing_party.party_type = "BOTH"
+            if data.contact_person:
+                existing_party.contact_person = data.contact_person
+            if data.phone:
+                existing_party.phone = data.phone
+            if data.address_line1 and (not existing_party.address_line1 or existing_party.address_line1 == "Rayachoty"):
+                existing_party.address_line1 = data.address_line1
+            if data.credit_limit and Decimal(str(existing_party.credit_limit or "0.00")) == Decimal("0.00"):
+                existing_party.credit_limit = data.credit_limit
+            if data.opening_balance and Decimal(str(existing_party.opening_balance or "0.00")) == Decimal("0.00"):
+                existing_party.opening_balance = data.opening_balance
+            for field in ("secondary_phone", "email", "address_line2", "gstin", "notes"):
+                val = getattr(data, field, None)
+                if val and not getattr(existing_party, field, None):
+                    setattr(existing_party, field, val)
+            db.flush()
+            AuditService.log(db, AuditAction.UPDATE, "Customer", existing_party.id, user_id=user_id, after_state={"party_type": "BOTH"})
+            db.commit()
+            db.refresh(existing_party)
+            CustomerService.invalidate_alerts_cache()
+            return existing_party
+
         code = SequenceService.get_next_sequence(db, "CUST")
         customer = Customer(
             customer_code=code,

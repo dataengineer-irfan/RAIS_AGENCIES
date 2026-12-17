@@ -60,8 +60,9 @@ export const PaymentModal = ({
     setDiscountAmount('');
     setPartyOwnerName('');
     try {
-      const custList = await customerApi.list();
-      const safeCustomers = Array.isArray(custList) ? custList : (custList?.items || []);
+      const custList = await customerApi.list({ limit: 500 });
+      const safeCustomersRaw = Array.isArray(custList) ? custList : (custList?.items || []);
+      const safeCustomers = safeCustomersRaw.filter(c => (c.party_type || 'CUSTOMER') !== 'SUPPLIER');
       setCustomers(safeCustomers);
       // Strictly prioritize activeInvoice's customer or preselected customer. Never auto-select safeCustomers[0]!
       const targetCustId = activeInvoice?.customer_id || activeCustomer?.id || '';

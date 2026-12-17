@@ -36,12 +36,14 @@ class CustomerUpdate(BaseModel):
     gstin: Optional[str] = None
     credit_limit: Optional[Decimal] = None
     opening_balance: Optional[Decimal] = None
+    party_type: Optional[str] = None
     status: Optional[str] = None
     notes: Optional[str] = None
 
 class CustomerResponse(CustomerBase):
     id: str
     customer_code: str
+    party_type: str = "CUSTOMER"
     status: str
     opening_balance: Decimal = Decimal("0.00")
     total_invoiced: Decimal = Decimal("0.00")

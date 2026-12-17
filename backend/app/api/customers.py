@@ -18,12 +18,13 @@ router = APIRouter(prefix="/customers", tags=["Customers"])
 def list_customers(
     search: Optional[str] = None,
     status: Optional[str] = None,
+    party_type: Optional[str] = Query(None, description="CUSTOMER, BOTH, SUPPLIER, or ALL"),
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_authenticated)
 ):
-    return CustomerService.list_customers(db, search=search, status=status, skip=skip, limit=limit)
+    return CustomerService.list_customers(db, search=search, status=status, party_type=party_type, skip=skip, limit=limit)
 
 @router.get("/reorder-alerts")
 def get_inactive_reorder_alerts(

@@ -663,6 +663,15 @@ export const PurchaseBuilderModal = ({
       const parsed = res.data || {};
       if (parsed.invoice_number) setSupplierInvoiceNo(parsed.invoice_number);
       if (parsed.invoice_date) setInvoiceDate(parsed.invoice_date);
+      if (parsed.round_off !== undefined && parsed.round_off !== null) {
+        setRoundOff(String(parsed.round_off));
+      }
+      if (parsed.freight_charges !== undefined && parsed.freight_charges !== null && Number(parsed.freight_charges) > 0) {
+        setFreightCharges(String(parsed.freight_charges));
+      }
+      if (typeof parsed.rate_includes_gst === 'boolean') {
+        setRateInclGst(parsed.rate_includes_gst);
+      }
 
       if (parsed.supplier_name && vendors.length > 0 && !vendorId) {
         const sLower = parsed.supplier_name.toLowerCase();
@@ -684,7 +693,7 @@ export const PurchaseBuilderModal = ({
             product_id: pId,
             raw_description: it.supplier_item || it.product_name || 'Item',
             pack_size: it.unit_description || '',
-            qty: String(it.packets || it.invoiced_qty || it.quantity || 1),
+            qty: String(it.billed_qty ?? it.invoiced_qty ?? it.packets ?? it.quantity ?? 1),
             units_per_pack: String(it.units_per_pack || 1),
             pack_divisor: String(
               it.pack_divisor ||
@@ -693,7 +702,7 @@ export const PurchaseBuilderModal = ({
                 : 1)
             ),
             unit: uiUnit,
-            unit_price: String(it.purchase_cost || it.cost_per_packet || it.unit_price || it.rate || 0),
+            unit_price: String(it.billed_rate ?? it.unit_price ?? it.purchase_cost ?? it.cost_per_packet ?? it.rate ?? 0),
             discount: '0',
             tax_rate: String(it.tax_rate ?? '0'),
             override_reason: '',
@@ -702,9 +711,10 @@ export const PurchaseBuilderModal = ({
           };
         });
         setRows(mapped);
-        setParseBanner(`Extracted ${mapped.length} line item(s) from "${file.name}". Verify quantities & rates before saving.`);
+        const totalHint = parsed.grand_total ? ` • Bill Total: ₹${Number(parsed.grand_total).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '';
+        setParseBanner(`Extracted ${mapped.length} line item(s) (${parsed.matched_count || 0} matched to SKUs)${totalHint}. Verify before saving.`);
       } else {
-        setParseBanner(`Attached "${file.name}". No table rows auto-detected — enter items manually below.`);
+        setParseBanner(parsed.parser_warning || `Attached "${file.name}". No table rows auto-detected — enter items manually below.`);
       }
     } catch (err) {
       setError(err?.response?.data?.detail || 'Could not parse uploaded bill. Enter items manually below.');

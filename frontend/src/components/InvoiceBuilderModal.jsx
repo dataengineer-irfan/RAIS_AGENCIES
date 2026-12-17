@@ -43,6 +43,8 @@ export const InvoiceBuilderModal = ({
   const [priceWarningModalOpen, setPriceWarningModalOpen] = useState(false);
   const [belowCostWarningItems, setBelowCostWarningItems] = useState([]);
   const [customerPricingHistory, setCustomerPricingHistory] = useState({});
+  const [pricingHistoryLoading, setPricingHistoryLoading] = useState(false);
+  const [pricingHistoryError, setPricingHistoryError] = useState(false);
 
   // Quick Stock Inward & Shortfall Recovery State
   const [quickStockTarget, setQuickStockTarget] = useState(null);
@@ -81,15 +83,31 @@ export const InvoiceBuilderModal = ({
     }
   }, [isOpen, preselectedCustomer, preselectedProduct]);
 
+  const fetchCustomerPricingHistory = async (targetCustomerId) => {
+    if (!targetCustomerId) {
+      setCustomerPricingHistory({});
+      setPricingHistoryLoading(false);
+      setPricingHistoryError(false);
+      return;
+    }
+    setPricingHistoryLoading(true);
+    setPricingHistoryError(false);
+    try {
+      const data = await customerApi.getPricingHistory(targetCustomerId);
+      setCustomerPricingHistory(data || {});
+    } catch (err) {
+      console.error('Failed to load customer pricing history', err);
+      setCustomerPricingHistory({});
+      setPricingHistoryError(true);
+    } finally {
+      setPricingHistoryLoading(false);
+    }
+  };
+
   // Load customer-specific pricing history whenever customerId changes
   useEffect(() => {
     if (customerId) {
-      customerApi.getPricingHistory(customerId)
-        .then(data => setCustomerPricingHistory(data || {}))
-        .catch(err => {
-          console.error('Failed to load customer pricing history', err);
-          setCustomerPricingHistory({});
-        });
+      fetchCustomerPricingHistory(customerId);
       const selCust = customers.find(c => c.id === customerId);
       if (isWalkInCashCustomer(selCust)) {
         customerApi.listWalkinBuyers(customerId)
@@ -98,6 +116,8 @@ export const InvoiceBuilderModal = ({
       }
     } else {
       setCustomerPricingHistory({});
+      setPricingHistoryLoading(false);
+      setPricingHistoryError(false);
     }
   }, [customerId]);
 
@@ -108,12 +128,13 @@ export const InvoiceBuilderModal = ({
     setShowPreview(false);
     try {
       const [custDataRaw, prodDataRaw, catDataRaw] = await Promise.all([
-        customerApi.list({ limit: 100 }),
+        customerApi.list({ limit: 500 }),
         catalogueApi.listProducts({ limit: 200 }),
         catalogueApi.listCategories(true).catch(() => [])
       ]);
 
-      const custData = Array.isArray(custDataRaw) ? custDataRaw : (custDataRaw?.items || []);
+      const custDataAll = Array.isArray(custDataRaw) ? custDataRaw : (custDataRaw?.items || []);
+      const custData = custDataAll.filter(c => (c.party_type || 'CUSTOMER') !== 'SUPPLIER');
       const prodData = Array.isArray(prodDataRaw) ? prodDataRaw : (prodDataRaw?.items || []);
       const catData = Array.isArray(catDataRaw) ? catDataRaw : (catDataRaw?.items || []);
 
@@ -2140,9 +2161,22 @@ export const InvoiceBuilderModal = ({
                                 )}
                                 {selProd && (!customerPricingHistory || !customerPricingHistory[item.product_id]) && customerId && (
                                   <div className="flex items-center justify-end mt-1">
-                                    <span className="text-[9px] text-slate-500 font-sans cursor-default" title="This customer has never purchased this SKU previously">
-                                      ⭐ First time item
-                                    </span>
+                                    {pricingHistoryLoading ? (
+                                      <span className="text-[9px] text-slate-400 font-sans">Loading last rate...</span>
+                                    ) : pricingHistoryError ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => fetchCustomerPricingHistory(customerId)}
+                                        className="text-[9px] text-amber-400 hover:text-amber-300 underline font-sans cursor-pointer"
+                                        title="Could not load previous rates. Click to retry."
+                                      >
+                                        ⚠️ Retry last rate
+                                      </button>
+                                    ) : (
+                                      <span className="text-[9px] text-slate-500 font-sans cursor-default" title="This customer has never purchased this SKU previously">
+                                        ⭐ First time item
+                                      </span>
+                                    )}
                                   </div>
                                 )}
                               </div>
@@ -2332,6 +2366,23 @@ export const InvoiceBuilderModal = ({
                                       <span>🏷️ ₹{customerPricingHistory[item.product_id].last_price}</span>
                                       <span className="underline text-[8px]">Use</span>
                                     </button>
+                                  )}
+                                </div>
+                              )}
+                              {selProd && (!customerPricingHistory || !customerPricingHistory[item.product_id]) && customerId && (
+                                <div className="mt-1">
+                                  {pricingHistoryLoading ? (
+                                    <span className="text-[9px] text-slate-400 font-sans">Loading rate...</span>
+                                  ) : pricingHistoryError ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => fetchCustomerPricingHistory(customerId)}
+                                      className="text-[9px] text-amber-400 underline font-sans"
+                                    >
+                                      ⚠️ Retry rate
+                                    </button>
+                                  ) : (
+                                    <span className="text-[9px] text-slate-500 font-sans">⭐ First time</span>
                                   )}
                                 </div>
                               )}

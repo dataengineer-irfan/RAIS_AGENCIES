@@ -3,18 +3,20 @@ import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import List, Optional
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_admin
 from app.models.customer import Customer
 from app.models.invoice import Invoice
 from app.models.purchase import Purchase
 from app.models.product_alias import ProductAlias
 from app.models.user import User
 from app.models.vendor_accounting import VendorPayment, ContraSettlement, PurchaseReturn
+from app.services.customer_service import CustomerService
 from app.schemas.vendor import (
     VendorCreate,
     VendorUpdate,
@@ -168,12 +170,53 @@ def list_vendors(
     return _enrich_vendor_positions(db, vendors)
 
 
+class PartyMergeRequest(BaseModel):
+    target_id: str
+    source_id: str
+
+
+@router.post("/merge", response_model=VendorResponse)
+def merge_vendor_into_party(
+    data: PartyMergeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """Admin-only merge of a duplicate vendor/customer row into a single canonical party."""
+    merged = CustomerService.merge_parties(db, data.target_id, data.source_id)
+    return _enrich_vendor_positions(db, [merged])[0]
+
+
 @router.post("", response_model=VendorResponse)
 def create_vendor(
     data: VendorCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    # Prevent creating a duplicate VEND- row when the party already exists under Customers/Vendors
+    existing = CustomerService.find_party_by_normalized_name(db, data.business_name)
+    if existing:
+        existing_pt = (existing.party_type or "CUSTOMER").upper()
+        if existing_pt in ("CUSTOMER", "BOTH") or data.party_type == "BOTH":
+            existing.party_type = "BOTH"
+        elif not existing.party_type:
+            existing.party_type = data.party_type
+
+        for field in ("gstin", "payment_terms", "preferred_payment_method", "email"):
+            val = getattr(data, field, None)
+            if val and not getattr(existing, field, None):
+                setattr(existing, field, val)
+        if data.notes and data.notes.strip():
+            prev_notes = (existing.notes or "").strip()
+            if data.notes.strip() not in prev_notes:
+                existing.notes = f"{prev_notes}\n{data.notes.strip()}".strip() if prev_notes else data.notes.strip()
+        if Decimal(str(existing.opening_payable_balance or "0.00")) == Decimal("0.00") and Decimal(str(data.opening_payable_balance or "0.00")) > Decimal("0.00"):
+            existing.opening_payable_balance = data.opening_payable_balance
+
+        db.commit()
+        db.refresh(existing)
+        CustomerService.invalidate_alerts_cache()
+        return _enrich_vendor_positions(db, [existing])[0]
+
     code = f"VEND-{str(uuid.uuid4())[:6].upper()}"
     vendor = Customer(
         customer_code=code,
@@ -195,6 +238,7 @@ def create_vendor(
     db.add(vendor)
     db.commit()
     db.refresh(vendor)
+    CustomerService.invalidate_alerts_cache()
     return _enrich_vendor_positions(db, [vendor])[0]
 
 
@@ -212,6 +256,7 @@ def update_vendor(
         setattr(vendor, field, value)
     db.commit()
     db.refresh(vendor)
+    CustomerService.invalidate_alerts_cache()
     return _enrich_vendor_positions(db, [vendor])[0]
 
 

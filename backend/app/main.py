@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.encoders import jsonable_encoder
 from app.core.config import settings
-from app.core.database import engine, Base
+from app.core.database import engine, Base, SessionLocal
 import app.models  # Ensures all models are registered in Base
 from app.api import auth, customers, catalogue, quotations, orders, invoices, payments, inventory, reports, audit, ai, analytics, backup, executive, vendors, purchases, price_intelligence, vendor_accounting
 from app.core.exceptions import RaisAppException
@@ -28,6 +28,12 @@ try:
         _conn.execute(_text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS walkin_address VARCHAR(255) NULL"))
         _conn.execute(_text("CREATE INDEX IF NOT EXISTS ix_invoices_walkin_phone ON invoices (walkin_phone)"))
         _conn.commit()
+    _startup_db = SessionLocal()
+    try:
+        from app.services.customer_service import CustomerService
+        CustomerService.consolidate_duplicate_parties(_startup_db)
+    finally:
+        _startup_db.close()
 except Exception as _init_err:
     import logging
     logging.warning(f"Startup database schema check deferred: {_init_err}")

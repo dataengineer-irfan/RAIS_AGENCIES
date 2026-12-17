@@ -36,11 +36,12 @@ export const OrderBuilderModal = ({ isOpen, onClose, onOrderCreated, preselected
     setInitialLoading(true);
     try {
       const [custs, prods, cats] = await Promise.all([
-        customerApi.list({ limit: 100 }),
+        customerApi.list({ limit: 500 }),
         catalogueApi.listProducts({ limit: 200 }),
         catalogueApi.listCategories(true).catch(() => [])
       ]);
-      const customerList = Array.isArray(custs) ? custs : (custs?.items || []);
+      const customerListRaw = Array.isArray(custs) ? custs : (custs?.items || []);
+      const customerList = customerListRaw.filter(c => (c.party_type || 'CUSTOMER') !== 'SUPPLIER');
       const productList = Array.isArray(prods) ? prods : (prods?.items || []);
       setCustomers(customerList);
       setProducts(productList);
