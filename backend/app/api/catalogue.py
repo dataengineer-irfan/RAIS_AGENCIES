@@ -11,7 +11,7 @@ from app.schemas.catalogue import (
     ProductUpdate, ProductResponse
 )
 from app.services.catalogue_service import CatalogueService
-from app.api.deps import require_operator_or_admin, require_any_authenticated
+from app.api.deps import require_operator_or_admin, require_any_authenticated, require_admin
 
 router = APIRouter(prefix="/catalogue", tags=["Catalogue"])
 
@@ -137,6 +137,15 @@ def get_product(
         updated_at=p.updated_at
     )
 
+
+@router.delete("/products/{product_id}")
+def delete_or_archive_product(
+    product_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin)
+):
+    return CatalogueService.delete_or_archive_product(db, product_id, user_id=current_user.id)
+
 @router.post("/products", response_model=ProductResponse)
 def create_product(
     data: ProductCreate,
@@ -165,6 +174,15 @@ def create_product(
         created_at=p.created_at,
         updated_at=p.updated_at
     )
+
+
+@router.delete("/products/{product_id}")
+def delete_or_archive_product(
+    product_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin)
+):
+    return CatalogueService.delete_or_archive_product(db, product_id, user_id=current_user.id)
 
 @router.put("/products/{product_id}", response_model=ProductResponse)
 def update_product(
@@ -199,3 +217,12 @@ def update_product(
         created_at=p.created_at,
         updated_at=p.updated_at
     )
+
+
+@router.delete("/products/{product_id}")
+def delete_or_archive_product(
+    product_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin)
+):
+    return CatalogueService.delete_or_archive_product(db, product_id, user_id=current_user.id)

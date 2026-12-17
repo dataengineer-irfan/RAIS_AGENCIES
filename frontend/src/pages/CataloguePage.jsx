@@ -26,9 +26,12 @@ import {
   Sparkles,
   MessageSquare,
   Globe,
-  ExternalLink
+  ExternalLink,
+  Trash2,
+  RotateCcw,
+  Archive
 } from 'lucide-react';
-import { catalogueApi } from '../services/api';
+import { catalogueApi, getApiErrorMessage } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { ProductModal } from '../components/ProductModal';
 import { WhatsAppPriceListModal } from '../components/WhatsAppPriceListModal';
@@ -44,6 +47,7 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedBrand, setSelectedBrand] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
   const [viewMode, setViewMode] = useState('matrix'); // 'matrix' (hierarchical table) or 'grid' (cards)
   const [loading, setLoading] = useState(true);
 
@@ -57,6 +61,9 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
   // Modals
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [productToEdit, setProductToEdit] = useState(null);
+  const [deleteTargetProduct, setDeleteTargetProduct] = useState(null);
+  const [deletingProduct, setDeletingProduct] = useState(false);
+  const [actionBanner, setActionBanner] = useState(null);
   const [priceListModalOpen, setPriceListModalOpen] = useState(false);
   const [flyerModalOpen, setFlyerModalOpen] = useState(false);
   const [quickPriceProduct, setQuickPriceProduct] = useState(null);
@@ -64,14 +71,14 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
 
   useEffect(() => {
     loadCatalogue();
-  }, []);
+  }, [showArchived]);
 
   const loadCatalogue = async () => {
     setLoading(true);
     try {
       const [cats, prods] = await Promise.all([
         catalogueApi.listCategories(),
-        catalogueApi.listProducts({ limit: 500 })
+        catalogueApi.listProducts({ limit: 500, active_only: !showArchived })
       ]);
       setCategories(Array.isArray(cats) ? cats : []);
       setProducts(Array.isArray(prods) ? prods : (prods?.items || prods?.data || []));
@@ -79,6 +86,43 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
       console.error('Failed to load catalogue', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleConfirmDeleteSku = async () => {
+    if (!deleteTargetProduct) return;
+    setDeletingProduct(true);
+    try {
+      const res = await catalogueApi.deleteProduct(deleteTargetProduct.id);
+      setActionBanner({
+        type: 'success',
+        text: res?.message || `SKU ${deleteTargetProduct.sku} updated.`,
+      });
+      setDeleteTargetProduct(null);
+      await loadCatalogue();
+    } catch (err) {
+      setActionBanner({
+        type: 'error',
+        text: getApiErrorMessage(err, 'Could not delete SKU.'),
+      });
+    } finally {
+      setDeletingProduct(false);
+    }
+  };
+
+  const handleRestoreSku = async (prod) => {
+    try {
+      await catalogueApi.updateProduct(prod.id, { is_active: true });
+      setActionBanner({
+        type: 'success',
+        text: `Restored SKU '${prod.sku}' (${prod.name}) to active catalogue.`,
+      });
+      await loadCatalogue();
+    } catch (err) {
+      setActionBanner({
+        type: 'error',
+        text: getApiErrorMessage(err, 'Could not restore SKU.'),
+      });
     }
   };
 
@@ -426,6 +470,22 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
             <option value="stock_asc">📦 Stock: Low → High</option>
           </select>
 
+          {hasRole(['ADMIN']) && (
+            <button
+              type="button"
+              onClick={() => setShowArchived((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all shrink-0 flex items-center gap-1 ${
+                showArchived
+                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                  : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+              }`}
+              title="Toggle archived/inactive SKUs"
+            >
+              <Archive className="w-3.5 h-3.5" />
+              <span>{showArchived ? 'Showing Archived' : 'Show Archived'}</span>
+            </button>
+          )}
+
           {/* Reset Slicers */}
           {(searchTerm || selectedCategory !== 'ALL' || selectedBrand !== 'ALL' || currentSortKey !== 'name_asc') && (
             <button
@@ -592,6 +652,21 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
               <option value="stock_asc">📦 Stock (Low-High)</option>
             </select>
 
+            {hasRole(['ADMIN']) && (
+              <button
+                type="button"
+                onClick={() => setShowArchived((v) => !v)}
+                className={`px-2 py-1.5 rounded-xl text-[11px] font-bold border transition-all shrink-0 flex items-center gap-1 ${
+                  showArchived
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : 'bg-slate-950 text-slate-400 border-slate-800'
+                }`}
+              >
+                <Archive className="w-3 h-3" />
+                <span>{showArchived ? 'Archived On' : 'Archived'}</span>
+              </button>
+            )}
+
             {(searchTerm || selectedCategory !== 'ALL' || selectedBrand !== 'ALL' || currentSortKey !== 'name_asc') && (
               <button
                 onClick={() => {
@@ -745,16 +820,37 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
                                     </div>
 
                                     {hasRole(['ADMIN', 'OPERATOR']) && (
-                                      <button
-                                        onClick={() => {
-                                          setProductToEdit(prod);
-                                          setProductModalOpen(true);
-                                        }}
-                                        className="p-1.5 text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
-                                        title="Edit SKU"
-                                      >
-                                        <Edit3 className="w-3.5 h-3.5" />
-                                      </button>
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          onClick={() => {
+                                            setProductToEdit(prod);
+                                            setProductModalOpen(true);
+                                          }}
+                                          className="p-1.5 text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
+                                          title="Edit SKU"
+                                        >
+                                          <Edit3 className="w-3.5 h-3.5" />
+                                        </button>
+                                        {hasRole(['ADMIN']) && (
+                                          prod.is_active ? (
+                                            <button
+                                              onClick={() => setDeleteTargetProduct(prod)}
+                                              className="p-1.5 text-rose-400 hover:text-white bg-rose-500/10 hover:bg-rose-600 rounded-lg transition-colors"
+                                              title="Delete or Archive SKU"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                          ) : (
+                                            <button
+                                              onClick={() => handleRestoreSku(prod)}
+                                              className="p-1.5 text-emerald-400 hover:text-white bg-emerald-500/10 hover:bg-emerald-600 rounded-lg transition-colors"
+                                              title="Restore SKU"
+                                            >
+                                              <RotateCcw className="w-3.5 h-3.5" />
+                                            </button>
+                                          )
+                                        )}
+                                      </div>
                                     )}
                                   </div>
                                 </div>
@@ -927,6 +1023,25 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
                                       <Edit3 className="w-3.5 h-3.5" />
                                     </button>
                                   )}
+                                  {hasRole(['ADMIN']) && (
+                                    prod.is_active ? (
+                                      <button
+                                        onClick={() => setDeleteTargetProduct(prod)}
+                                        className="p-1 text-rose-400 hover:text-white bg-rose-500/10 hover:bg-rose-600 rounded transition-colors"
+                                        title="Delete or Archive SKU"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    ) : (
+                                      <button
+                                        onClick={() => handleRestoreSku(prod)}
+                                        className="p-1 text-emerald-400 hover:text-white bg-emerald-500/10 hover:bg-emerald-600 rounded transition-colors"
+                                        title="Restore SKU"
+                                      >
+                                        <RotateCcw className="w-3.5 h-3.5" />
+                                      </button>
+                                    )
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -981,9 +1096,32 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
                       )}
                     </button>
                   </div>
-                  <div className="text-right">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 uppercase font-bold block">Stock</span>
-                    <span className="text-xs font-bold text-slate-900 dark:text-slate-200 font-mono">{prod.current_stock || 0} pk</span>
+                  <div className="text-right flex items-center gap-2">
+                    <div>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400 uppercase font-bold block">Stock</span>
+                      <span className="text-xs font-bold text-slate-900 dark:text-slate-200 font-mono">{prod.current_stock || 0} pk</span>
+                    </div>
+                    {hasRole(['ADMIN']) && (
+                      prod.is_active ? (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTargetProduct(prod)}
+                          className="p-1.5 text-rose-500 hover:text-white bg-rose-500/10 hover:bg-rose-600 rounded-lg transition-colors"
+                          title="Delete or Archive SKU"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreSku(prod)}
+                          className="p-1.5 text-emerald-500 hover:text-white bg-emerald-500/10 hover:bg-emerald-600 rounded-lg transition-colors"
+                          title="Restore SKU"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      )
+                    )}
                   </div>
                 </div>
               </div>
@@ -1035,6 +1173,59 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
         categories={categories}
         products={products}
       />
+
+      {/* ─── ACTION FEEDBACK BANNER ─── */}
+      {actionBanner && (
+        <div className="fixed bottom-20 md:bottom-6 right-4 z-50 max-w-md animate-in fade-in slide-in-from-bottom-4 duration-200">
+          <div className={`px-4 py-3 rounded-xl border shadow-2xl flex items-start gap-3 text-xs font-semibold ${
+            actionBanner.type === 'error'
+              ? 'bg-rose-950/95 border-rose-500/50 text-rose-200'
+              : 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200'
+          }`}>
+            <span className="flex-1">{actionBanner.text}</span>
+            <button onClick={() => setActionBanner(null)} className="text-slate-400 hover:text-white font-bold">✕</button>
+          </div>
+        </div>
+      )}
+
+      {/* ─── DELETE / ARCHIVE SKU CONFIRMATION MODAL ─── */}
+      {deleteTargetProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-3 shadow-2xl">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-white">Delete / Archive SKU?</h3>
+                <p className="text-xs font-mono text-amber-400">{deleteTargetProduct.sku} • {deleteTargetProduct.name}</p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              If this SKU has never been used on any invoice, order, purchase bill, or stock movement, it will be <strong>permanently deleted</strong>.
+              If it has transaction history, it will be safely <strong>archived</strong> (hidden from billing &amp; active catalogue) so old records stay intact.
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                disabled={deletingProduct}
+                onClick={() => setDeleteTargetProduct(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingProduct}
+                onClick={handleConfirmDeleteSku}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black disabled:opacity-50"
+              >
+                {deletingProduct ? 'Processing...' : 'Confirm Delete / Archive'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

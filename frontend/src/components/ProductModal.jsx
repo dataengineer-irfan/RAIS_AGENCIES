@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { X, Package, CheckCircle2, DollarSign, Tag, Boxes, AlertCircle } from 'lucide-react';
+import { X, Package, CheckCircle2, DollarSign, Tag, Boxes, AlertCircle, Trash2 } from 'lucide-react';
 import { catalogueApi, getApiErrorMessage } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 export const ProductModal = ({ isOpen, onClose, productToEdit, categories = [], onProductSaved }) => {
+  const { hasRole } = useAuth();
   const [internalCategories, setInternalCategories] = useState([]);
   const [name, setName] = useState('');
   const [categoryId, setCategoryId] = useState('');
@@ -20,6 +22,8 @@ export const ProductModal = ({ isOpen, onClose, productToEdit, categories = [], 
 
   const [formMode, setFormMode] = useState('FAST'); // 'FAST' or 'FULL'
   const [loading, setLoading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState(null);
 
@@ -94,6 +98,8 @@ export const ProductModal = ({ isOpen, onClose, productToEdit, categories = [], 
         }
         setError('');
         setSuccessMsg(null);
+        setConfirmDelete(false);
+        setDeleting(false);
       };
 
       initData();
@@ -616,21 +622,72 @@ export const ProductModal = ({ isOpen, onClose, productToEdit, categories = [], 
       )}
 
           {/* Footer Actions */}
-          <div className="pt-4 border-t border-slate-800 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-lg uppercase tracking-wider transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg uppercase tracking-wider shadow-lg shadow-amber-500/20 flex items-center gap-2 transition-all transform active:scale-95"
-            >
-              {loading ? 'Saving...' : productToEdit ? 'Update Product' : 'Add to Catalogue'}
-            </button>
+          <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              {productToEdit?.id && hasRole(['ADMIN']) && (
+                confirmDelete ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={async () => {
+                        setDeleting(true);
+                        setError('');
+                        try {
+                          const res = await catalogueApi.deleteProduct(productToEdit.id);
+                          setSuccessMsg(res?.message || 'SKU deleted/archived.');
+                          setConfirmDelete(false);
+                          setTimeout(() => {
+                            if (onProductSaved) onProductSaved();
+                            onClose();
+                          }, 700);
+                        } catch (err) {
+                          setError(getApiErrorMessage(err, 'Failed to delete SKU.'));
+                        } finally {
+                          setDeleting(false);
+                        }
+                      }}
+                      className="px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-black rounded-lg uppercase tracking-wider transition-colors disabled:opacity-50"
+                    >
+                      {deleting ? 'Removing...' : 'Confirm Delete / Archive'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="px-2.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold rounded-lg"
+                    >
+                      Keep
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="px-3 py-2 bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors"
+                    title="Delete unused SKU or archive if used in past bills"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete SKU</span>
+                  </button>
+                )
+              )}
+            </div>
+            <div className="flex items-center gap-3 ml-auto">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-lg uppercase tracking-wider transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={loading || deleting}
+                className="px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg uppercase tracking-wider shadow-lg shadow-amber-500/20 flex items-center gap-2 transition-all transform active:scale-95 disabled:opacity-50"
+              >
+                {loading ? 'Saving...' : productToEdit ? 'Update Product' : 'Add to Catalogue'}
+              </button>
+            </div>
           </div>
         </form>
       </div>

@@ -404,11 +404,21 @@ export const catalogueApi = {
     return cachedGet(`/catalogue/products/${id}`);
   },
   createProduct: async (data) => {
+    clearApiCache();
+    try { localStorage.removeItem('rais_cached_products'); } catch (_) {}
     const res = await api.post('/catalogue/products', data);
     return res.data;
   },
   updateProduct: async (id, data) => {
+    clearApiCache();
+    try { localStorage.removeItem('rais_cached_products'); } catch (_) {}
     const res = await api.put(`/catalogue/products/${id}`, data);
+    return res.data;
+  },
+  deleteProduct: async (id) => {
+    clearApiCache();
+    try { localStorage.removeItem('rais_cached_products'); } catch (_) {}
+    const res = await api.delete(`/catalogue/products/${id}`);
     return res.data;
   }
 };

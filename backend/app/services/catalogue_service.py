@@ -139,3 +139,83 @@ class CatalogueService:
         db.commit()
         db.refresh(product)
         return product
+
+    @staticmethod
+    def delete_or_archive_product(db: Session, product_id: str, user_id: Optional[str] = None) -> dict:
+        """
+        Safely deletes an unused SKU, or archives it (is_active=False) if it has
+        existing invoice, order, quotation, purchase, or stock ledger history.
+        """
+        from app.models.invoice import InvoiceItem
+        from app.models.order import OrderItem
+        from app.models.quotation import QuotationItem
+        from app.models.purchase import PurchaseItem
+        from app.models.inventory import StockMovement
+        from app.models.purchase_price_history import PurchasePriceHistory
+        from app.models.product_alias import ProductAlias
+        from app.models.analytics import ProductPerformanceSnapshot
+
+        product = CatalogueService.get_product_by_id(db, product_id)
+        has_history = any([
+            db.query(InvoiceItem.id).filter(InvoiceItem.product_id == product_id).first() is not None,
+            db.query(OrderItem.id).filter(OrderItem.product_id == product_id).first() is not None,
+            db.query(QuotationItem.id).filter(QuotationItem.product_id == product_id).first() is not None,
+            db.query(PurchaseItem.id).filter(PurchaseItem.product_id == product_id).first() is not None,
+            db.query(StockMovement.id).filter(StockMovement.product_id == product_id).first() is not None,
+            db.query(PurchasePriceHistory.id).filter(PurchasePriceHistory.product_id == product_id).first() is not None,
+        ])
+
+        if has_history:
+            if product.is_active:
+                product.is_active = False
+                db.flush()
+                AuditService.log(
+                    db,
+                    AuditAction.UPDATE,
+                    "Product",
+                    product.id,
+                    user_id=user_id,
+                    before_state={"is_active": True},
+                    after_state={"is_active": False, "reason": "archived_due_to_history"},
+                )
+                db.commit()
+            return {
+                "action": "archived",
+                "product_id": product.id,
+                "sku": product.sku,
+                "name": product.name,
+                "message": (
+                    f"SKU '{product.sku}' ({product.name}) has existing bills, purchases, or stock movements, "
+                    "so it was archived (hidden from billing & active catalogue) to preserve records."
+                ),
+            }
+
+        before_state = {
+            "sku": product.sku,
+            "name": product.name,
+            "base_price": str(product.base_price),
+        }
+        sku_code = product.sku
+        prod_name = product.name
+
+        # Remove non-transactional helper metadata before hard-deleting the unused SKU
+        db.query(ProductAlias).filter(ProductAlias.product_id == product_id).delete(synchronize_session=False)
+        db.query(ProductPerformanceSnapshot).filter(ProductPerformanceSnapshot.product_id == product_id).delete(synchronize_session=False)
+        db.delete(product)
+        db.flush()
+        AuditService.log(
+            db,
+            AuditAction.DELETE,
+            "Product",
+            product_id,
+            user_id=user_id,
+            before_state=before_state,
+        )
+        db.commit()
+        return {
+            "action": "deleted",
+            "product_id": product_id,
+            "sku": sku_code,
+            "name": prod_name,
+            "message": f"SKU '{sku_code}' ({prod_name}) had no transaction history and was permanently deleted.",
+        }
