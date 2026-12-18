@@ -30,19 +30,9 @@ env_path = os.path.join(BACKEND_DIR, ".env")
 if os.path.exists(env_path):
     load_dotenv(env_path)
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from app.core.config import settings
-from app.models import (
-    Customer, Product, Category,
-    Order, OrderItem,
-    Quotation, QuotationItem,
-    Invoice, InvoiceItem,
-    Payment, PaymentAllocation,
-    StockMovement, AuditLog,
-    SystemSetting, DocumentSequence,
-    User
-)
+# Lazy-imported inside run_backup() only when direct DB extraction runs so
+# local runs safely fall back to the Render Cloud API without triggering
+# app.core.database's production-host import guard.
 
 # Custom JSON encoder for SQLAlchemy types
 class AlchemyEncoder(json.JSONEncoder):
@@ -183,9 +173,6 @@ def run_backup():
 
     # 1. Database Connection Check
     db_url = os.environ.get("DATABASE_URL")
-    if not db_url and os.path.exists(env_path):
-        db_url = settings.DATABASE_URL
-
     use_direct_db = False
     db = None
 
@@ -193,14 +180,30 @@ def run_backup():
         try:
             safe_url = db_url.split("@")[-1] if "@" in db_url else "database"
             print(f"🔌 Connecting to Database ({safe_url})...")
-            from sqlalchemy import text
+            from sqlalchemy import create_engine, text
+            from sqlalchemy.orm import sessionmaker
+            from app.models import (
+                Customer, Product, Category,
+                Order, OrderItem,
+                Quotation, QuotationItem,
+                Invoice, InvoiceItem,
+                Payment, PaymentAllocation,
+                StockMovement, AuditLog,
+                SystemSetting, DocumentSequence,
+                CustomerLedgerEntry,
+                User,
+            )
+            from app.models.purchase import Purchase, PurchaseItem
+            from app.models.vendor_accounting import VendorPayment, ContraSettlement, PurchaseReturn
+            from app.models.product_alias import ProductAlias
+            from app.models.purchase_price_history import PurchasePriceHistory
             engine = create_engine(db_url, pool_pre_ping=True, connect_args={"connect_timeout": 10})
             SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
             db = SessionLocal()
             db.execute(text("SELECT 1"))
             use_direct_db = True
         except Exception as conn_err:
-            print(f"  ⚠️ Direct database connection failed: {conn_err}")
+            print(f"  ⚠️ Direct database connection unavailable: {conn_err}")
             print("  🔄 Gracefully falling back to Production API snapshot...")
             use_direct_db = False
             if db:
@@ -255,7 +258,15 @@ def run_backup():
         ("invoice_items", InvoiceItem),
         ("payments", Payment),
         ("payment_allocations", PaymentAllocation),
+        ("customer_ledger_entries", CustomerLedgerEntry),
         ("stock_movements", StockMovement),
+        ("purchases", Purchase),
+        ("purchase_items", PurchaseItem),
+        ("vendor_payments", VendorPayment),
+        ("contra_settlements", ContraSettlement),
+        ("purchase_returns", PurchaseReturn),
+        ("product_aliases", ProductAlias),
+        ("purchase_price_history", PurchasePriceHistory),
         ("audit_logs", AuditLog),
         ("system_settings", SystemSetting),
         ("document_sequences", DocumentSequence),

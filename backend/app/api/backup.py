@@ -16,8 +16,13 @@ from app.models import (
     Invoice, InvoiceItem,
     Payment, PaymentAllocation,
     StockMovement, AuditLog,
-    SystemSetting, DocumentSequence
+    SystemSetting, DocumentSequence,
+    CustomerLedgerEntry,
 )
+from app.models.purchase import Purchase, PurchaseItem
+from app.models.vendor_accounting import VendorPayment, ContraSettlement, PurchaseReturn
+from app.models.product_alias import ProductAlias
+from app.models.purchase_price_history import PurchasePriceHistory
 from app.services.audit_service import AuditService
 from app.domain.enums import AuditAction, UserRole
 from app.api.deps import require_operator_or_admin
@@ -67,6 +72,8 @@ def get_backup_status(
         ("payments", Payment),
         ("payment_allocations", PaymentAllocation),
         ("stock_movements", StockMovement),
+        ("purchases", Purchase),
+        ("vendor_payments", VendorPayment),
         ("audit_logs", AuditLog),
         ("users", User)
     ]
@@ -146,7 +153,15 @@ def export_database_backup(
         ("invoice_items", InvoiceItem),
         ("payments", Payment),
         ("payment_allocations", PaymentAllocation),
+        ("customer_ledger_entries", CustomerLedgerEntry),
         ("stock_movements", StockMovement),
+        ("purchases", Purchase),
+        ("purchase_items", PurchaseItem),
+        ("vendor_payments", VendorPayment),
+        ("contra_settlements", ContraSettlement),
+        ("purchase_returns", PurchaseReturn),
+        ("product_aliases", ProductAlias),
+        ("purchase_price_history", PurchasePriceHistory),
         ("audit_logs", AuditLog),
         ("system_settings", SystemSetting),
         ("document_sequences", DocumentSequence),
