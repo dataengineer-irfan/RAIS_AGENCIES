@@ -54,6 +54,13 @@ class RecommendationService:
 
         try:
             detected_affinities = set()
+            is_cash_account = False
+
+            if customer_id:
+                cust_bname = db.query(Customer.business_name).filter(Customer.id == customer_id).scalar()
+                if cust_bname:
+                    import re
+                    is_cash_account = bool(re.search(r"\bcash\b|\bwalk[-\s]*in\b|\bcounter\s*(sale|account|customer)\b|\bretail\s*(account|customer)\b", cust_bname, re.IGNORECASE))
 
             # Query names and SKUs of explicitly excluded product IDs to extract purchased categories
             excluded_prods = []
@@ -159,7 +166,7 @@ class RecommendationService:
 
             # Also flag box-family by description when product_id mapping is missing
             if has_any_box:
-                excluded_sku_prefixes.add("RAIS-BOX")
+                excluded_sku_prefixes.update({"RAIS-BOX", "RAIS-BKT", "RAIS-PAC-PIZZ", "RAIS-PAC-PLAI", "RAIS-PAC-BUKE"})
 
             # Strict Negative Disqualification Keywords: Any product containing these is DISALLOWED
             blacklisted_keywords = set()
@@ -215,6 +222,14 @@ class RecommendationService:
                     if p_sku.startswith(pfx + "-") or p_sku == pfx:
                         return True
                 p_name = (prod.name or "").upper()
+                p_unit = (prod.packaging_unit or "").upper()
+                if is_cash_account:
+                    if (
+                        any(w in p_name for w in ["BOX", "BUCKET", "BUKET", "CONTAINER", "BUTTER PAPER", "GREASEPROOF", "1000 SHEETS", "MAYONIES CUP"])
+                        or any(p_sku.startswith(pfx) for pfx in ("RAIS-BOX-", "RAIS-BKT-", "RAIS-PAC-PIZZ", "RAIS-PAC-PLAI", "RAIS-PAC-BUKE", "RAIS-PAC-MAYO", "RAIS-PKG-", "RAIS-PAC-01", "RAIS-PAC-08", "RAIS-PAC-BUT", "RAIS-BUT-01"))
+                        or any(sz in f"{p_name} {p_unit}" for sz in ["5 KG", "5 LTR", "2.9 KG", "1000 SHEETS"])
+                    ):
+                        return True
                 for b_kw in blacklisted_keywords:
                     if b_kw in p_name:
                         return True
@@ -235,56 +250,60 @@ class RecommendationService:
             target_skus = []
             target_keywords = []
 
-            # ── 1. PIZZA AFFINITY ──
-            if "PIZZA" in detected_affinities or has_pizza_box or has_cheese or has_pizza_sauce:
-                if has_pizza_box:
-                    # They already bought Pizza Boxes! Recommend Oregano, Mozzarella Cheese, or Pizza Sauce!
-                    target_skus.extend(["RAIS-BRD-04", "RAIS-SAU-06", "RAIS-CHS-01", "RAIS-CHS-02"])
-                    target_keywords.extend(["OREGANO", "MOZZARELLA", "PIZZA SAUCE"])
-                else:
-                    # They bought pizza ingredients; recommend boxes first, then seasonings
-                    target_skus.extend(["RAIS-BOX-01", "RAIS-BOX-03", "RAIS-SAU-06", "RAIS-CHS-01"])
-                    target_keywords.extend(["PIZZA BOX", "OREGANO", "MOZZARELLA"])
+            if is_cash_account:
+                target_skus.extend(["RAIS-VEG-01", "RAIS-BRD-03", "RAIS-VEG-03", "RAIS-SAU-04", "RAIS-SAU-01", "RAIS-BRD-04"])
+                target_keywords.extend(["FRIES", "PERI PERI", "MOMO", "KETCHUP", "MAYO", "OREGANO"])
+            else:
+                # ── 1. PIZZA AFFINITY ──
+                if "PIZZA" in detected_affinities or has_pizza_box or has_cheese or has_pizza_sauce:
+                    if has_pizza_box:
+                        # They already bought Pizza Boxes! Recommend Oregano, Mozzarella Cheese, or Pizza Sauce!
+                        target_skus.extend(["RAIS-BRD-04", "RAIS-SAU-06", "RAIS-CHS-01", "RAIS-CHS-02"])
+                        target_keywords.extend(["OREGANO", "MOZZARELLA", "PIZZA SAUCE"])
+                    else:
+                        # They bought pizza ingredients; recommend boxes first, then seasonings
+                        target_skus.extend(["RAIS-BOX-01", "RAIS-BOX-03", "RAIS-SAU-06", "RAIS-CHS-01"])
+                        target_keywords.extend(["PIZZA BOX", "OREGANO", "MOZZARELLA"])
 
-            # ── 2. BURGER AFFINITY ──
-            if "BURGER" in detected_affinities or has_burger_box or has_patty or has_mayo:
-                if has_burger_box:
-                    # They already bought Burger Boxes! Recommend Mayo, French Fries, Peri Peri, or Patties!
-                    target_skus.extend(["RAIS-SAU-04", "RAIS-SAU-08", "RAIS-VEG-01", "RAIS-BRD-03", "RAIS-VEG-04", "RAIS-CHK-03"])
-                    target_keywords.extend(["MAYO", "FRIES", "PERI PERI", "PATTY"])
-                else:
-                    # They bought patties/mayo; recommend printed boxes, then sides
-                    target_skus.extend(["RAIS-BOX-02", "RAIS-BOX-04", "RAIS-BOX-05", "RAIS-SAU-04", "RAIS-VEG-01"])
-                    target_keywords.extend(["BURGER BOX", "MAYO", "FRIES"])
+                # ── 2. BURGER AFFINITY ──
+                if "BURGER" in detected_affinities or has_burger_box or has_patty or has_mayo:
+                    if has_burger_box:
+                        # They already bought Burger Boxes! Recommend Mayo, French Fries, Peri Peri, or Patties!
+                        target_skus.extend(["RAIS-SAU-04", "RAIS-SAU-08", "RAIS-VEG-01", "RAIS-BRD-03", "RAIS-VEG-04", "RAIS-CHK-03"])
+                        target_keywords.extend(["MAYO", "FRIES", "PERI PERI", "PATTY"])
+                    else:
+                        # They bought patties/mayo; recommend printed boxes, then sides
+                        target_skus.extend(["RAIS-BOX-02", "RAIS-BOX-04", "RAIS-BOX-05", "RAIS-SAU-04", "RAIS-VEG-01"])
+                        target_keywords.extend(["BURGER BOX", "MAYO", "FRIES"])
 
-            # ── 3. FRIED CHICKEN / BROASTED ──
-            if "FRIED_CHICKEN" in detected_affinities or has_breading or has_chicken_bucket:
-                if has_chicken_bucket:
-                    target_skus.extend(["RAIS-BRD-04", "RAIS-BRD-05", "RAIS-BRD-03"])
-                    target_keywords.extend(["BREADING", "MARINADE", "PERI PERI"])
-                else:
-                    target_skus.extend(["RAIS-BKT-01", "RAIS-BOX-06", "RAIS-BRD-03"])
-                    target_keywords.extend(["BUCKET", "PERI PERI"])
+                # ── 3. FRIED CHICKEN / BROASTED ──
+                if "FRIED_CHICKEN" in detected_affinities or has_breading or has_chicken_bucket:
+                    if has_chicken_bucket:
+                        target_skus.extend(["RAIS-BRD-04", "RAIS-BRD-05", "RAIS-BRD-03"])
+                        target_keywords.extend(["BREADING", "MARINADE", "PERI PERI"])
+                    else:
+                        target_skus.extend(["RAIS-BKT-01", "RAIS-BOX-06", "RAIS-BRD-03"])
+                        target_keywords.extend(["BUCKET", "PERI PERI"])
 
-            # ── 4. SHAWARMA / WRAP ──
-            if "WRAP" in detected_affinities or has_tortilla or has_butter_paper:
-                if has_tortilla:
-                    target_skus.extend(["RAIS-PKG-01", "RAIS-BOX-08", "RAIS-SAU-04"])
-                    target_keywords.extend(["BUTTER PAPER", "MAYO"])
-                else:
-                    target_skus.extend(["RAIS-CHK-01", "RAIS-CHK-02", "RAIS-SAU-04"])
-                    target_keywords.extend(["TORTILLA", "MAYO"])
+                # ── 4. SHAWARMA / WRAP ──
+                if "WRAP" in detected_affinities or has_tortilla or has_butter_paper:
+                    if has_tortilla:
+                        target_skus.extend(["RAIS-PKG-01", "RAIS-BOX-08", "RAIS-SAU-04"])
+                        target_keywords.extend(["BUTTER PAPER", "MAYO"])
+                    else:
+                        target_skus.extend(["RAIS-CHK-01", "RAIS-CHK-02", "RAIS-SAU-04"])
+                        target_keywords.extend(["TORTILLA", "MAYO"])
 
-            # ── 5. SNACKS / SIDES ──
-            if "SNACKS" in detected_affinities or has_fries or has_momos_nuggets:
-                target_skus.extend(["RAIS-BRD-03", "RAIS-SAU-01", "RAIS-SAU-03"])
-                target_keywords.extend(["PERI PERI", "KETCHUP"])
+                # ── 5. SNACKS / SIDES ──
+                if "SNACKS" in detected_affinities or has_fries or has_momos_nuggets:
+                    target_skus.extend(["RAIS-BRD-03", "RAIS-SAU-01", "RAIS-SAU-03"])
+                    target_keywords.extend(["PERI PERI", "KETCHUP"])
 
-            # Universal high-margin depot staples if nothing matched above
-            universal_fallbacks = ["RAIS-BRD-03", "RAIS-SAU-04", "RAIS-CHS-01", "RAIS-VEG-01"]
-            for u_sku in universal_fallbacks:
-                if u_sku not in target_skus:
-                    target_skus.append(u_sku)
+                # Universal high-margin depot staples if nothing matched above
+                universal_fallbacks = ["RAIS-BRD-03", "RAIS-SAU-04", "RAIS-CHS-01", "RAIS-VEG-01"]
+                for u_sku in universal_fallbacks:
+                    if u_sku not in target_skus:
+                        target_skus.append(u_sku)
 
             # Step A: Match against prioritized target SKUs that pass the disqualification filter
             for sku in target_skus:

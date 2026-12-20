@@ -100,6 +100,58 @@ export const formatCustomerDisplayName = (businessName, contactPerson) => {
   return `${bName} (${cPerson})`;
 };
 
+const _isCashOrWalkInAccount = (customerContextText = '') => {
+  const txt = String(customerContextText || '').trim();
+  if (!txt) return false;
+  return /\bcash\b|\bwalk[-\s]*in\b|\bcounter\s*(sale|account|customer)\b|\bretail\s*(account|customer)\b/i.test(txt);
+};
+
+const _isBulkCommercialItem = (name = '', sku = '', unit = '') => {
+  const cn = String(name || '').toUpperCase();
+  const cs = String(sku || '').toUpperCase().trim();
+  const cu = String(unit || '').toUpperCase();
+  if (/\bBOX(ES)?\b|BUCKET|BUKET|CONTAINER/i.test(cn)) return true;
+  if (/^RAIS-(BOX|BKT)-|^RAIS-PAC-(PIZZ|PLAI|BUKE)/i.test(cs)) return true;
+  if (/BUTTER\s*PAPER|GREASEPROOF|1000\s*SHEETS|MAYONIES\s*CUP|MAYO.*CUP/i.test(cn)) return true;
+  if (/^RAIS-(PKG|PAC-MAYO|PAC-01|PAC-08|PAC-BUT|BUT-01)/i.test(cs)) return true;
+  if (/\b(5\s*KG|5\s*LTR|2\.9\s*KG|1000\s*SHEETS)\b/i.test(`${cn} ${cu}`)) return true;
+  return false;
+};
+
+const _getCrossSellFamily = (name = '', sku = '') => {
+  const cn = String(name || '').toUpperCase();
+  const cs = String(sku || '').toUpperCase().trim();
+  if (/PIZZA\s*BOX/i.test(cn) || cs.startsWith('RAIS-PAC-PIZZ') || cs.startsWith('RAIS-PAC-PLAI') || cs === 'RAIS-BOX-01' || cs === 'RAIS-BOX-03' || cs === 'RAIS-BOX-06') return 'PIZZA_BOX';
+  if (/BURGER\s*BOX/i.test(cn) || cs === 'RAIS-BOX-04' || cs === 'RAIS-BOX-05') return 'BURGER_BOX';
+  if (/BUCKET|BUKET|CHICKEN\s*BOX/i.test(cn) || cs.startsWith('RAIS-BKT-') || cs.startsWith('RAIS-PAC-BUKE') || cs === 'RAIS-BOX-02') return 'BUCKET_BOX';
+  if (/\bBOX(ES)?\b/i.test(cn) || cs.startsWith('RAIS-BOX-')) return 'BOX_OTHER';
+  if (/TORTILLA|TORTILLAH|WRAP/i.test(cn)) return 'TORTILLA';
+  if (/FRIES/i.test(cn)) return 'FRIES';
+  if (/KETCHUP|KECHUP/i.test(cn)) return 'KETCHUP';
+  if (/MAYO|MAYONNAISE|MAYONIES/i.test(cn)) return 'MAYO';
+  if (/CHEESE\s*SHOT/i.test(cn)) return 'CHEESE_SHOTS';
+  if (/CHEESY.*TRIANGLE|CORN\s*TRIANGLE/i.test(cn)) return 'CORN_TRIANGLE';
+  if (/VEGGIE\s*BITE|VEGGIE\s*BALL/i.test(cn)) return 'VEGGIE_BITES';
+  if (/MOZZARELLA|MOZEROLLA|CHEESE\s*SLICE|DICED\s*CHEESE|CREAMY\s*CHEESE/i.test(cn)) return 'CHEESE';
+  if (/PERI\s*PERI/i.test(cn)) return 'PERI_PERI';
+  if (/OREGANO/i.test(cn)) return 'OREGANO';
+  if (/CHILLI\s*FLAKES|CHILLY\s*FLAKES/i.test(cn)) return 'CHILLI_FLAKES';
+  if (/BUTTER\s*PAPER|GREASEPROOF/i.test(cn)) return 'BUTTER_PAPER';
+  if (/TISSUE/i.test(cn)) return 'TISSUE';
+  if (/MOMO/i.test(cn)) return 'MOMOS';
+  if (/NUGGET/i.test(cn)) return 'NUGGETS';
+  if (/PATTY|PATTIES/i.test(cn)) return 'PATTY';
+  if (/BREADING|MARINADE/i.test(cn)) return 'BREADING';
+  if (/PIZZA.*SAUCE|PASTA.*SAUCE/i.test(cn)) return 'PIZZA_SAUCE';
+  if (/SWEET\s*CORN|BABY\s*CORN/i.test(cn)) return 'CORN';
+  if (/MOJITO|CURACAO|BLUECUR|CRUSH|LIME\s*(AND|&)\s*MINT/i.test(cn) || cs.startsWith('RAIS-MOJ-')) return 'SYRUP';
+  if (/SMILES/i.test(cn)) return 'SMILES';
+  if (/SPRING\s*ROLL/i.test(cn)) return 'SPRING_ROLL';
+  return cs || cn.replace(/[^A-Z0-9]+/g, '_');
+};
+
+const _isBoxFamily = (fam) => fam === 'PIZZA_BOX' || fam === 'BURGER_BOX' || fam === 'BUCKET_BOX' || fam === 'BOX_OTHER';
+
 export const deriveRestockSuggestion = (
   items = [], 
   products = [], 
@@ -107,15 +159,29 @@ export const deriveRestockSuggestion = (
   customerContextText = '',
   recentPurchases = null
 ) => {
+  const isCashAccount = _isCashOrWalkInAccount(customerContextText);
+  const billHasBox = (items || []).some((it) => _isBoxFamily(_getCrossSellFamily(it?.item_description || it?.product_name || it?.name, it?.sku)));
+
   if (explicitSuggestion) {
-    const s = { ...explicitSuggestion };
-    if (!s.image_url) s.image_url = getProductImageUrl(s);
-    if (!s.telugu_note) s.telugu_note = getTeluguCompanionPhrase(s.name);
-    // Sanitize packaging unit if box has KG
-    if (/BOX|BUCKET|CONTAINER/i.test(s.name || '') && /KG/i.test(s.packaging_unit || '')) {
-      s.packaging_unit = '100 NOS';
+    const expName = explicitSuggestion.name || '';
+    const expSku = explicitSuggestion.sku || '';
+    const expFam = _getCrossSellFamily(expName, expSku);
+    const sameItemOnBill = (items || []).some((it) =>
+      (explicitSuggestion.id && String(it?.product_id) === String(explicitSuggestion.id)) ||
+      (expSku && it?.sku && String(it.sku).toUpperCase().trim() === expSku.toUpperCase().trim()) ||
+      (_isBoxFamily(expFam) && billHasBox)
+    );
+    const blockedForCash = isCashAccount && _isBulkCommercialItem(expName, expSku, explicitSuggestion.packaging_unit);
+    if (!sameItemOnBill && !blockedForCash) {
+      const s = { ...explicitSuggestion };
+      if (!s.image_url) s.image_url = getProductImageUrl(s);
+      if (!s.telugu_note) s.telugu_note = getTeluguCompanionPhrase(s.name);
+      // Sanitize packaging unit if box has KG
+      if (/BOX|BUCKET|CONTAINER/i.test(s.name || '') && /KG/i.test(s.packaging_unit || '')) {
+        s.packaging_unit = '100 NOS';
+      }
+      return s;
     }
-    return s;
   }
 
   // Fallback to cached product catalogue from localStorage if not provided
@@ -238,8 +304,11 @@ export const deriveRestockSuggestion = (
     if (cSku && (purchasedSkus.has(cSku) || recentSkus.has(cSku))) return true;
 
     const cName = (candidate.name || '').toUpperCase();
+    // Cash/walk-in accounts: never suggest wholesale takeaway boxes or bulk B2B catering packaging
+    if (isCashAccount && _isBulkCommercialItem(cName, cSku, candidate.packaging_unit)) return true;
+
     // SKU-prefix family & Takeaway Box exclusion: if customer bought ANY box, block ALL takeaway boxes/buckets
-    const isTakeawayBox = (/BOX|BUCKET/i.test(cName) || cSku.startsWith('RAIS-BOX-') || cSku.startsWith('RAIS-BKT-')) && !/BUTTER\s*PAPER|GREASEPROOF|TISSUE/i.test(cName);
+    const isTakeawayBox = (/BOX|BUCKET|BUKET/i.test(cName) || cSku.startsWith('RAIS-BOX-') || cSku.startsWith('RAIS-BKT-') || cSku.startsWith('RAIS-PAC-PIZZ') || cSku.startsWith('RAIS-PAC-PLAI') || cSku.startsWith('RAIS-PAC-BUKE')) && !/BUTTER\s*PAPER|GREASEPROOF|TISSUE/i.test(cName);
     if (hasAnyBox && isTakeawayBox) return true;
 
     if (hasPizzaBox && /PIZZA\s*BOX/i.test(cName)) return true;
@@ -262,6 +331,42 @@ export const deriveRestockSuggestion = (
 
   // 4. Fallback if product catalogue is not loaded
   if (!products || !products.length) {
+    if (isCashAccount) {
+      if (!hasRecentFries) {
+        const pName = 'AMUL FRENCH FRIES 6MM';
+        return {
+          sku: 'RAIS-VEG-01',
+          name: pName,
+          packaging_unit: '2.5 KG PACKET',
+          context_note: 'Best-Selling Snack Side',
+          image_url: getProductImageUrl('RAIS-VEG-01', pName),
+          telugu_note: getTeluguCompanionPhrase(pName),
+          display_text: `📦 *BEST-SELLING SNACK SIDE:* ${pName} (2.5 KG PACKET) — _Ready for immediate delivery_`
+        };
+      }
+      if (!hasRecentPeriPeri) {
+        const pName = 'VKL PERI PERI SPRINKLER';
+        return {
+          sku: 'RAIS-BRD-03',
+          name: pName,
+          packaging_unit: '250 GRAMS PACKET',
+          context_note: 'Top Seasoning for Fries',
+          image_url: getProductImageUrl('RAIS-BRD-03', pName),
+          telugu_note: getTeluguCompanionPhrase(pName),
+          display_text: `📦 *TOP SEASONING FOR FRIES:* ${pName} (250G) — _Ready for immediate delivery_`
+        };
+      }
+      const pName = 'DELMONTE TANDOORI MAYO';
+      return {
+        sku: 'RAIS-SAU-04',
+        name: pName,
+        packaging_unit: '1 KG PACKET',
+        context_note: 'Popular Dip for Snacks',
+        image_url: getProductImageUrl('RAIS-SAU-04', pName),
+        telugu_note: getTeluguCompanionPhrase(pName),
+        display_text: `📦 *POPULAR DIP FOR SNACKS:* ${pName} (1 KG) — _Ready for immediate delivery_`
+      };
+    }
     if (isPizza) {
       if (!hasRecentOregano) {
         const pName = 'BIG BELL OREGANO SEASONING';
@@ -376,9 +481,32 @@ export const deriveRestockSuggestion = (
   let candidate = null;
   let contextNote = 'In Stock at Depot';
 
-  // ── True Complementary Cross-Sell Ladders ──
+  // ── Cash / Walk-In Retail Account Ladder (Zero Boxes / Bulk Catering Packaging) ──
+  if (isCashAccount) {
+    if (isPizza && !hasRecentCheese) {
+      candidate = available.find(p => /MOZZARELLA|MOZEROLLA|CHEESE\s*SLICE/i.test(p.name));
+      if (candidate) contextNote = 'Premium Pizza Mozzarella';
+    }
+    if (!candidate && isPizza) {
+      candidate = available.find(p => /OREGANO|CHILLI\s*FLAKES/i.test(p.name)) ||
+                  available.find(p => /PIZZA.*SAUCE|PASTA.*SAUCE/i.test(p.name)) ||
+                  available.find(p => /FRIES/i.test(p.name));
+      if (candidate) contextNote = 'In Stock for Homemade Pizzas';
+    }
+    if (!candidate) {
+      candidate = available.find(p => /FRIES/i.test(p.name)) ||
+                  available.find(p => /PERI\s*PERI/i.test(p.name)) ||
+                  available.find(p => /MOMO/i.test(p.name)) ||
+                  available.find(p => /NUGGET|VEGGIE\s*BITE|CHEESY.*TRIANGLE/i.test(p.name)) ||
+                  available.find(p => /KETCHUP|MAYO/i.test(p.name)) ||
+                  available[0];
+      if (candidate) contextNote = 'Popular Ready-to-Cook Choice';
+    }
+  }
+
+  // ── True Complementary Cross-Sell Ladders (B2B Outlets) ──
   // A. PIZZA LADDER
-  if (isPizza) {
+  if (!candidate && isPizza) {
     if (hasPizzaBox) {
       // Bought Pizza Boxes -> Suggest Oregano, Mozzarella, or Pizza Sauce
       candidate = available.find(p => /OREGANO/i.test(p.name)) ||
@@ -601,25 +729,52 @@ const _stableHash = (str) => {
 const _isSameFamilyDuplicate = (candidateName = '', candidateSku = '', txUpper = '') => {
   const cn = candidateName.toUpperCase();
   const cs = candidateSku.toUpperCase();
-  const hasAnyBox = /PIZZA\s*BOX|BURGER\s*BOX|CHICKEN\s*BOX|BUCKET|BOX/i.test(txUpper);
-  const isBoxCand = (/BOX|BUCKET/i.test(cn) || cs.startsWith('RAIS-BOX-') || cs.startsWith('RAIS-BKT-')) && !/BUTTER\s*PAPER|GREASEPROOF|TISSUE/i.test(cn);
+  const hasAnyBox = /PIZZA\s*BOX|BURGER\s*BOX|CHICKEN\s*BOX|BUCKET|BUKET|\bBOX\b/i.test(txUpper);
+  const isBoxCand = (/BOX|BUCKET|BUKET/i.test(cn) || cs.startsWith('RAIS-BOX-') || cs.startsWith('RAIS-BKT-') || cs.startsWith('RAIS-PAC-PIZZ') || cs.startsWith('RAIS-PAC-PLAI') || cs.startsWith('RAIS-PAC-BUKE')) && !/BUTTER\s*PAPER|GREASEPROOF|TISSUE/i.test(cn);
   if (hasAnyBox && isBoxCand) return true;
   if (/TORTILLA|TORTILLAH|WRAP/i.test(txUpper) && /TORTILLA|TORTILLAH|WRAP/i.test(cn)) return true;
   if (/FRIES|FRENCH\s*FRIES/i.test(txUpper) && /FRIES/i.test(cn)) return true;
-  if (/KETCHUP/i.test(txUpper) && /KETCHUP/i.test(cn)) return true;
-  if (/MAYO|MAYONNAISE/i.test(txUpper) && /MAYO/i.test(cn)) return true;
-  if (/MOZZARELLA|MOZEROLLA|CHEESE/i.test(txUpper) && /MOZZARELLA|MOZEROLLA/i.test(cn)) return true;
+  if (/KETCHUP|KECHUP/i.test(txUpper) && /KETCHUP|KECHUP/i.test(cn)) return true;
+  if (/MAYO|MAYONNAISE|MAYONIES/i.test(txUpper) && /MAYO|MAYONNAISE|MAYONIES/i.test(cn)) return true;
+  if (/MOZZARELLA|MOZEROLLA|DICED\s*CHEESE|CHEESE\s*SLICE/i.test(txUpper) && /MOZZARELLA|MOZEROLLA|DICED\s*CHEESE|CHEESE\s*SLICE/i.test(cn)) return true;
   if (/PERI\s*PERI/i.test(txUpper) && /PERI\s*PERI/i.test(cn)) return true;
   if (/OREGANO/i.test(txUpper) && /OREGANO/i.test(cn)) return true;
   if (/BUTTER\s*PAPER|GREASEPROOF/i.test(txUpper) && /BUTTER\s*PAPER|GREASEPROOF/i.test(cn)) return true;
-  if (/SWEET\s*CORN|CORN/i.test(txUpper) && /CORN/i.test(cn)) return true;
+  if (/SWEET\s*CORN|BABY\s*CORN/i.test(txUpper) && /SWEET\s*CORN|BABY\s*CORN/i.test(cn)) return true;
+  if (/MOMO/i.test(txUpper) && /MOMO/i.test(cn)) return true;
+  if (/NUGGET/i.test(txUpper) && /NUGGET/i.test(cn)) return true;
   return false;
 };
 
-const _scoreCrossSellCandidate = (candidate, txUpper, billSeed = '') => {
+const _scoreCrossSellCandidate = (candidate, txUpper, billSeed = '', isCashAccount = false) => {
   const cn = (candidate?.name || '').toUpperCase();
   const cs = (candidate?.sku || '').toUpperCase();
   let score = 0;
+
+  if (isCashAccount) {
+    if (_isBulkCommercialItem(cn, cs, candidate?.packaging_unit)) return -999;
+    const boughtPizzaItems = /PIZZA|MOZZARELLA|MOZEROLLA|BASE/i.test(txUpper);
+    const boughtSnacks = /FRIES|MOMO|NUGGET|PATTY|SMILES|BITE|SHOTZ|TRIANGLE/i.test(txUpper);
+    if (boughtPizzaItems) {
+      if (/OREGANO|CHILLI\s*FLAKES/i.test(cn)) score += 86;
+      if (/PIZZA.*SAUCE|PASTA.*SAUCE/i.test(cn)) score += 84;
+      if (/FRIES/i.test(cn)) score += 80;
+      if (/MOMO|VEGGIE\s*BITE|CHEESY.*TRIANGLE|SHOTZ|NUGGET/i.test(cn)) score += 76;
+    } else if (boughtSnacks) {
+      if (/PERI\s*PERI/i.test(cn)) score += 88;
+      if (/KETCHUP|KECHUP/i.test(cn)) score += 84;
+      if (/MAYO|CREAMY\s*CHEESE/i.test(cn)) score += 80;
+      if (/MOMO|NUGGET|VEGGIE\s*BITE|SMILES|SHOTZ|TRIANGLE|PATTY/i.test(cn)) score += 74;
+    }
+    if (/FRIES|MOMO|NUGGET|VEGGIE\s*BITE|CHEESY.*TRIANGLE|SHOTZ|PATTY|SMILES|PERI\s*PERI|KETCHUP|MAYO|OREGANO|MOZZARELLA|CHEESE\s*SLICE/i.test(cn)) {
+      score += 30;
+    }
+    if (/MOJITO|SYRUP|CURACAO|BLUECURCO|CRUSH/i.test(cn) || cs.startsWith('RAIS-MOJ-')) {
+      score -= 10;
+    }
+    const tieBreaker = _stableHash(`${billSeed}|CASH|${cs}|${cn}`) % 17;
+    return score + tieBreaker;
+  }
 
   const isWrapOrCorn = /TORTILLA|TORTILLAH|WRAP|SHAWARMA|ROLL|SWEET\s*CORN/i.test(txUpper);
   const isPizza = /PIZZA|MOZZARELLA|MOZEROLLA|OREGANO|CHILLI\s*FLAKES|PASTA\s*SAUCE/i.test(txUpper);
@@ -684,11 +839,14 @@ export const deriveThreeCrossSells = (
     } catch (_) {}
   }
 
+  const isCashAccount = _isCashOrWalkInAccount(customerContextText);
   const picks = [];
   const usedIds = new Set();
   const usedSkus = new Set();
   const usedNames = new Set();
   const usedCategories = new Set();
+  const usedFamilies = new Set();
+  let usedBoxCard = false;
 
   const itemsUpper = (items || [])
     .map((it) => `${it?.item_description || ''} ${it?.product_name || ''} ${it?.name || ''} ${it?.sku || ''}`)
@@ -700,25 +858,66 @@ export const deriveThreeCrossSells = (
     if (it.sku) usedSkus.add(String(it.sku).toUpperCase());
     const n = (it.item_description || it.product_name || it.name || '').trim().toUpperCase();
     if (n) usedNames.add(n);
+    const fam = _getCrossSellFamily(n, it.sku);
+    if (fam) {
+      usedFamilies.add(fam);
+      if (_isBoxFamily(fam)) usedBoxCard = true;
+    }
   });
 
   const inStockPool = (prodList || []).filter((p) => {
     if (!p || p.is_active === false) return false;
     const stock = p.current_stock ?? p.stock_qty ?? p.available_stock;
     if (stock !== undefined && stock !== null && Number(stock) <= 0) return false;
+    if (isCashAccount && _isBulkCommercialItem(p.name, p.sku, p.packaging_unit)) return false;
     if (usedIds.has(String(p.id))) return false;
     if (p.sku && usedSkus.has(String(p.sku).toUpperCase())) return false;
     if (p.name && usedNames.has(String(p.name).trim().toUpperCase())) return false;
     if (_isSameFamilyDuplicate(p.name, p.sku, itemsUpper)) return false;
+    const candFam = _getCrossSellFamily(p.name, p.sku);
+    if (usedFamilies.has(candFam)) return false;
     return true;
   });
 
   const effectiveSeed = billSeed || `${customerContextText}|${itemsUpper.slice(0, 60)}`;
   const effectiveMenuContext = itemsUpper || String(customerContextText || '').toUpperCase();
   const scoredPool = [...inStockPool]
-    .map((p) => ({ p, score: _scoreCrossSellCandidate(p, effectiveMenuContext, effectiveSeed) }))
+    .map((p) => ({ p, score: _scoreCrossSellCandidate(p, effectiveMenuContext, effectiveSeed, isCashAccount) }))
     .sort((a, b) => b.score - a.score)
     .map((x) => x.p);
+
+  const tryAddPick = (candidate, enforceDistinctCategory = true) => {
+    if (!candidate || picks.length >= 3) return false;
+    if (isCashAccount && _isBulkCommercialItem(candidate.name, candidate.sku, candidate.packaging_unit)) return false;
+    if (candidate.id && usedIds.has(String(candidate.id))) return false;
+    const skuUp = (candidate.sku || '').trim().toUpperCase();
+    const nameUp = (candidate.name || '').trim().toUpperCase();
+    if (skuUp && usedSkus.has(skuUp)) return false;
+    if (nameUp && usedNames.has(nameUp)) return false;
+
+    const fam = _getCrossSellFamily(nameUp, skuUp);
+    if (usedFamilies.has(fam)) return false;
+    if (_isBoxFamily(fam) && usedBoxCard) return false;
+
+    const catKey = String(candidate.category_id || candidate.category_name || (skuUp ? skuUp.split('-').slice(0, 2).join('-') : '') || fam);
+    if (enforceDistinctCategory && usedCategories.has(catKey) && scoredPool.length > 4) return false;
+
+    usedCategories.add(catKey);
+    usedFamilies.add(fam);
+    if (_isBoxFamily(fam)) usedBoxCard = true;
+    if (candidate.id) usedIds.add(String(candidate.id));
+    if (skuUp) usedSkus.add(skuUp);
+    if (nameUp) usedNames.add(nameUp);
+
+    picks.push({
+      ...candidate,
+      id: candidate.id,
+      sku: candidate.sku,
+      name: candidate.name,
+      packaging_unit: _sanitizeCrossSellUnit(candidate),
+    });
+    return true;
+  };
 
   // 1. Prioritize regular customers' earlier favorites (> 10 days ago, not bought today)
   const tenDaysAgoMs = Date.now() - 10 * 24 * 60 * 60 * 1000;
@@ -744,84 +943,38 @@ export const deriveThreeCrossSells = (
 
     for (const p of favPool) {
       if (picks.length >= 2) break;
-      if (usedIds.has(String(p.id))) continue;
-      if (p.sku && usedSkus.has(String(p.sku).toUpperCase())) continue;
-      usedIds.add(String(p.id));
-      if (p.sku) usedSkus.add(String(p.sku).toUpperCase());
-      if (p.name) usedNames.add(String(p.name).trim().toUpperCase());
-      const catKey = String(p.category_id || p.category_name || (p.sku || '').split('-').slice(0, 2).join('-') || p.id);
-      usedCategories.add(catKey);
-      picks.push({
-        id: p.id,
-        sku: p.sku,
-        name: p.name,
-        packaging_unit: _sanitizeCrossSellUnit(p),
-      });
+      tryAddPick(p, false);
     }
   }
 
   // 2. Include context-aware primary companion only if it fits the bill cleanly
   const primary = deriveRestockSuggestion(items, prodList, explicitSuggestion, customerContextText, recentPurchases);
-  if (primary && picks.length < 3 && !_isSameFamilyDuplicate(primary.name, primary.sku, itemsUpper)) {
-    const pNameUp = (primary.name || '').trim().toUpperCase();
-    const pSkuUp = (primary.sku || '').trim().toUpperCase();
-    if (
-      (!primary.id || !usedIds.has(String(primary.id))) &&
-      (!pSkuUp || !usedSkus.has(pSkuUp)) &&
-      (!pNameUp || !usedNames.has(pNameUp))
-    ) {
-      if (primary.id) usedIds.add(String(primary.id));
-      if (pSkuUp) usedSkus.add(pSkuUp);
-      if (pNameUp) usedNames.add(pNameUp);
-      const catKey = String(primary.category_id || primary.category_name || (primary.sku || '').split('-').slice(0, 2).join('-') || pNameUp);
-      usedCategories.add(catKey);
-      picks.push({
-        ...primary,
-        packaging_unit: _sanitizeCrossSellUnit(primary),
-      });
-    }
+  if (primary && !_isSameFamilyDuplicate(primary.name, primary.sku, itemsUpper)) {
+    tryAddPick(primary, false);
   }
 
-  // 3. Pick highest-scoring complementary items from distinct categories
+  // 3. Pick highest-scoring complementary items from distinct categories & distinct product families
   for (const p of scoredPool) {
     if (picks.length >= 3) break;
-    if (usedIds.has(String(p.id))) continue;
-    if (p.sku && usedSkus.has(String(p.sku).toUpperCase())) continue;
-    if (p.name && usedNames.has(String(p.name).trim().toUpperCase())) continue;
-    const catKey = String(p.category_id || p.category_name || (p.sku || '').split('-').slice(0, 2).join('-') || p.id);
-    if (usedCategories.has(catKey) && scoredPool.length > 4) continue;
-    usedCategories.add(catKey);
-    usedIds.add(String(p.id));
-    if (p.sku) usedSkus.add(String(p.sku).toUpperCase());
-    if (p.name) usedNames.add(String(p.name).trim().toUpperCase());
-    picks.push({
-      id: p.id,
-      sku: p.sku,
-      name: p.name,
-      packaging_unit: _sanitizeCrossSellUnit(p),
-    });
+    tryAddPick(p, true);
   }
 
-  // 4. Backfill up to 3 from scoredPool if distinct categories had < 3 items
+  // 4. Backfill up to 3 from scoredPool (relax category uniqueness, NEVER relax product-family uniqueness or cash box guard)
   for (const p of scoredPool) {
     if (picks.length >= 3) break;
-    if (usedIds.has(String(p.id))) continue;
-    if (p.sku && usedSkus.has(String(p.sku).toUpperCase())) continue;
-    if (p.name && usedNames.has(String(p.name).trim().toUpperCase())) continue;
-    usedIds.add(String(p.id));
-    if (p.sku) usedSkus.add(String(p.sku).toUpperCase());
-    if (p.name) usedNames.add(String(p.name).trim().toUpperCase());
-    picks.push({
-      id: p.id,
-      sku: p.sku,
-      name: p.name,
-      packaging_unit: _sanitizeCrossSellUnit(p),
-    });
+    tryAddPick(p, false);
   }
 
   // 5. Curated fallback when local catalogue cache wasn't populated
   const isWrapOrPizza = /TORTILLA|WRAP|PIZZA|MOZZARELLA|CHEESE/i.test(itemsUpper);
-  const curatedFallbacks = isWrapOrPizza
+  const curatedFallbacks = isCashAccount
+    ? [
+        { sku: 'RAIS-VEG-01', name: 'Amul French Fries 6mm', packaging_unit: '2.5 KG PACKET' },
+        { sku: 'RAIS-BRD-03', name: 'VKL Peri Peri Powder', packaging_unit: '250G PACKET' },
+        { sku: 'RAIS-SAU-04', name: 'Delmonte Tandoori Mayo', packaging_unit: '1 KG PACKET' },
+        { sku: 'RAIS-VEG-03', name: 'ITC Veg Momos', packaging_unit: '1 PACKET' },
+      ]
+    : isWrapOrPizza
     ? [
         { sku: 'RAIS-SAU-04', name: 'Delmonte Tandoori Mayo', packaging_unit: '1 KG PACKET' },
         { sku: 'RAIS-PAC-01', name: 'Butter Paper Pack', packaging_unit: '1 PACKET' },
@@ -834,8 +987,8 @@ export const deriveThreeCrossSells = (
       ];
   for (const fb of curatedFallbacks) {
     if (picks.length >= 3) break;
-    if (!usedSkus.has(fb.sku) && !picks.some((x) => x.name.toUpperCase() === fb.name.toUpperCase())) {
-      picks.push({ ...fb, image_url: getProductImageUrl(fb) });
+    if (tryAddPick(fb, false)) {
+      picks[picks.length - 1].image_url = getProductImageUrl(fb);
     }
   }
 
