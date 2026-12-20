@@ -788,7 +788,7 @@ async function computeClientDrilldown(productId, params = {}) {
     let totRows = 0;
 
     const basePrice = Number(targetProduct.base_price || 0);
-    const unitCost = basePrice * 0.8;
+    const unitCost = Number(targetProduct.purchase_cost || targetProduct.landed_cost || (basePrice * 0.8));
 
     invoices.forEach(inv => {
       if (!validStatuses.includes(inv.status)) return;

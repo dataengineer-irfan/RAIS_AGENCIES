@@ -69,16 +69,9 @@ def list_products(
         db, category_id=category_id, search=search, brand=brand,
         active_only=active_only, skip=skip, limit=limit
     )
-    # Fast in-memory cost map lookup
-    cost_rows = db.query(
-        StockMovement.product_id,
-        StockMovement.purchase_cost
-    ).filter(StockMovement.purchase_cost.isnot(None))\
-     .order_by(StockMovement.created_at.desc()).all()
-    cost_map = {}
-    for pid, c in cost_rows:
-        if pid not in cost_map and c is not None:
-            cost_map[pid] = Decimal(str(c))
+    # Authoritative current cost map (Product.purchase_cost -> StockMovement.purchase_cost)
+    from app.services.cost_resolver import build_product_cost_map
+    cost_map = build_product_cost_map(db, products=products)
 
     return [
         ProductResponse(
@@ -91,8 +84,8 @@ def list_products(
             packaging_unit=p.packaging_unit,
             unit_quantity=p.unit_quantity,
             base_price=p.base_price,
-            purchase_cost=p.purchase_cost or cost_map.get(p.id),
-            landed_cost=cost_map.get(p.id) or p.purchase_cost,
+            purchase_cost=cost_map.get(p.id),
+            landed_cost=cost_map.get(p.id),
             tax_rate=p.tax_rate,
             hsn_code=p.hsn_code,
             description=p.description,
@@ -111,10 +104,8 @@ def get_product(
     current_user: User = Depends(require_any_authenticated)
 ):
     p = CatalogueService.get_product_by_id(db, product_id)
-    latest_cost = db.query(StockMovement.purchase_cost)\
-        .filter(StockMovement.product_id == p.id, StockMovement.purchase_cost.isnot(None))\
-        .order_by(StockMovement.created_at.desc()).limit(1).scalar()
-    resolved_cost = p.purchase_cost or (Decimal(str(latest_cost)) if latest_cost is not None else None)
+    from app.services.cost_resolver import resolve_recorded_product_cost
+    resolved_cost = resolve_recorded_product_cost(db, p)
     return ProductResponse(
         id=p.id,
         category_id=p.category_id,
@@ -192,10 +183,8 @@ def update_product(
     current_user: User = Depends(require_operator_or_admin)
 ):
     p = CatalogueService.update_product(db, product_id, data, user_id=current_user.id)
-    latest_cost = db.query(StockMovement.purchase_cost)\
-        .filter(StockMovement.product_id == p.id, StockMovement.purchase_cost.isnot(None))\
-        .order_by(StockMovement.created_at.desc()).limit(1).scalar()
-    resolved_cost = p.purchase_cost or (Decimal(str(latest_cost)) if latest_cost is not None else None)
+    from app.services.cost_resolver import resolve_recorded_product_cost
+    resolved_cost = resolve_recorded_product_cost(db, p)
     return ProductResponse(
         id=p.id,
         category_id=p.category_id,

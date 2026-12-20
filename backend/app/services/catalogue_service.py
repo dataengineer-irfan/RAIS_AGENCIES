@@ -117,6 +117,8 @@ class CatalogueService:
         AuditService.log(db, AuditAction.CREATE, "Product", product.id, user_id=user_id, after_state=after_state)
         db.commit()
         db.refresh(product)
+        from app.services.reporting_service import invalidate_reporting_caches
+        invalidate_reporting_caches()
         return product
 
     @staticmethod
@@ -138,6 +140,8 @@ class CatalogueService:
         AuditService.log(db, AuditAction.UPDATE, "Product", product.id, user_id=user_id, before_state=before_state, after_state=update_dict)
         db.commit()
         db.refresh(product)
+        from app.services.reporting_service import invalidate_reporting_caches
+        invalidate_reporting_caches()
         return product
 
     @staticmethod

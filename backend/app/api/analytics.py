@@ -102,6 +102,9 @@ from app.models.inventory import StockMovement
 _DRILLDOWN_CACHE = {}
 _DRILLDOWN_CACHE_TTL = 60.0
 
+def invalidate_drilldown_cache():
+    _DRILLDOWN_CACHE.clear()
+
 @router.get("/drilldown")
 def get_metric_drilldown(
     metric: str = Query("revenue", description="revenue, profit, receivables, stock"),
@@ -166,22 +169,15 @@ def get_metric_drilldown(
         for row in sales_rows
     }
 
-    # 2. Build purchase cost map from StockMovements (latest purchase cost per product)
-    cost_rows = db.query(
-        StockMovement.product_id,
-        StockMovement.purchase_cost
-    ).filter(StockMovement.purchase_cost.isnot(None))\
-     .order_by(StockMovement.created_at.desc()).all()
-    cost_map = {}
-    for row in cost_rows:
-        if row.product_id not in cost_map and row.purchase_cost is not None:
-            cost_map[row.product_id] = Decimal(str(row.purchase_cost))
-
-    # 3. Fetch active products
+    # 2. Fetch active products
     prods_query = db.query(Product).filter(Product.is_active == True)
     if category_id:
         prods_query = prods_query.filter(Product.category_id == category_id)
     all_prods = prods_query.all()
+
+    # 3. Build authoritative purchase cost map (Product.purchase_cost -> StockMovement.purchase_cost)
+    from app.services.cost_resolver import build_product_cost_map
+    cost_map = build_product_cost_map(db, products=all_prods)
 
     # Precompute product-level commercial metrics in memory (<1ms)
     prod_metrics = {}
@@ -426,14 +422,11 @@ def get_product_sales_drilldown(
         # Get product unit weight
         unit_weight_kg = float(extract_unit_weight_kg(product.packaging_unit, product.name))
 
-        # Fetch latest purchase landed cost
-        latest_movement = db.query(StockMovement).filter(
-            StockMovement.product_id == product.id,
-            StockMovement.purchase_cost.isnot(None)
-        ).order_by(StockMovement.created_at.desc()).first()
-        
+        # Fetch authoritative purchase landed cost (Product.purchase_cost -> latest StockMovement -> 80% fallback)
         base_price_val = float(product.base_price or 0.0)
-        unit_cost = float(latest_movement.purchase_cost) if (latest_movement and latest_movement.purchase_cost) else (base_price_val * 0.80)
+        from app.services.cost_resolver import resolve_single_product_cost
+        unit_cost_dec, _ = resolve_single_product_cost(db, product)
+        unit_cost = float(unit_cost_dec)
 
         # Aggregate by day
         days_dict = defaultdict(lambda: {

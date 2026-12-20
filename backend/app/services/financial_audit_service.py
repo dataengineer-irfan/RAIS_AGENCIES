@@ -229,8 +229,9 @@ class FinancialAuditService:
         term = search.strip().lower() if (isinstance(search, str) and search.strip()) else None
 
         for item, inv, cust, prod, user in rows:
-            # Use frozen landed cost locked at invoice issuance; fallback to cost_map only if null
-            cost = Decimal(str(item.landed_cost)) if item.landed_cost is not None else cost_map.get(item.product_id)
+            # Use frozen landed cost locked at invoice issuance; fallback to Product.purchase_cost then StockMovement cost_map
+            prod_cost = Decimal(str(prod.purchase_cost)) if (prod and prod.purchase_cost and Decimal(str(prod.purchase_cost)) > Decimal("0")) else None
+            cost = Decimal(str(item.landed_cost)) if item.landed_cost is not None else (prod_cost or cost_map.get(item.product_id))
             if cost is None:
                 continue
 
@@ -238,7 +239,7 @@ class FinancialAuditService:
             if unit_price >= cost:
                 continue
 
-            cost_source = item.cost_source or ("INWARD_RECEIPT" if cost_map.get(item.product_id) else "ESTIMATED_80PCT")
+            cost_source = item.cost_source or ("PRODUCT_MASTER" if prod_cost else ("INWARD_RECEIPT" if cost_map.get(item.product_id) else "ESTIMATED_80PCT"))
             is_verified = (cost_source in ["INWARD_RECEIPT", "PRODUCT_MASTER"])
 
             qty = Decimal(str(item.quantity or "0"))

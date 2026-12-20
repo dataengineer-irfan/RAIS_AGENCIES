@@ -241,7 +241,7 @@ class CustomerService:
             prod_cost = Decimal(str(row[4] or "0")) if row[4] is not None else Decimal("0")
             frozen_cost = Decimal(str(row[5])) if len(row) > 5 and row[5] is not None else None
 
-            pcost = frozen_cost or cost_map.get(pid) or (prod_cost if prod_cost > Decimal("0") else None)
+            pcost = frozen_cost or (prod_cost if prod_cost > Decimal("0") else None) or cost_map.get(pid)
             if pcost and pcost > Decimal("0"):
                 cogs = pcost * qty
             elif base_p > Decimal("0"):
@@ -547,7 +547,7 @@ class CustomerService:
             if desc and desc not in items_map[cid] and len(items_map[cid]) < 8:
                 items_map[cid].append(desc)
 
-            pcost = cost_map.get(pid) or (prod_cost if prod_cost > Decimal("0") else None)
+            pcost = (prod_cost if prod_cost > Decimal("0") else None) or cost_map.get(pid)
             if pcost and pcost > Decimal("0"):
                 cogs = pcost * qty
             elif base_p > Decimal("0"):

@@ -20,6 +20,7 @@ from app.schemas.order import OrderCreate, OrderResponse, OrderItemResponse
 from app.core.exceptions import EntityNotFoundException, RaisAppException, InvalidFinancialOperationException
 from app.services.sequence_service import SequenceService
 from app.services.audit_service import AuditService
+from app.services.cost_resolver import build_product_cost_map, resolve_single_product_cost
 from app.domain.enums import InvoiceStatus, QuotationStatus, OrderStatus, AuditAction
 from app.core.datetime_utils import get_ist_today
 from app.core.config import settings
@@ -203,10 +204,7 @@ class BillingService:
                     diff_pct = (((unit_price - base_pr) / base_pr) * 100).quantize(Decimal("0.1"))
                     
                     # Resolve landed cost to evaluate margin safety
-                    landed_cost_raw = db.query(StockMovement.purchase_cost)\
-                        .filter(StockMovement.product_id == product.id, StockMovement.purchase_cost.isnot(None))\
-                        .order_by(StockMovement.created_at.desc()).limit(1).scalar()
-                    landed_cost = Decimal(str(landed_cost_raw)) if landed_cost_raw is not None else (base_pr * Decimal("0.80"))
+                    landed_cost, _ = resolve_single_product_cost(db, product, unit_price=unit_price)
                     
                     is_below_cost = unit_price < landed_cost
                     is_severe_outlier = unit_price < (landed_cost * Decimal("0.50"))
@@ -242,21 +240,7 @@ class BillingService:
                     )
 
             # Resolve point-in-time landed cost to permanently freeze onto invoice line
-            landed_cost_raw = db.query(StockMovement.purchase_cost)\
-                .filter(StockMovement.product_id == product.id, StockMovement.purchase_cost.isnot(None))\
-                .order_by(StockMovement.created_at.desc()).limit(1).scalar()
-            if landed_cost_raw is not None:
-                frozen_cost = Decimal(str(landed_cost_raw))
-                cost_src = "INWARD_RECEIPT"
-            elif product.purchase_cost and product.purchase_cost > Decimal("0.00"):
-                frozen_cost = Decimal(str(product.purchase_cost))
-                cost_src = "PRODUCT_MASTER"
-            elif product.base_price and product.base_price > Decimal("0.00"):
-                frozen_cost = (product.base_price * Decimal("0.80")).quantize(Decimal("0.01"))
-                cost_src = "ESTIMATED_80PCT"
-            else:
-                frozen_cost = (unit_price * Decimal("0.80")).quantize(Decimal("0.01"))
-                cost_src = "ESTIMATED_80PCT"
+            frozen_cost, cost_src = resolve_single_product_cost(db, product, unit_price=unit_price)
 
             prepared_items.append({
                 "product_id": product.id,
@@ -810,21 +794,7 @@ class BillingService:
                 if product.id in prev_costs:
                     frozen_cost, cost_src = prev_costs[product.id]
                 else:
-                    landed_cost_raw = db.query(StockMovement.purchase_cost)\
-                        .filter(StockMovement.product_id == product.id, StockMovement.purchase_cost.isnot(None))\
-                        .order_by(StockMovement.created_at.desc()).limit(1).scalar()
-                    if landed_cost_raw is not None:
-                        frozen_cost = Decimal(str(landed_cost_raw))
-                        cost_src = "INWARD_RECEIPT"
-                    elif product.purchase_cost and product.purchase_cost > Decimal("0.00"):
-                        frozen_cost = Decimal(str(product.purchase_cost))
-                        cost_src = "PRODUCT_MASTER"
-                    elif product.base_price and product.base_price > Decimal("0.00"):
-                        frozen_cost = (product.base_price * Decimal("0.80")).quantize(Decimal("0.01"))
-                        cost_src = "ESTIMATED_80PCT"
-                    else:
-                        frozen_cost = (unit_price * Decimal("0.80")).quantize(Decimal("0.01"))
-                        cost_src = "ESTIMATED_80PCT"
+                    frozen_cost, cost_src = resolve_single_product_cost(db, product, unit_price=unit_price)
 
                 prepared_items.append({
                     "product_id": product.id,
@@ -1223,30 +1193,8 @@ class BillingService:
         # Resolve product unit procurement costs (COGS) for gross profit analytics
         if compute_items and cost_map is None and db and inv.items:
             try:
-                from app.models.inventory import StockMovement
-                from app.models.catalogue import Product
                 p_ids = [itm.product_id for itm in inv.items if itm.product_id]
-                if p_ids:
-                    cost_map = {}
-                    cost_rows = db.query(
-                        StockMovement.product_id,
-                        StockMovement.purchase_cost
-                    ).filter(
-                        StockMovement.product_id.in_(p_ids),
-                        StockMovement.purchase_cost.isnot(None),
-                        StockMovement.purchase_cost > Decimal("0")
-                    ).order_by(StockMovement.created_at.desc()).all()
-                    for row in cost_rows:
-                        if row.product_id not in cost_map and row.purchase_cost is not None:
-                            cost_map[row.product_id] = Decimal(str(row.purchase_cost))
-                    missing_p_ids = [pid for pid in p_ids if pid not in cost_map]
-                    if missing_p_ids:
-                        prod_records = db.query(Product.id, Product.purchase_cost, Product.base_price).filter(Product.id.in_(missing_p_ids)).all()
-                        for pid, pc, bp in prod_records:
-                            if pc is not None and pc > Decimal("0"):
-                                cost_map[pid] = Decimal(str(pc))
-                            elif bp is not None and bp > Decimal("0"):
-                                cost_map[pid] = Decimal(str(bp)) * Decimal("0.80")
+                cost_map = build_product_cost_map(db, product_ids=p_ids, fallback_ratio=Decimal("0.80")) if p_ids else {}
             except Exception:
                 cost_map = {}
 
@@ -1497,27 +1445,7 @@ class BillingService:
             all_p_ids = list({itm.product_id for inv in invoices for itm in (inv.items or []) if itm.product_id})
             if all_p_ids:
                 try:
-                    from app.models.inventory import StockMovement
-                    from app.models.catalogue import Product
-                    cost_rows = db.query(
-                        StockMovement.product_id,
-                        StockMovement.purchase_cost
-                    ).filter(
-                        StockMovement.product_id.in_(all_p_ids),
-                        StockMovement.purchase_cost.isnot(None),
-                        StockMovement.purchase_cost > Decimal("0")
-                    ).order_by(StockMovement.created_at.desc()).all()
-                    for row in cost_rows:
-                        if row.product_id not in cost_map and row.purchase_cost is not None:
-                            cost_map[row.product_id] = Decimal(str(row.purchase_cost))
-                    missing_p_ids = [pid for pid in all_p_ids if pid not in cost_map]
-                    if missing_p_ids:
-                        prod_records = db.query(Product.id, Product.purchase_cost, Product.base_price).filter(Product.id.in_(missing_p_ids)).all()
-                        for pid, pc, bp in prod_records:
-                            if pc is not None and pc > Decimal("0"):
-                                cost_map[pid] = Decimal(str(pc))
-                            elif bp is not None and bp > Decimal("0"):
-                                cost_map[pid] = Decimal(str(bp)) * Decimal("0.80")
+                    cost_map = build_product_cost_map(db, product_ids=all_p_ids, fallback_ratio=Decimal("0.80"))
                 except Exception:
                     cost_map = {}
 

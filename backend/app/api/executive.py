@@ -144,17 +144,6 @@ def get_executive_briefing(
         Invoice.outstanding_amount > 0
     ).scalar() or 0
 
-    # Purchase cost mapping for MTD Profit calculation
-    cost_rows = db.query(
-        StockMovement.product_id,
-        StockMovement.purchase_cost
-    ).filter(StockMovement.purchase_cost.isnot(None))\
-     .order_by(StockMovement.created_at.desc()).all()
-    cost_map = {}
-    for cr in cost_rows:
-        if cr.product_id not in cost_map and cr.purchase_cost is not None:
-            cost_map[cr.product_id] = float(cr.purchase_cost)
-
     # Calculate MTD gross profit (aggregated per SKU in SQL)
     mtd_items = db.query(
         InvoiceItem.product_id,
@@ -166,6 +155,11 @@ def get_executive_briefing(
          Invoice.invoice_date <= today,
          Invoice.status.in_(valid_statuses)
      ).group_by(InvoiceItem.product_id).all()
+
+    # Authoritative purchase cost mapping (Product.purchase_cost -> StockMovement.purchase_cost)
+    from app.services.cost_resolver import build_product_cost_map
+    mtd_pids = [pid for pid, _, _ in mtd_items if pid]
+    cost_map = {pid: float(c) for pid, c in build_product_cost_map(db, product_ids=mtd_pids).items()}
 
     mtd_profit = 0.0
     for pid, qty, l_total in mtd_items:

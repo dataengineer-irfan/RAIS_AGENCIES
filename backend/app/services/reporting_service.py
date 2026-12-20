@@ -43,6 +43,11 @@ def invalidate_reporting_caches():
         invalidate_executive_cache()
     except Exception:
         pass
+    try:
+        from app.api.analytics import invalidate_drilldown_cache
+        invalidate_drilldown_cache()
+    except Exception:
+        pass
 
 class ReportingService:
     @staticmethod
@@ -408,17 +413,6 @@ class ReportingService:
         ]
 
         # 11. Overall Profit & Loss calculation
-        from app.models.inventory import StockMovement
-        all_movements = db.query(
-            StockMovement.product_id,
-            StockMovement.purchase_cost
-        ).filter(StockMovement.purchase_cost.isnot(None))\
-         .order_by(StockMovement.created_at.desc()).all()
-        cost_map = {}
-        for row in all_movements:
-            if row.product_id not in cost_map and row.purchase_cost is not None:
-                cost_map[row.product_id] = Decimal(str(row.purchase_cost))
-
         inv_items_sold = db.query(
             InvoiceItem.product_id,
             func.coalesce(func.sum(InvoiceItem.quantity), 0),
@@ -426,6 +420,31 @@ class ReportingService:
         ).join(Invoice, Invoice.id == InvoiceItem.invoice_id)\
          .filter(Invoice.status.in_(valid_statuses))\
          .group_by(InvoiceItem.product_id).all()
+
+        # 12. Query today's sold items upfront so cost_map serves both 11 & 12 in 1 batch
+        today_sold_items = db.query(
+            Invoice.invoice_number,
+            Customer.business_name,
+            Product.sku,
+            Product.name,
+            InvoiceItem.quantity,
+            InvoiceItem.unit_price,
+            InvoiceItem.line_total,
+            InvoiceItem.product_id,
+            Invoice.created_at
+        ).join(InvoiceItem, Invoice.id == InvoiceItem.invoice_id)\
+         .outerjoin(Customer, Customer.id == Invoice.customer_id)\
+         .outerjoin(Product, Product.id == InvoiceItem.product_id)\
+         .filter(
+             Invoice.invoice_date == today,
+             Invoice.status.notin_([InvoiceStatus.CANCELLED.value, InvoiceStatus.VOID.value])
+         ).all()
+
+        from app.services.cost_resolver import build_product_cost_map
+        all_cost_pids = {pid for pid, _, _ in inv_items_sold if pid} | {
+            row[7] for row in today_sold_items if row[7]
+        }
+        cost_map = build_product_cost_map(db, product_ids=all_cost_pids)
 
         total_rev = Decimal("0.00")
         total_cost = Decimal("0.00")
@@ -457,25 +476,7 @@ class ReportingService:
             overall_profit = Decimal("0.00")
             overall_loss = abs(net_profit_loss).quantize(Decimal("0.01"))
 
-        # 12. End-of-Day / Live Margin Leakage Anomaly Check (Today's invoices sold below landed cost)
-        today_sold_items = db.query(
-            Invoice.invoice_number,
-            Customer.business_name,
-            Product.sku,
-            Product.name,
-            InvoiceItem.quantity,
-            InvoiceItem.unit_price,
-            InvoiceItem.line_total,
-            InvoiceItem.product_id,
-            Invoice.created_at
-        ).join(InvoiceItem, Invoice.id == InvoiceItem.invoice_id)\
-         .outerjoin(Customer, Customer.id == Invoice.customer_id)\
-         .outerjoin(Product, Product.id == InvoiceItem.product_id)\
-         .filter(
-             Invoice.invoice_date == today,
-             Invoice.status.notin_([InvoiceStatus.CANCELLED.value, InvoiceStatus.VOID.value])
-         ).all()
-
+        # 12b. Live Margin Leakage Anomaly Check (Today's invoices sold below landed cost)
         margin_leakage_alerts = []
         for inv_num, b_name, sku, p_name, qty, u_price, l_total, pid, c_at in today_sold_items:
             qty_d = Decimal(str(qty or "0"))

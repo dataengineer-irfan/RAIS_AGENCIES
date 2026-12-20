@@ -158,16 +158,12 @@ class ProductPerformanceService:
              ).group_by(InvoiceItem.product_id).all()
             prior_sales_map = {r.product_id: float(r.revenue_prior or 0) for r in prior_sales}
 
-        # 3. Fetch latest purchase costs from StockMovement
-        cost_rows = db.query(
-            StockMovement.product_id,
-            StockMovement.purchase_cost
-        ).filter(StockMovement.purchase_cost.isnot(None))\
-         .order_by(StockMovement.created_at.desc()).all()
-        cost_map = {}
-        for row in cost_rows:
-            if row.product_id not in cost_map and row.purchase_cost is not None:
-                cost_map[row.product_id] = float(row.purchase_cost)
+        # 3. Fetch authoritative purchase costs (Product.purchase_cost -> StockMovement.purchase_cost)
+        from app.services.cost_resolver import build_product_cost_map
+        cost_map = {
+            pid: float(c)
+            for pid, c in build_product_cost_map(db, products=products).items()
+        }
 
         # Build 30-day profit map for percentiles
         recent_profit_map = {}

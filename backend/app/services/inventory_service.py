@@ -10,6 +10,8 @@ from app.models.order import Order
 from app.schemas.inventory import ReceiveStockRequest, AdjustStockRequest, BulkAuditStockRequest
 from app.services.sequence_service import SequenceService
 from app.services.audit_service import AuditService
+from app.services.cost_resolver import build_product_cost_map
+from app.services.reporting_service import invalidate_reporting_caches
 from app.core.exceptions import EntityNotFoundException, InvalidFinancialOperationException
 
 class InventoryService:
@@ -22,19 +24,7 @@ class InventoryService:
         
         products = query.order_by(Product.name).all()
 
-        # Fetch last recorded purchase cost for each product from movements
-        last_movements = db.query(
-            StockMovement.product_id,
-            StockMovement.purchase_cost
-        ).filter(
-            StockMovement.movement_type == 'RECEIPT',
-            StockMovement.purchase_cost.isnot(None)
-        ).order_by(StockMovement.created_at.desc()).all()
-
-        last_cost_map = {}
-        for pid, cost in last_movements:
-            if pid not in last_cost_map and cost is not None:
-                last_cost_map[pid] = Decimal(str(cost))
+        last_cost_map = build_product_cost_map(db, products=products)
 
         results = []
         for p in products:
@@ -54,8 +44,8 @@ class InventoryService:
                     continue
 
             base_price = Decimal(str(p.base_price))
-            # Resolved cost: 1. Latest inward receipt batch, 2. Explicit standard product purchase_cost, 3. 75% fallback
-            recorded_cost = last_cost_map.get(p.id) or (Decimal(str(p.purchase_cost)) if p.purchase_cost is not None else None)
+            # Authoritative cost: Product.purchase_cost (kept synced on all receipts & edits), else latest inward receipt, else 75% fallback
+            recorded_cost = last_cost_map.get(p.id)
             is_estimated = False
             if recorded_cost is not None and recorded_cost > Decimal("0"):
                 last_cost = recorded_cost
@@ -138,6 +128,10 @@ class InventoryService:
 
         rec_number = SequenceService.get_next_sequence(db, "REC")
 
+        cost_dec = Decimal(str(req.purchase_cost)) if req.purchase_cost and Decimal(str(req.purchase_cost)) > Decimal("0") else None
+        if cost_dec is not None:
+            product.purchase_cost = cost_dec
+
         movement = StockMovement(
             product_id=product.id,
             movement_type="RECEIPT",
@@ -145,7 +139,7 @@ class InventoryService:
             previous_stock=prev_stock,
             new_stock=new_stock,
             unit=req.unit or product.packaging_unit,
-            purchase_cost=Decimal(str(req.purchase_cost)) if req.purchase_cost else None,
+            purchase_cost=cost_dec,
             supplier=req.supplier,
             supplier_invoice_number=supp_inv if supp_inv else None,
             idempotency_key=clean_key,
@@ -172,6 +166,7 @@ class InventoryService:
         db.commit()
         db.refresh(movement)
         db.refresh(product)
+        invalidate_reporting_caches()
 
         return {
             "success": True,
@@ -200,6 +195,10 @@ class InventoryService:
             new_stock = prev_stock + qty
             product.current_stock = new_stock
             
+            cost_dec = Decimal(str(item.purchase_cost)) if item.purchase_cost and Decimal(str(item.purchase_cost)) > Decimal("0") else None
+            if cost_dec is not None:
+                product.purchase_cost = cost_dec
+
             movement = StockMovement(
                 product_id=product.id,
                 movement_type="RECEIPT",
@@ -207,7 +206,7 @@ class InventoryService:
                 previous_stock=prev_stock,
                 new_stock=new_stock,
                 unit=product.packaging_unit or "1 KG PACKET",
-                purchase_cost=Decimal(str(item.purchase_cost)) if item.purchase_cost else None,
+                purchase_cost=cost_dec,
                 supplier=supplier or item.supplier,
                 batch_number=item.batch_number,
                 expiry_date=item.expiry_date,
@@ -226,6 +225,7 @@ class InventoryService:
             })
             
         db.commit()
+        invalidate_reporting_caches()
         return {
             "success": True,
             "receipt_number": batch_rec_number,
@@ -288,6 +288,7 @@ class InventoryService:
         db.commit()
         db.refresh(movement)
         db.refresh(product)
+        invalidate_reporting_caches()
 
         return {
             "success": True,
@@ -630,6 +631,7 @@ class InventoryService:
                 after_state={"audit_ref": adj_prefix, "updated_count": len(updated_items)},
             )
         db.commit()
+        invalidate_reporting_caches()
         return {
             "success": True,
             "audit_number": adj_prefix,

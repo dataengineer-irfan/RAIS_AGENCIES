@@ -458,6 +458,9 @@ def create_purchase(
 
     db.commit()
     db.refresh(purchase)
+    if data.auto_approve:
+        from app.services.reporting_service import invalidate_reporting_caches
+        invalidate_reporting_caches()
     return _to_purchase_response(purchase, db=db)
 
 
@@ -544,6 +547,9 @@ def update_purchase(
     )
     db.commit()
     db.refresh(purchase)
+    if was_approved:
+        from app.services.reporting_service import invalidate_reporting_caches
+        invalidate_reporting_caches()
     return _to_purchase_response(purchase, db=db)
 
 
@@ -647,6 +653,8 @@ def approve_purchase(
     )
     db.commit()
     db.refresh(purchase)
+    from app.services.reporting_service import invalidate_reporting_caches
+    invalidate_reporting_caches()
     return _to_purchase_response(purchase, db=db)
 
 
