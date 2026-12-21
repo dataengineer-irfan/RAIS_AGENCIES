@@ -19,6 +19,57 @@ export const isWalkInCashCustomer = (custOrInv) => {
   return code === 'CUST-0044' || /cash/i.test(bName);
 };
 
+export const isAnyCashOrWalkInAccount = (custOrInv) => {
+  return isWalkInCashCustomer(custOrInv) || isCreditCashAccount(custOrInv);
+};
+
+export const normalizeWalkinPhone10 = (val = '') => {
+  const digits = String(val || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+};
+
+/**
+ * Finds an exact repeat buyer in the cached walk-in directory using 10-digit phone or exact name.
+ */
+export const matchWalkinBuyer = (walkinBuyers = [], phoneVal = '', nameVal = '') => {
+  if (!Array.isArray(walkinBuyers) || walkinBuyers.length === 0) return null;
+  const digits = normalizeWalkinPhone10(phoneVal);
+  if (digits.length === 10) {
+    const byPhone = walkinBuyers.find((b) => normalizeWalkinPhone10(b?.phone) === digits);
+    if (byPhone) return byPhone;
+  }
+  const cleanName = String(nameVal || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (cleanName.length >= 2 && cleanName !== 'walk-in buyer') {
+    const byName = walkinBuyers.find(
+      (b) => String(b?.name || '').trim().toLowerCase().replace(/\s+/g, ' ') === cleanName
+    );
+    if (byName) return byName;
+  }
+  return null;
+};
+
+/**
+ * Filters cached walk-in / Cash-Credit buyers live by partial phone digits, name, or area.
+ */
+export const filterWalkinSuggestions = (walkinBuyers = [], phoneVal = '', nameVal = '', limit = 7) => {
+  if (!Array.isArray(walkinBuyers) || walkinBuyers.length === 0) return [];
+  const pDigits = String(phoneVal || '').replace(/\D/g, '');
+  const nQuery = String(nameVal || '').trim().toLowerCase();
+
+  let matches = walkinBuyers;
+  if (pDigits || nQuery) {
+    matches = walkinBuyers.filter((b) => {
+      const bPhone = String(b?.phone || '').replace(/\D/g, '');
+      const bName = String(b?.name || '').toLowerCase();
+      const bAddr = String(b?.address || '').toLowerCase();
+      const phoneHit = pDigits ? bPhone.includes(pDigits) : false;
+      const nameHit = nQuery ? (bName.includes(nQuery) || bAddr.includes(nQuery)) : false;
+      return (pDigits && nQuery) ? (phoneHit || nameHit) : (pDigits ? phoneHit : nameHit);
+    });
+  }
+  return matches.slice(0, limit);
+};
+
 /**
  * Resolves clean buyer name, phone, and 1-line address for receipts and WhatsApp share.
  * For Cash Account (CUST-0044), prioritizes optional walk-in buyer details over RAIS's
@@ -28,13 +79,15 @@ export const resolveInvoiceBuyerInfo = (invoice, customer) => {
   const walkinName = (invoice?.walkin_name || '').trim();
   const walkinPhone = (invoice?.walkin_phone || '').trim();
   const walkinAddress = (invoice?.walkin_address || '').trim();
+  const isCreditCash = isCreditCashAccount(customer) || isCreditCashAccount(invoice);
   const isWalkInCash = isWalkInCashCustomer(customer) || isWalkInCashCustomer(invoice);
 
   if (walkinName || walkinPhone || walkinAddress) {
     return {
-      isWalkInCash: true,
+      isWalkInCash: !isCreditCash,
+      isCashBucket: true,
       hasWalkInDetails: true,
-      businessName: walkinName || 'Walk-in Cash Customer',
+      businessName: walkinName || (isCreditCash ? 'Cash Credit Party' : 'Walk-in Cash Customer'),
       contactPerson: '',
       phone: walkinPhone,
       address: walkinAddress,

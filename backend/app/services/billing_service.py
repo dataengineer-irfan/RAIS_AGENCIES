@@ -566,7 +566,7 @@ class BillingService:
             # Automatically apply the surplus to previous unpaid invoices chronologically (FIFO)
             # while permanently preserving this current invoice's PAID status!
             if unalloc_surplus > Decimal("0.00"):
-                party_key = CustomerService.normalize_party_note(invoice.notes) if is_credit_cash else None
+                party_key = CustomerService.get_party_isolation_key(invoice) if is_credit_cash else None
                 if is_credit_cash and not party_key:
                     open_past_invoices = []
                 else:
@@ -583,7 +583,7 @@ class BillingService:
                     if is_credit_cash:
                         open_past_invoices = [
                             p_inv for p_inv in open_past_invoices
-                            if CustomerService.normalize_party_note(p_inv.notes) == party_key
+                            if CustomerService.get_party_isolation_key(p_inv) == party_key
                         ]
 
                 rem_surplus = unalloc_surplus
@@ -1153,7 +1153,7 @@ class BillingService:
         is_shared_credit = bool(inv.customer and CustomerService.is_credit_cash_account(inv.customer))
         if is_shared_credit:
             inv_out_fallback = Decimal(str(inv.outstanding_amount or "0.00")) if inv.status != InvoiceStatus.DRAFT.value else Decimal("0.00")
-            pkey = CustomerService.normalize_party_note(inv.notes)
+            pkey = CustomerService.get_party_isolation_key(inv)
             if shared_party_balances_map is not None:
                 cust_balance = shared_party_balances_map.get((str(inv.customer_id), pkey), inv_out_fallback) if pkey else inv_out_fallback
             elif db and inv.customer_id:

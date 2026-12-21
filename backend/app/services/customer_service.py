@@ -44,11 +44,31 @@ class CustomerService:
         return " ".join((notes or "").strip().lower().split())
 
     @staticmethod
+    def get_party_isolation_key(inv: Optional[Invoice]) -> str:
+        """
+        Resolves canonical party isolation key for shared walk-in credit accounts (CUST-0051):
+        Prefers normalized `walkin_name` or clean `notes` (matching historical note-only bills),
+        and falls back to normalized 10-digit `walkin_phone` when name/note is blank.
+        """
+        if not inv:
+            return ""
+        wname = CustomerService.normalize_party_note(getattr(inv, "walkin_name", None))
+        if wname:
+            return wname
+        inote = CustomerService.normalize_party_note(getattr(inv, "notes", None))
+        if inote and inote not in ("cash account - direct settlement", "auto-settled"):
+            return inote
+        wphone = (getattr(inv, "walkin_phone", None) or "").strip()
+        digits = "".join(ch for ch in wphone if ch.isdigit())
+        norm_phone = digits[-10:] if len(digits) >= 10 else digits
+        return f"phone:{norm_phone}" if norm_phone else ""
+
+    @staticmethod
     def get_shared_credit_party_balances_map(
         db: Session,
         customer_ids: List[str]
     ) -> Dict[Tuple[str, str], Decimal]:
-        """Returns {(customer_id, normalized_party_note): open_outstanding_sum} for shared credit buckets."""
+        """Returns {(customer_id, party_isolation_key): open_outstanding_sum} for shared credit buckets."""
         if not customer_ids:
             return {}
         open_statuses = [
@@ -58,6 +78,8 @@ class CustomerService:
         ]
         rows = db.query(
             Invoice.customer_id,
+            Invoice.walkin_name,
+            Invoice.walkin_phone,
             Invoice.notes,
             Invoice.outstanding_amount
         ).filter(
@@ -66,8 +88,17 @@ class CustomerService:
             Invoice.outstanding_amount > Decimal("0.00")
         ).all()
         party_map: Dict[Tuple[str, str], Decimal] = {}
-        for cid, inv_notes, out_amt in rows:
-            pkey = CustomerService.normalize_party_note(inv_notes)
+        for cid, wname, wphone, inv_notes, out_amt in rows:
+            pkey = CustomerService.normalize_party_note(wname)
+            if not pkey:
+                n = CustomerService.normalize_party_note(inv_notes)
+                if n and n not in ("cash account - direct settlement", "auto-settled"):
+                    pkey = n
+            if not pkey and wphone:
+                digits = "".join(ch for ch in str(wphone) if ch.isdigit())
+                np = digits[-10:] if len(digits) >= 10 else digits
+                if np:
+                    pkey = f"phone:{np}"
             if not pkey:
                 continue
             key = (str(cid), pkey)
@@ -82,7 +113,7 @@ class CustomerService:
         from mixing in bill balances, WhatsApp texts, or prints.
         """
         inv_out = Decimal(str(inv.outstanding_amount or "0.00")) if inv.status != InvoiceStatus.DRAFT.value else Decimal("0.00")
-        pkey = CustomerService.normalize_party_note(inv.notes)
+        pkey = CustomerService.get_party_isolation_key(inv)
         if not pkey:
             return inv_out
         party_map = CustomerService.get_shared_credit_party_balances_map(db, [str(inv.customer_id)])
@@ -104,7 +135,7 @@ class CustomerService:
             inv = getattr(alloc, "invoice", None)
             if not inv:
                 continue
-            pkey = CustomerService.normalize_party_note(inv.notes)
+            pkey = CustomerService.get_party_isolation_key(inv)
             if pkey:
                 if pkey not in seen_parties:
                     seen_parties.add(pkey)

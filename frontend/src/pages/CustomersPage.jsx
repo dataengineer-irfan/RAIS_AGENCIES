@@ -39,7 +39,7 @@ import {
   Download
 } from 'lucide-react';
 import { customerApi, billingApi, getLocalCachedSnapshot } from '../services/api';
-import { isWalkInCashCustomer } from '../utils/creditAccountHelpers';
+import { isWalkInCashCustomer, isAnyCashOrWalkInAccount } from '../utils/creditAccountHelpers';
 import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileHelpers';
 import { shareCustomerStatementOnWhatsApp, shareInvoiceOnWhatsApp, shareInvoiceImageFile } from '../utils/whatsappShare';
 import { StatusBadge } from '../components/StatusBadge';
@@ -315,7 +315,7 @@ export const CustomersPage = ({
     if (!walkinBuyers || walkinBuyers.length === 0) return;
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = [
-      ['Name', 'Phone', 'Address', 'Visits', 'Total_Spent_INR', 'Last_Visit_Date', 'Last_Bill'].join(','),
+      ['Name', 'Phone', 'Address', 'Visits', 'Total_Spent_INR', 'Credit_Due_INR', 'Last_Visit_Date', 'Last_Bill'].join(','),
       ...walkinBuyers.map((b) =>
         [
           esc(b.name),
@@ -323,6 +323,7 @@ export const CustomersPage = ({
           esc(b.address),
           b.visits || 0,
           Number(b.total_spent || 0).toFixed(2),
+          Number(b.credit_due || 0).toFixed(2),
           esc(b.last_visit_date),
           esc(b.last_invoice_number),
         ].join(',')
@@ -1373,7 +1374,7 @@ export const CustomersPage = ({
                 {[
                   { id: 'overview', label: '360° Dossier', icon: ShieldCheck },
                   { id: 'invoices', label: `Invoices (${customerInvoices.length})`, icon: FileText },
-                  ...(isWalkInCashCustomer(selectedCustomer) ? [{ id: 'retail_buyers', label: `Retail Buyers (${walkinBuyers.length || 'DB'})`, icon: ShoppingBag }] : []),
+                  ...(isAnyCashOrWalkInAccount(selectedCustomer) ? [{ id: 'retail_buyers', label: `Retail Buyers (${walkinBuyers.length || 'DB'})`, icon: ShoppingBag }] : []),
                   { id: 'ledger', label: Array.isArray(ledgerData) ? `Ledger (${ledgerData.length})` : 'Ledger', icon: History },
                   { id: 'actions', label: 'Operations', icon: SlidersHorizontal },
                 ].map(tab => {
@@ -1751,8 +1752,8 @@ export const CustomersPage = ({
                   </div>
                 )}
 
-                {/* ─── TAB 2B: CASH RETAIL BUYERS DIRECTORY (Walk-In DB Leads for Offers) ─── */}
-                {activeInspectorTab === 'retail_buyers' && isWalkInCashCustomer(selectedCustomer) && (
+                {/* ─── TAB 2B: CASH & CASH-CREDIT RETAIL BUYERS DIRECTORY (Walk-In DB Leads & Dues) ─── */}
+                {activeInspectorTab === 'retail_buyers' && isAnyCashOrWalkInAccount(selectedCustomer) && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="relative flex-1 min-w-[200px]">
@@ -1810,6 +1811,16 @@ export const CustomersPage = ({
                                   <span className="text-[10px] font-mono text-amber-300 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
                                     {b.visits} {b.visits === 1 ? 'bill' : 'bills'} • ₹{Number(b.total_spent || 0).toLocaleString('en-IN')}
                                   </span>
+                                  {Number(b.credit_due || 0) > 0 && (
+                                    <span className="text-[10px] font-mono font-bold text-rose-300 bg-rose-500/15 px-1.5 py-0.5 rounded border border-rose-500/35">
+                                      Due ₹{Number(b.credit_due).toLocaleString('en-IN')}
+                                    </span>
+                                  )}
+                                  {Array.isArray(b.account_modes) && b.account_modes.length > 0 && (
+                                    <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                                      {b.account_modes.join(' + ')}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] text-slate-400 mt-0.5 truncate">
                                   {b.address ? `${b.address} • ` : ''}Last visit: {b.last_visit_date || '—'} ({b.last_invoice_number})

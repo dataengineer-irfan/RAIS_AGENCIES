@@ -37,45 +37,102 @@ def get_inactive_reorder_alerts(
 @router.get("/{customer_id}/walkin-buyers")
 def list_walkin_buyers(
     customer_id: str,
+    include_shared: bool = Query(True, description="Include repeat walk-in/party buyers across both Cash and Cash Credit accounts"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_any_authenticated)
 ):
     """
-    Aggregates optional walk-in retail buyers captured on a Cash/Counter customer's bills
-    into a clean promotional directory without polluting the B2B Customer ledger.
+    Aggregates walk-in retail & counter credit buyers captured across Cash/Counter accounts
+    into a compact repeat-buyer directory (name, phone, address, visits, total spent, open credit due)
+    in a single SQL query without polluting the B2B Customer ledger or adding egress.
     """
     from app.models.invoice import Invoice
+    from app.models.customer import Customer
     from app.domain.enums import InvoiceStatus
     from sqlalchemy import or_
 
+    target_cust_ids = [customer_id]
+    credit_cust_ids = set()
+    target_cust = db.query(Customer).filter(Customer.id == customer_id).first()
+    if target_cust:
+        if CustomerService.is_credit_cash_account(target_cust):
+            credit_cust_ids.add(str(target_cust.id))
+        if include_shared and CustomerService.is_generic_cash_party(target_cust):
+            all_custs = db.query(Customer.id, Customer.customer_code, Customer.business_name, Customer.contact_person).all()
+            target_cust_ids = []
+            for c_row in all_custs:
+                if CustomerService.is_generic_cash_party(c_row):
+                    cid_str = str(c_row.id)
+                    target_cust_ids.append(cid_str)
+                    if CustomerService.is_credit_cash_account(c_row):
+                        credit_cust_ids.add(cid_str)
+            if customer_id not in target_cust_ids:
+                target_cust_ids.append(customer_id)
+
     rows = (
         db.query(
+            Invoice.customer_id,
             Invoice.walkin_name,
             Invoice.walkin_phone,
             Invoice.walkin_address,
+            Invoice.notes,
             Invoice.total_amount,
+            Invoice.outstanding_amount,
+            Invoice.status,
             Invoice.invoice_date,
             Invoice.invoice_number,
         )
         .filter(
-            Invoice.customer_id == customer_id,
+            Invoice.customer_id.in_(target_cust_ids),
             Invoice.status != InvoiceStatus.CANCELLED.value,
-            or_(Invoice.walkin_phone.isnot(None), Invoice.walkin_name.isnot(None)),
+            or_(Invoice.walkin_phone.isnot(None), Invoice.walkin_name.isnot(None), Invoice.notes.isnot(None)),
         )
         .order_by(Invoice.invoice_date.desc(), Invoice.created_at.desc())
         .all()
     )
 
+    open_statuses = {
+        InvoiceStatus.ISSUED.value,
+        InvoiceStatus.PARTIALLY_PAID.value,
+        InvoiceStatus.OVERDUE.value,
+    }
+    generic_notes = {
+        "cash account - direct settlement",
+        "auto-settled",
+        "cash account",
+        "walk-in buyer",
+        "walkin buyer",
+    }
+
     directory = {}
-    for w_name, w_phone, w_addr, tot_amt, inv_date, inv_num in rows:
-        clean_name = (w_name or "").strip()
+    name_to_phone_key = {}
+
+    for inv_cid, w_name, w_phone, w_addr, inv_notes, tot_amt, out_amt, inv_status, inv_date, inv_num in rows:
+        clean_wname = (w_name or "").strip()
+        raw_note = (inv_notes or "").replace("__ALLOW_RAPID_DUPLICATE__", " ").strip()
+        clean_note = "" if raw_note.lower() in generic_notes else raw_note
+        clean_name = clean_wname or clean_note
         clean_phone = (w_phone or "").strip()
         clean_addr = (w_addr or "").strip()
         if not clean_name and not clean_phone:
             continue
+
         digits = "".join(ch for ch in clean_phone if ch.isdigit())
         norm_phone = digits[-10:] if len(digits) >= 10 else digits
-        key = norm_phone if norm_phone else f"name:{clean_name.lower()}"
+        norm_name_key = f"name:{' '.join(clean_name.lower().split())}" if clean_name else ""
+
+        if norm_phone:
+            key = norm_phone
+            if norm_name_key and norm_name_key not in name_to_phone_key:
+                name_to_phone_key[norm_name_key] = key
+        elif norm_name_key in name_to_phone_key:
+            key = name_to_phone_key[norm_name_key]
+        else:
+            key = norm_name_key
+
+        if not key:
+            continue
+
         if key not in directory:
             directory[key] = {
                 "key": key,
@@ -84,20 +141,59 @@ def list_walkin_buyers(
                 "address": clean_addr,
                 "visits": 0,
                 "total_spent": 0.0,
+                "credit_due": 0.0,
+                "open_credit_count": 0,
+                "last_credit_invoice": "",
+                "last_amount": float(tot_amt or 0),
                 "last_visit_date": inv_date.isoformat() if inv_date else "",
                 "last_invoice_number": inv_num or "",
+                "account_modes": [],
             }
         entry = directory[key]
         if entry["name"] == "Walk-in Buyer" and clean_name:
             entry["name"] = clean_name
+        if not entry["phone"] and (norm_phone or clean_phone):
+            entry["phone"] = norm_phone or clean_phone
         if not entry["address"] and clean_addr:
             entry["address"] = clean_addr
+
         entry["visits"] += 1
         entry["total_spent"] = round(entry["total_spent"] + float(tot_amt or 0), 2)
 
-    result = list(directory.values())
-    result.sort(key=lambda x: (x["last_visit_date"], x["total_spent"]), reverse=True)
-    return result
+        is_cred = str(inv_cid) in credit_cust_ids
+        mode_tag = "CREDIT" if is_cred else "CASH"
+        if mode_tag not in entry["account_modes"]:
+            entry["account_modes"].append(mode_tag)
+
+        out_val = float(out_amt or 0)
+        if is_cred and inv_status in open_statuses and out_val > 0.01:
+            entry["credit_due"] = round(entry["credit_due"] + out_val, 2)
+            entry["open_credit_count"] += 1
+            if not entry["last_credit_invoice"]:
+                entry["last_credit_invoice"] = inv_num or ""
+
+    # Merge any name-only entries created earlier in iteration if a later row mapped that name to a phone
+    merged = {}
+    for k, entry in directory.items():
+        target_key = name_to_phone_key.get(k, k) if k.startswith("name:") else k
+        if target_key == k or target_key not in directory:
+            merged[k] = entry
+        else:
+            tgt = merged.setdefault(target_key, directory[target_key])
+            if tgt is not entry:
+                tgt["visits"] += entry["visits"]
+                tgt["total_spent"] = round(tgt["total_spent"] + entry["total_spent"], 2)
+                tgt["credit_due"] = round(tgt["credit_due"] + entry["credit_due"], 2)
+                tgt["open_credit_count"] += entry["open_credit_count"]
+                if not tgt["last_credit_invoice"] and entry["last_credit_invoice"]:
+                    tgt["last_credit_invoice"] = entry["last_credit_invoice"]
+                for m in entry["account_modes"]:
+                    if m not in tgt["account_modes"]:
+                        tgt["account_modes"].append(m)
+
+    result = list(merged.values())
+    result.sort(key=lambda x: (1 if x["credit_due"] > 0 else 0, x["last_visit_date"], x["total_spent"]), reverse=True)
+    return result[:150]
 
 @router.get("/{customer_id}", response_model=CustomerResponse)
 def get_customer(

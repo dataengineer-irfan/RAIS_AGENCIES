@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { X, Plus, Trash2, Calculator, CheckCircle2, FileText, Printer, Sparkles, Package, Eye, ArrowLeft, Building2, User, Calendar, CreditCard, ShieldCheck, MessageSquare, Minus, AlertTriangle, Mic, Share2, Zap, RefreshCw, Check } from 'lucide-react';
+import { X, Plus, Trash2, Calculator, CheckCircle2, FileText, Printer, Sparkles, Package, Eye, ArrowLeft, Building2, User, Phone, MapPin, History, Calendar, CreditCard, ShieldCheck, MessageSquare, Minus, AlertTriangle, Mic, Share2, Zap, RefreshCw, Check } from 'lucide-react';
 import { customerApi, catalogueApi, billingApi, paymentApi, inventoryApi, getApiErrorMessage } from '../services/api';
 import { SmartProductSearchPicker } from './SmartProductSearchPicker';
 import { QuickStockInwardModal } from './QuickStockInwardModal';
@@ -15,7 +15,11 @@ import { playSoundboxChime } from '../utils/soundbox';
 import {
   isCreditCashAccount,
   isWalkInCashCustomer,
-  findCreditCashAccount
+  isAnyCashOrWalkInAccount,
+  findCreditCashAccount,
+  normalizeWalkinPhone10,
+  matchWalkinBuyer,
+  filterWalkinSuggestions
 } from '../utils/creditAccountHelpers';
 
 export const InvoiceBuilderModal = ({ 
@@ -66,6 +70,7 @@ export const InvoiceBuilderModal = ({
   const [walkinPhone, setWalkinPhone] = useState('');
   const [walkinAddress, setWalkinAddress] = useState('');
   const [walkinBuyers, setWalkinBuyers] = useState([]);
+  const [walkinDropdownOpen, setWalkinDropdownOpen] = useState(false);
   const [autoCreditSwitchNotice, setAutoCreditSwitchNotice] = useState('');
   const [autoIssue, setAutoIssue] = useState(true);
   const [markAsPaid, setMarkAsPaid] = useState(false);
@@ -109,10 +114,12 @@ export const InvoiceBuilderModal = ({
     if (customerId) {
       fetchCustomerPricingHistory(customerId);
       const selCust = customers.find(c => c.id === customerId);
-      if (isWalkInCashCustomer(selCust)) {
+      if (isAnyCashOrWalkInAccount(selCust)) {
         customerApi.listWalkinBuyers(customerId)
           .then(list => setWalkinBuyers(Array.isArray(list) ? list : []))
           .catch(() => setWalkinBuyers([]));
+      } else {
+        setWalkinBuyers([]);
       }
     } else {
       setCustomerPricingHistory({});
@@ -796,7 +803,7 @@ export const InvoiceBuilderModal = ({
       if (isEditMode) {
         // ─── EDIT BILL MODE ───
         if (!invoiceToEdit?.id) throw new Error('Missing invoice ID for edit.');
-        const isCashWalkinSelected = isWalkInCashCustomer(selectedCustomerObj);
+        const isCashWalkinSelected = isAnyCashOrWalkInAccount(selectedCustomerObj);
         const editPayload = {
           customer_id: customerId,
           invoice_date: invoiceDate,
@@ -844,7 +851,7 @@ export const InvoiceBuilderModal = ({
         const closingLedgerVal = rawCustBalVal + billTotalVal - effectiveAmountPaid;
         const methodVal = isSplit ? 'CASH & UPI' : ((paymentTerms || '').toUpperCase().includes('UPI') ? 'UPI' : 'CASH');
 
-        const isCashWalkinSelected = isWalkInCashCustomer(selectedCustomerObj);
+        const isCashWalkinSelected = isAnyCashOrWalkInAccount(selectedCustomerObj);
         const payload = {
           customer_id: customerId,
           invoice_date: invoiceDate,
@@ -1649,68 +1656,256 @@ export const InvoiceBuilderModal = ({
                     />
                   </div>
 
-                  {/* Walk-In Cash Buyer Details (Optional — Stored in DB for Retail Offer Directory & Bill) */}
-                  {isWalkInCashCustomer(selectedCustomerObj) && (
-                    <div className="mt-2 p-2.5 rounded-xl bg-emerald-950/25 border border-emerald-500/30 space-y-1.5">
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className="font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1">
-                          <User className="w-3 h-3" />
-                          <span>Walk-In Cash Buyer (Optional • Saved for Offers)</span>
-                        </span>
-                        {(walkinName || walkinPhone || walkinAddress) && (
-                          <button
-                            type="button"
-                            onClick={() => { setWalkinName(''); setWalkinPhone(''); setWalkinAddress(''); }}
-                            className="text-slate-400 hover:text-rose-300 font-bold"
-                          >
-                            Clear
-                          </button>
+                  {/* Walk-In Cash & Cash Credit Party Recognition Card (Combined Searchable Repeat Buyer UX) */}
+                  {isAnyCashOrWalkInAccount(selectedCustomerObj) && (() => {
+                    const isCreditCashBucket = isCreditCashAccount(selectedCustomerObj);
+                    const matchedBuyer = matchWalkinBuyer(walkinBuyers, walkinPhone, walkinName);
+                    const walkinSuggestions = filterWalkinSuggestions(walkinBuyers, walkinPhone, walkinName, 7);
+                    const showEmptyCreditWarning = isCreditCashBucket && !walkinName.trim() && !walkinPhone.trim() && !notes.trim();
+                    const selectSuggestedBuyer = (b) => {
+                      if (!b) return;
+                      if (b.phone) setWalkinPhone(b.phone);
+                      if (b.name && b.name !== 'Walk-in Buyer') setWalkinName(b.name);
+                      if (b.address) setWalkinAddress(b.address);
+                      setWalkinDropdownOpen(false);
+                    };
+
+                    return (
+                      <div
+                        className={`mt-2 p-2.5 sm:p-3 rounded-xl border space-y-2 relative transition-colors ${
+                          isCreditCashBucket
+                            ? 'bg-amber-950/25 border-amber-500/35'
+                            : 'bg-emerald-950/25 border-emerald-500/30'
+                        }`}
+                      >
+                        {/* Header Row with Account Mode & Live Repeat/New Recognition Badge */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`font-bold uppercase tracking-wider flex items-center gap-1 ${
+                                isCreditCashBucket ? 'text-amber-300' : 'text-emerald-300'
+                              }`}
+                            >
+                              {isCreditCashBucket ? <CreditCard className="w-3 h-3" /> : <User className="w-3 h-3" />}
+                              <span>
+                                {isCreditCashBucket
+                                  ? 'Cash Credit Party (Recommended • Tracks Party Dues)'
+                                  : 'Walk-In Retail Buyer (Optional • Saved for Repeat & Offers)'}
+                              </span>
+                            </span>
+
+                            {matchedBuyer ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/35 font-bold">
+                                <Sparkles className="w-2.5 h-2.5 text-amber-300" />
+                                Repeat Buyer • {matchedBuyer.visits} {matchedBuyer.visits === 1 ? 'visit' : 'visits'} • ₹{Number(matchedBuyer.total_spent || 0).toLocaleString('en-IN')}
+                              </span>
+                            ) : (walkinPhone.trim() || walkinName.trim()) ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/30 font-semibold">
+                                New Walk-In Buyer
+                              </span>
+                            ) : walkinBuyers.length > 0 ? (
+                              <span className="text-slate-400 font-medium hidden sm:inline">
+                                • {walkinBuyers.length} saved retail/credit {walkinBuyers.length === 1 ? 'buyer' : 'buyers'}
+                              </span>
+                            ) : null}
+
+                            {matchedBuyer && Number(matchedBuyer.credit_due || 0) > 0 && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-500/40 font-black animate-pulse">
+                                <AlertTriangle className="w-2.5 h-2.5 text-rose-300" />
+                                Open Credit Due: ₹{Number(matchedBuyer.credit_due).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {walkinBuyers.length > 0 && !walkinDropdownOpen && (
+                              <button
+                                type="button"
+                                onClick={() => setWalkinDropdownOpen(true)}
+                                className={`font-bold flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors ${
+                                  isCreditCashBucket
+                                    ? 'text-amber-300 border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20'
+                                    : 'text-emerald-300 border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20'
+                                }`}
+                              >
+                                <History className="w-2.5 h-2.5" />
+                                <span>Quick Pick ({walkinBuyers.length})</span>
+                              </button>
+                            )}
+                            {(walkinName || walkinPhone || walkinAddress) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setWalkinName('');
+                                  setWalkinPhone('');
+                                  setWalkinAddress('');
+                                  setWalkinDropdownOpen(false);
+                                }}
+                                className="text-slate-400 hover:text-rose-300 font-bold"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* 3-Column Searchable Input Strip */}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                          <div className="relative">
+                            <Phone className="w-3 h-3 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={walkinPhone}
+                              onFocus={() => { if (walkinBuyers.length > 0) setWalkinDropdownOpen(true); }}
+                              onBlur={() => setTimeout(() => setWalkinDropdownOpen(false), 160)}
+                              onKeyDown={(e) => { if (e.key === 'Escape') setWalkinDropdownOpen(false); }}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setWalkinPhone(val);
+                                setWalkinDropdownOpen(true);
+                                const digits = normalizeWalkinPhone10(val);
+                                if (digits.length === 10 && walkinBuyers.length > 0) {
+                                  const hit = walkinBuyers.find(b => normalizeWalkinPhone10(b.phone) === digits);
+                                  if (hit) {
+                                    if (!walkinName && hit.name && hit.name !== 'Walk-in Buyer') setWalkinName(hit.name);
+                                    if (!walkinAddress && hit.address) setWalkinAddress(hit.address);
+                                  }
+                                }
+                              }}
+                              placeholder={isCreditCashBucket ? 'Phone / WhatsApp (Recommended)' : 'Search/Enter Phone (4+ digits)'}
+                              className={`w-full bg-slate-900 border border-slate-700/80 rounded-lg pl-7 pr-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none font-mono ${
+                                isCreditCashBucket ? 'focus:border-amber-400' : 'focus:border-emerald-400'
+                              }`}
+                            />
+                          </div>
+
+                          <div className="relative">
+                            <User className="w-3 h-3 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={walkinName}
+                              onFocus={() => { if (walkinBuyers.length > 0) setWalkinDropdownOpen(true); }}
+                              onBlur={() => setTimeout(() => setWalkinDropdownOpen(false), 160)}
+                              onKeyDown={(e) => { if (e.key === 'Escape') setWalkinDropdownOpen(false); }}
+                              onChange={(e) => {
+                                setWalkinName(e.target.value);
+                                setWalkinDropdownOpen(true);
+                              }}
+                              placeholder={isCreditCashBucket ? 'Party / Shop Name (Recommended)' : 'Search/Enter Buyer Name'}
+                              className={`w-full bg-slate-900 border border-slate-700/80 rounded-lg pl-7 pr-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none ${
+                                isCreditCashBucket ? 'focus:border-amber-400' : 'focus:border-emerald-400'
+                              }`}
+                            />
+                          </div>
+
+                          <div className="relative">
+                            <MapPin className="w-3 h-3 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={walkinAddress}
+                              onChange={(e) => setWalkinAddress(e.target.value)}
+                              placeholder="Area / Street (Optional)"
+                              className={`w-full bg-slate-900 border border-slate-700/80 rounded-lg pl-7 pr-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none ${
+                                isCreditCashBucket ? 'focus:border-amber-400' : 'focus:border-emerald-400'
+                              }`}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Live Combined Autocomplete Dropdown (Matches Phone, Name, or Area across Cash + Cash Credit) */}
+                        {walkinDropdownOpen && walkinSuggestions.length > 0 && (
+                          <div className="absolute left-2 right-2 top-[calc(100%-4px)] mt-1 z-40 bg-slate-900/98 backdrop-blur-md border border-slate-700 rounded-xl shadow-2xl overflow-hidden">
+                            <div className="px-3 py-1.5 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between text-[10px]">
+                              <span className="font-bold uppercase tracking-wider text-slate-400">
+                                Recognized Walk-In & Cash Credit Buyers (Tap to Auto-Fill)
+                              </span>
+                              <button
+                                type="button"
+                                onMouseDown={(e) => { e.preventDefault(); setWalkinDropdownOpen(false); }}
+                                className="text-slate-400 hover:text-white font-bold"
+                              >
+                                Close
+                              </button>
+                            </div>
+                            <div className="max-h-56 overflow-y-auto divide-y divide-slate-800/70">
+                              {walkinSuggestions.map((b) => (
+                                <button
+                                  key={b.key}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    selectSuggestedBuyer(b);
+                                  }}
+                                  className="w-full px-3 py-2 text-left hover:bg-slate-800/80 transition-colors flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="font-bold text-xs text-white truncate">{b.name}</span>
+                                      {b.phone && (
+                                        <span className="text-[11px] font-mono text-emerald-300 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
+                                          {b.phone}
+                                        </span>
+                                      )}
+                                      {Array.isArray(b.account_modes) && b.account_modes.length > 0 && (
+                                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                                          {b.account_modes.join(' + ')}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                                      {b.address ? `${b.address} • ` : ''}Last: {b.last_visit_date || '—'} ({b.last_invoice_number})
+                                    </div>
+                                  </div>
+                                  <div className="text-right shrink-0 flex flex-col items-end gap-0.5">
+                                    <span className="text-[10px] font-mono font-bold text-amber-300">
+                                      {b.visits} {b.visits === 1 ? 'visit' : 'visits'} • ₹{Number(b.total_spent || 0).toLocaleString('en-IN')}
+                                    </span>
+                                    {Number(b.credit_due || 0) > 0 && (
+                                      <span className="text-[10px] font-mono font-black text-rose-300 bg-rose-500/15 px-1.5 py-0.5 rounded border border-rose-500/35">
+                                        Due ₹{Number(b.credit_due).toLocaleString('en-IN')}
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                         )}
+
+                        {/* Repeat Buyer History Strip OR Recommended Cash Credit Warning Strip */}
+                        {matchedBuyer ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
+                            <span className="text-slate-300">
+                              Last bill: <strong className="text-white font-mono">₹{Number(matchedBuyer.last_amount || 0).toLocaleString('en-IN')}</strong> ({matchedBuyer.last_invoice_number}) on {matchedBuyer.last_visit_date || '—'}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              {matchedBuyer.address && !walkinAddress.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => setWalkinAddress(matchedBuyer.address)}
+                                  className="text-[10px] font-bold text-emerald-300 hover:text-emerald-200 underline"
+                                >
+                                  Fill Area: {matchedBuyer.address}
+                                </button>
+                              )}
+                              {Number(matchedBuyer.credit_due || 0) > 0 && (
+                                <span className="text-[10px] font-bold text-rose-300">
+                                  ⚠️ {matchedBuyer.open_credit_count} open credit bill{matchedBuyer.open_credit_count === 1 ? '' : 's'} ({matchedBuyer.last_credit_invoice})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : showEmptyCreditWarning ? (
+                          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-[11px] text-amber-200">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            <span>
+                              <strong>Recommended:</strong> Enter Buyer / Shop Name or Phone so this credit due stays tracked separately from other CASH Account - Credit parties.
+                            </span>
+                          </div>
+                        ) : null}
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                        <input
-                          type="text"
-                          value={walkinPhone}
-                          list="rais-walkin-phones"
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setWalkinPhone(val);
-                            const digits = val.replace(/\D/g, '').slice(-10);
-                            if (digits.length === 10 && walkinBuyers.length > 0) {
-                              const hit = walkinBuyers.find(b => (b.phone || '').slice(-10) === digits);
-                              if (hit) {
-                                if (!walkinName && hit.name && hit.name !== 'Walk-in Buyer') setWalkinName(hit.name);
-                                if (!walkinAddress && hit.address) setWalkinAddress(hit.address);
-                              }
-                            }
-                          }}
-                          placeholder="WhatsApp / Phone (Optional)"
-                          className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400 font-mono"
-                        />
-                        <input
-                          type="text"
-                          value={walkinName}
-                          onChange={(e) => setWalkinName(e.target.value)}
-                          placeholder="Buyer Contact Name (Optional)"
-                          className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
-                        />
-                        <input
-                          type="text"
-                          value={walkinAddress}
-                          onChange={(e) => setWalkinAddress(e.target.value)}
-                          placeholder="1-Line Area / Address (Optional)"
-                          className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
-                        />
-                      </div>
-                      {walkinBuyers.length > 0 && (
-                        <datalist id="rais-walkin-phones">
-                          {walkinBuyers.slice(0, 100).map((b) => b.phone ? (
-                            <option key={b.key} value={b.phone}>{`${b.name}${b.address ? ' • ' + b.address : ''}`}</option>
-                          ) : null)}
-                        </datalist>
-                      )}
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {/* High Overdue Credit Warning Banner */}
                   {selectedCustomerObj && parseFloat(selectedCustomerObj.outstanding_balance || 0) > 5000 && (
