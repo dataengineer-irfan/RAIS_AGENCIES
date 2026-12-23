@@ -223,6 +223,8 @@ class RecommendationService:
                         return True
                 p_name = (prod.name or "").upper()
                 p_unit = (prod.packaging_unit or "").upper()
+                if p_sku == "RAIS-VEG-DELI" or "DELIVERY CHARGE" in p_name:
+                    return True
                 if is_cash_account:
                     if (
                         any(w in p_name for w in ["BOX", "BUCKET", "BUKET", "CONTAINER", "BUTTER PAPER", "GREASEPROOF", "1000 SHEETS", "MAYONIES CUP"])
@@ -471,7 +473,13 @@ class RecommendationService:
             "RAIS-VEG-07": "cheesy_triangle.jpg",
             "RAIS-MOM-01": "triken_chicken_momos.jpg",
             "RAIS-CHK-01": "fresh2go_tortilla_8_5.jpg",
-            "RAIS-CHK-02": "fresh2go_tortilla_10.jpg"
+            "RAIS-CHK-02": "fresh2go_tortilla_10.jpg",
+            "RAIS-VEG-BABY": "baby_corn_pack.jpg",
+            "RAIS-VEG-BUTT-MUSH": "button_mushroom_pack.jpg",
+            "RAIS-SAU-DELM": "gourmet_sauces.jpg",
+            "RAIS-VEG-MEXI": "fresh2go_tortilla_8_5.jpg",
+            "RAIS-VEG-SAND": "burger_buns.jpg",
+            "RAIS-BRE-TROP": "milky_mist_fresh_cream.jpg",
         }
         if clean_sku in sku_map:
             return sku_map[clean_sku]
@@ -506,20 +514,32 @@ class RecommendationService:
             return "milky_mist_mozzarella_1kg.jpg"
         if "FRIES" in combined:
             return "amul_french_fries_6mm.jpg"
-        if "TORTILLA" in combined or "WRAP" in combined:
+        if "TORTILLA" in combined or "TOTRILLA" in combined or "WRAP" in combined:
             return "fresh2go_tortilla_8_5.jpg" if ("8.5" in combined or " 8 " in combined) else "fresh2go_tortilla_10.jpg"
+        if "BABY CORN" in combined:
+            return "baby_corn_pack.jpg"
+        if "MUSHROOM" in combined:
+            return "button_mushroom_pack.jpg"
+        if "SCHEZWAN" in combined or "SCHEZEWAN" in combined or "SZECHUAN" in combined:
+            return "gourmet_sauces.jpg"
+        if "WHIP TOPPING" in combined or "TROPOLITE" in combined or "ECOTROP" in combined:
+            return "milky_mist_fresh_cream.jpg"
         if "MOMO" in combined:
             return "triken_chicken_momos.jpg"
         if "NUGGET" in combined:
             return "itc_crunchy_chicken_nuggets.jpg"
         if "BREADING" in combined:
             return "vkl_crispy_cajun_breading.jpg"
+        if "SANDWICH BREAD" in combined or "BREAD" in combined or "BUN" in combined:
+            return "burger_buns.jpg"
         if "MARINADE" in combined:
             return "vkl_extra_hs_marinade.jpg"
         if "BUCKET" in combined:
             return "kfc_bucket.jpg"
+        if "BOX" in combined:
+            return "boxes_display_pizza_burger.jpg"
 
-        return "boxes_display_pizza_burger.jpg"
+        return "gourmet_sauces.jpg"
 
     @staticmethod
     def get_telugu_companion_note(name: str = "") -> str:

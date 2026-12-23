@@ -76,7 +76,15 @@ const SKU_IMAGE_MAP = {
   // Mojitos & Beverages
   'RAIS-MOJ-01': 'mojito_lime_mint.jpg',
   'RAIS-MOJ-02': 'mojito_blue_curacao.jpg',
-  'RAIS-MOJ-STRA': 'manama_strawberry_mojito.jpg'
+  'RAIS-MOJ-STRA': 'manama_strawberry_mojito.jpg',
+
+  // Vegetables, Sauces, Bakery & Whip Topping
+  'RAIS-VEG-BABY': 'baby_corn_pack.jpg',
+  'RAIS-VEG-BUTT-MUSH': 'button_mushroom_pack.jpg',
+  'RAIS-SAU-DELM': 'gourmet_sauces.jpg',
+  'RAIS-VEG-MEXI': 'fresh2go_tortilla_8_5.jpg',
+  'RAIS-VEG-SAND': 'burger_buns.jpg',
+  'RAIS-BRE-TROP': 'milky_mist_fresh_cream.jpg'
 };
 
 // Keyword matcher rules for dynamic recommendations and products
@@ -102,6 +110,7 @@ const KEYWORD_RULES = [
   { pattern: /BARBEQUE|BARBIQUE|BBQ/i, file: 'delmonte_barbeque_sauce.jpg', te: 'డెల్మోంటే బార్బెక్యూ సాస్' },
   { pattern: /PIZZA\s*PASTA\s*SAUCE/i, file: 'delmonte_pizza_pasta_sauce.jpg', te: 'డెల్మోంటే పిజ్జా పాస్తా సాస్' },
   { pattern: /CHOCOLATE/i, file: 'foodrite_chocolate_dressing.jpg', te: 'ఫుడ్‌రైట్ చాక్లెట్ డ్రెస్సింగ్' },
+  { pattern: /SCHEZWAN|SCHEZEWAN|SZECHUAN/i, file: 'gourmet_sauces.jpg', te: 'షెజ్వాన్ సాస్' },
   { pattern: /CULINARY|SOYA|CHILLI\s*SAU|GREEN\s*CHILLI/i, file: 'culinary_sauce_5kg.jpg', te: 'కిచెన్ క్యూలినరీ సాస్ క్యాన్లు' },
   { pattern: /VINEGAR|VENIGER/i, file: 'cooking_vinegar.jpg', te: 'కుకింగ్ వెనిగర్ బాటిల్' },
   { pattern: /PANKO|BREAD\s*CRUMB/i, file: 'chefs_art_panko_breadcrumbs.jpg', te: 'క్రిస్పీ పాంకో బ్రెడ్ క్రంబ్స్' },
@@ -114,7 +123,7 @@ const KEYWORD_RULES = [
   { pattern: /SMILES|MCCAIN/i, file: 'mccain_smiles.jpg', te: 'మెక్కెయిన్ స్మైల్స్ డిపో స్టాక్' },
   { pattern: /HUP\s*HUP/i, file: 'hup_hup_french_fries.jpg', te: 'హప్ హప్ ఫ్రెంచ్ ఫ్రైస్ 6MM స్టాక్' },
   { pattern: /FRIES|FRENCH\s*FRIES/i, file: 'amul_french_fries_6mm.jpg', te: 'అముల్ ఫ్రెంచ్ ఫ్రైస్ క్రిస్పీ స్టాక్' },
-  { pattern: /TORTILLA|WRAP/i, file: 'fresh2go_tortilla_8_5.jpg', te: 'ఫ్రెష్2గో టోర్టిల్లా ర్యాప్స్' },
+  { pattern: /TORTILLA|TOTRILLA|WRAP/i, file: 'fresh2go_tortilla_8_5.jpg', te: 'ఫ్రెష్2గో టోర్టిల్లా ర్యాప్స్' },
   { pattern: /MOMO/i, file: 'triken_chicken_momos.jpg', te: 'చికెన్ & వెజ్ మోమోస్ తాజా బ్యాచ్' },
   { pattern: /POPCORN/i, file: 'itc_chicken_popcorn_pack_highres.jpg', te: 'చికెన్ పాప్‌కార్న్ డిపోలో సిద్ధం' },
   { pattern: /NUGGET/i, file: 'itc_crunchy_chicken_nuggets.jpg', te: 'ఐటీసీ చికెన్ నగ్గెట్స్' },
@@ -127,8 +136,11 @@ const KEYWORD_RULES = [
   { pattern: /CHEESY.*TRIANGLE|CORN\s*TRIANGLE/i, file: 'cheesy_triangle.jpg', te: 'చీజీ కార్న్ ట్రయాంగిల్స్' },
   { pattern: /BREADING|CAJUN/i, file: 'vkl_crispy_cajun_breading.jpg', te: 'వికెఎల్ క్రిస్పీ బ్రెడ్డింగ్ మిక్స్' },
   { pattern: /MARINADE|MARINDE/i, file: 'vkl_extra_hs_marinade.jpg', te: 'హాట్ & స్పైసీ చికెన్ మెరినేడ్' },
+  { pattern: /BABY\s*CORN/i, file: 'baby_corn_pack.jpg', te: 'బేబీ కార్న్ ప్యాకెట్లు' },
+  { pattern: /BUTTON\s*MUSHROOM|MUSHROOM/i, file: 'button_mushroom_pack.jpg', te: 'బటన్ మష్రూమ్ ప్యాకెట్లు' },
   { pattern: /SWEET\s*CORN/i, file: 'sweet_corn_pack.jpg', te: 'స్వీట్ కార్న్ ప్యాకెట్లు' },
-  { pattern: /BUN/i, file: 'burger_buns.jpg', te: 'సాఫ్ట్ బర్గర్ బన్స్' },
+  { pattern: /SANDWICH\s*BREAD|\bBREAD\b|BUN/i, file: 'burger_buns.jpg', te: 'సాఫ్ట్ బర్గర్ బన్స్ & బ్రెడ్' },
+  { pattern: /WHIP\s*TOPPING|TROPOLITE|ECOTROP/i, file: 'milky_mist_fresh_cream.jpg', te: 'విప్ క్రీమ్ టాపింగ్' },
   { pattern: /PIZZA\s*BASE/i, file: 'pizza_base.jpg', te: 'పిజ్జా బేస్‌లు డిపోలో ఉన్నాయి' },
   { pattern: /BLUECUR|BLUE\s*CURA/i, file: 'mojito_blue_curacao.jpg', te: 'బ్లూ క్యురాకో మొజితో సిరప్' },
   { pattern: /LIME.*MINT/i, file: 'mojito_lime_mint.jpg', te: 'లైమ్ & మింట్ మొజితో సిరప్' },
@@ -219,7 +231,7 @@ export function getProductImageFilename(sku, name = '') {
   if (/JALAPENO/i.test(rawName)) {
     return 'pickled_sliced_jalapenos.jpg';
   }
-  if (/TORTILLA|WRAP/i.test(rawName)) {
+  if (/TORTILLA|TOTRILLA|WRAP/i.test(rawName)) {
     return /8(\.5)?/i.test(rawName) ? 'fresh2go_tortilla_8_5.jpg' : 'fresh2go_tortilla_10.jpg';
   }
   if (/MARINADE|MARINDE/i.test(rawName)) {
@@ -347,8 +359,8 @@ export function getProductImageFilename(sku, name = '') {
     }
   }
 
-  // Graceful fallback to general packaging boxes display
-  return 'boxes_display_pizza_burger.jpg';
+  // Graceful fallback to general food/sauce image (boxes_display_pizza_burger.jpg is reserved for actual boxes)
+  return 'gourmet_sauces.jpg';
 }
 
 /**

@@ -304,6 +304,8 @@ export const deriveRestockSuggestion = (
     if (cSku && (purchasedSkus.has(cSku) || recentSkus.has(cSku))) return true;
 
     const cName = (candidate.name || '').toUpperCase();
+    // Service fees like Delivery Charges should never be recommended as products
+    if (cSku === 'RAIS-VEG-DELI' || /DELIVERY\s*CHARGE/i.test(cName)) return true;
     // Cash/walk-in accounts: never suggest wholesale takeaway boxes or bulk B2B catering packaging
     if (isCashAccount && _isBulkCommercialItem(cName, cSku, candidate.packaging_unit)) return true;
 
@@ -867,6 +869,9 @@ export const deriveThreeCrossSells = (
 
   const inStockPool = (prodList || []).filter((p) => {
     if (!p || p.is_active === false) return false;
+    const pSkuUp = String(p.sku || '').toUpperCase().trim();
+    const pNameUp = String(p.name || '').toUpperCase();
+    if (pSkuUp === 'RAIS-VEG-DELI' || /DELIVERY\s*CHARGE/i.test(pNameUp)) return false;
     const stock = p.current_stock ?? p.stock_qty ?? p.available_stock;
     if (stock !== undefined && stock !== null && Number(stock) <= 0) return false;
     if (isCashAccount && _isBulkCommercialItem(p.name, p.sku, p.packaging_unit)) return false;
@@ -888,6 +893,9 @@ export const deriveThreeCrossSells = (
 
   const tryAddPick = (candidate, enforceDistinctCategory = true) => {
     if (!candidate || picks.length >= 3) return false;
+    const cSkuUp = String(candidate.sku || '').toUpperCase().trim();
+    const cNameUp = String(candidate.name || '').toUpperCase();
+    if (cSkuUp === 'RAIS-VEG-DELI' || /DELIVERY\s*CHARGE/i.test(cNameUp)) return false;
     if (isCashAccount && _isBulkCommercialItem(candidate.name, candidate.sku, candidate.packaging_unit)) return false;
     if (candidate.id && usedIds.has(String(candidate.id))) return false;
     const skuUp = (candidate.sku || '').trim().toUpperCase();
