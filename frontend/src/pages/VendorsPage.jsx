@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Building2, Plus, CheckCircle2, XCircle, AlertTriangle, Send, Search,
   IndianRupee, ArrowLeftRight, RotateCcw, Paperclip, X, FileText, TrendingUp,
-  ChevronDown, ChevronUp, Pencil, Trash2, Boxes, Download, Share2, Calendar, Clock
+  ChevronDown, ChevronUp, Pencil, Trash2, Boxes, Download, Share2, Calendar, Clock, GitMerge
 } from 'lucide-react';
 import api, { catalogueApi, clearApiCache } from '../services/api';
 import { emitDataUpdated } from '../utils/eventBus';
@@ -88,6 +88,12 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
   const [actionModal, setActionModal] = useState(null); // { type: 'payment' | 'contra' | 'return', editId? }
   const [submittingAction, setSubmittingAction] = useState(false);
   const [attachmentPreview, setAttachmentPreview] = useState(null);
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
+  const [mergeCandidates, setMergeCandidates] = useState([]);
+  const [mergeLoading, setMergeLoading] = useState(false);
+  const [mergeSourceId, setMergeSourceId] = useState('');
+  const [mergingParty, setMergingParty] = useState(false);
+  const [mergeError, setMergeError] = useState('');
 
   const [vendorForm, setVendorForm] = useState({
     business_name: '',
@@ -109,6 +115,60 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
   });
 
   const isAdmin = (user?.role || '').toUpperCase() === 'ADMIN';
+
+  const openMergeModal = async () => {
+    if (!selectedVendor) return;
+    setMergeModalOpen(true);
+    setMergeLoading(true);
+    setMergeError('');
+    setMergeSourceId('');
+    try {
+      const res = await api.get('/customers?limit=250');
+      const allParties = Array.isArray(res.data) ? res.data : (res.data?.items || res.data?.customers || []);
+      const targetPhone = String(selectedVendor.phone || '').replace(/\D/g, '').slice(-10);
+      const others = allParties.filter((p) => p && p.id !== selectedVendor.id);
+      others.sort((a, b) => {
+        const aPhone = String(a.phone || '').replace(/\D/g, '').slice(-10);
+        const bPhone = String(b.phone || '').replace(/\D/g, '').slice(-10);
+        const aMatch = targetPhone && aPhone === targetPhone ? 0 : 1;
+        const bMatch = targetPhone && bPhone === targetPhone ? 0 : 1;
+        if (aMatch !== bMatch) return aMatch - bMatch;
+        return String(a.business_name || '').localeCompare(String(b.business_name || ''));
+      });
+      setMergeCandidates(others);
+      const phoneMatch = targetPhone
+        ? others.find((p) => String(p.phone || '').replace(/\D/g, '').slice(-10) === targetPhone)
+        : null;
+      if (phoneMatch) setMergeSourceId(phoneMatch.id);
+    } catch (err) {
+      setMergeError(err?.response?.data?.detail || err?.message || 'Failed to load accounts');
+    } finally {
+      setMergeLoading(false);
+    }
+  };
+
+  const handleMergeParty = async (e) => {
+    e.preventDefault();
+    if (!selectedVendor || !mergeSourceId) return;
+    setMergingParty(true);
+    setMergeError('');
+    try {
+      await api.post('/vendors/merge', {
+        target_id: selectedVendor.id,
+        source_id: mergeSourceId,
+      });
+      clearApiCache();
+      emitDataUpdated('vendors');
+      emitDataUpdated('customers');
+      setMergeModalOpen(false);
+      await loadCore();
+      await loadPartyLedger(selectedVendor.id);
+    } catch (err) {
+      setMergeError(err?.response?.data?.detail || err?.message || 'Merge failed');
+    } finally {
+      setMergingParty(false);
+    }
+  };
 
   const loadCore = async () => {
     setLoading(true);
@@ -727,6 +787,16 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                     >
                       <Pencil className="w-3.5 h-3.5" /> Edit
                     </button>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={openMergeModal}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-950/60 hover:bg-amber-200 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-xs font-bold"
+                        title="Merge a duplicate Customer or Vendor account into this account"
+                      >
+                        <GitMerge className="w-3.5 h-3.5" /> Merge
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => downloadAndShareVendorAdvice({ vendor: selectedVendor, ledgerData })}
@@ -1631,6 +1701,52 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
             <input placeholder="Notes" value={actionForm.notes} onChange={(e) => setActionForm({ ...actionForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm" />
             <button type="submit" disabled={submittingAction} className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm disabled:opacity-50">
               {submittingAction ? 'Saving...' : (isAdmin ? 'Save & Approve Now' : 'Submit for Admin Approval')}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Merge Duplicate Account Modal */}
+      {mergeModalOpen && selectedVendor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
+          <form onSubmit={handleMergeParty} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-md w-full space-y-3">
+            <div className="flex justify-between items-center">
+              <h3 className="font-black text-base flex items-center gap-1.5">
+                <GitMerge className="w-4 h-4 text-amber-600" /> Merge Duplicate Into {selectedVendor.business_name}
+              </h3>
+              <button type="button" onClick={() => setMergeModalOpen(false)}><X className="w-5 h-5" /></button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              All sales bills, payments, purchase bills, and previous item rates from the duplicate account you pick below will be moved into <strong>{selectedVendor.business_name}</strong> ({selectedVendor.customer_code}), and the duplicate entry will be removed.
+            </p>
+            {mergeError && (
+              <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+                {mergeError}
+              </div>
+            )}
+            {mergeLoading ? (
+              <div className="py-4 text-center text-xs text-slate-400">Loading accounts...</div>
+            ) : (
+              <select
+                required
+                value={mergeSourceId}
+                onChange={(e) => setMergeSourceId(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"
+              >
+                <option value="">Select duplicate account to merge &amp; remove *</option>
+                {mergeCandidates.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.business_name} ({c.customer_code}) • {c.phone || 'No phone'} • {c.party_type || 'CUSTOMER'}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="submit"
+              disabled={mergingParty || mergeLoading || !mergeSourceId}
+              className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm disabled:opacity-50"
+            >
+              {mergingParty ? 'Merging...' : `Merge into ${selectedVendor.business_name}`}
             </button>
           </form>
         </div>
