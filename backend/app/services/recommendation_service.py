@@ -480,6 +480,7 @@ class RecommendationService:
             "RAIS-VEG-MEXI": "fresh2go_tortilla_8_5.jpg",
             "RAIS-VEG-SAND": "burger_buns.jpg",
             "RAIS-BRE-TROP": "milky_mist_fresh_cream.jpg",
+            "RAIS-VEG-JALA": "habit_jalapenos_tin.jpg",
         }
         if clean_sku in sku_map:
             return sku_map[clean_sku]
@@ -520,6 +521,8 @@ class RecommendationService:
             return "baby_corn_pack.jpg"
         if "MUSHROOM" in combined:
             return "button_mushroom_pack.jpg"
+        if "JALAPENO" in combined:
+            return "habit_jalapenos_tin.jpg" if "HABIT" in combined else "pickled_sliced_jalapenos.jpg"
         if "SCHEZWAN" in combined or "SCHEZEWAN" in combined or "SZECHUAN" in combined:
             return "gourmet_sauces.jpg"
         if "WHIP TOPPING" in combined or "TROPOLITE" in combined or "ECOTROP" in combined:

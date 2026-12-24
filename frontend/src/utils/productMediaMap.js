@@ -84,7 +84,8 @@ const SKU_IMAGE_MAP = {
   'RAIS-SAU-DELM': 'gourmet_sauces.jpg',
   'RAIS-VEG-MEXI': 'fresh2go_tortilla_8_5.jpg',
   'RAIS-VEG-SAND': 'burger_buns.jpg',
-  'RAIS-BRE-TROP': 'milky_mist_fresh_cream.jpg'
+  'RAIS-BRE-TROP': 'milky_mist_fresh_cream.jpg',
+  'RAIS-VEG-JALA': 'habit_jalapenos_tin.jpg'
 };
 
 // Keyword matcher rules for dynamic recommendations and products
@@ -96,6 +97,7 @@ const KEYWORD_RULES = [
   { pattern: /TISSUE/i, file: 'tissue_papers_pack.jpg', te: 'టిష్యూ పేపర్స్ డిపోలో సిద్ధంగా ఉన్నాయి' },
   { pattern: /NUTRILITE|TABLE\s*BUTTER/i, file: 'nutrilite_butter.jpg', te: 'న్యూట్రిలైట్ బట్టర్ డిపో స్టాక్' },
   { pattern: /FRESH\s*CREAM/i, file: 'milky_mist_fresh_cream.jpg', te: 'మిల్కీ మిస్ట్ ఫ్రెష్ క్రీమ్ డిపో స్టాక్' },
+  { pattern: /HABIT.*JALAPENO|JALAPENO.*HABIT/i, file: 'habit_jalapenos_tin.jpg', te: 'హాబిట్ స్లైస్డ్ జలపెనోస్ డిపోలో ఉన్నాయి' },
   { pattern: /JALAPENO/i, file: 'pickled_sliced_jalapenos.jpg', te: 'స్లైస్డ్ జలపెనోస్ డిపోలో ఉన్నాయి' },
   { pattern: /PORTION\s*CUP|DIP\s*CUP|35\s*M/i, file: 'mayo_portion_cups.jpg', te: 'మాయో మరియు డిప్ కప్పులు డిపోలో ఉన్నాయి' },
   { pattern: /PERI\s*PERI/i, file: 'vkl_peri_peri_sprinkler.jpg', te: 'ఫ్రెంచ్ ఫ్రైస్ పై పెరి పెరి బెస్ట్ కాంబినేషన్' },
@@ -229,7 +231,7 @@ export function getProductImageFilename(sku, name = '') {
     return 'milky_mist_fresh_cream.jpg';
   }
   if (/JALAPENO/i.test(rawName)) {
-    return 'pickled_sliced_jalapenos.jpg';
+    return /HABIT/i.test(rawName) ? 'habit_jalapenos_tin.jpg' : 'pickled_sliced_jalapenos.jpg';
   }
   if (/TORTILLA|TOTRILLA|WRAP/i.test(rawName)) {
     return /8(\.5)?/i.test(rawName) ? 'fresh2go_tortilla_8_5.jpg' : 'fresh2go_tortilla_10.jpg';
