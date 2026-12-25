@@ -217,6 +217,7 @@ class InvoiceParserService:
             pack_divisor = float(it.get("pack_divisor") or 1.0)
             alias_unit = None
 
+            pdf_unit = (it.get("ui_unit") or "").upper().strip()
             if saved_alias and saved_alias.product_id in prod_by_id:
                 ap = prod_by_id[saved_alias.product_id]
                 c_code = cat_map.get(ap.category_id, "VEG")
@@ -229,24 +230,42 @@ class InvoiceParserService:
                     "suggested_category_code": c_code,
                     "suggested_sku": ap.sku,
                 }
-                alias_unit = saved_alias.unit
-                if saved_alias.pack_size:
-                    m_div = re.search(r"\[(?:÷|/)(\d+(?:\.\d+)?)\]", saved_alias.pack_size)
-                    if m_div:
-                        try:
-                            pack_divisor = max(0.01, float(m_div.group(1)))
-                        except Exception:
-                            pass
-                    m_up = re.search(r"\[x(\d+(?:\.\d+)?)\]", saved_alias.pack_size)
-                    if m_up:
-                        try:
-                            units_per_pack = max(0.01, float(m_up.group(1)))
-                        except Exception:
-                            pass
+                alias_u_up = (saved_alias.unit or "").upper().strip()
+                # Never let a stale alias unit override an explicit PDF unit mismatch (e.g. KG vs PACKET)
+                unit_compatible = (not alias_u_up) or (not pdf_unit) or (alias_u_up == pdf_unit)
+                if unit_compatible:
+                    alias_unit = saved_alias.unit
+                    if saved_alias.pack_size:
+                        m_div = re.search(r"\[(?:÷|/)(\d+(?:\.\d+)?)\]", saved_alias.pack_size)
+                        if m_div:
+                            try:
+                                pack_divisor = max(0.01, float(m_div.group(1)))
+                            except Exception:
+                                pass
+                        m_up = re.search(r"\[x(\d+(?:\.\d+)?)\]", saved_alias.pack_size)
+                        if m_up:
+                            try:
+                                units_per_pack = max(0.01, float(m_up.group(1)))
+                            except Exception:
+                                pass
             else:
                 match_res = cls._match_item_to_catalogue(it["supplier_item"], all_products, cat_map)
 
-            resolved_unit = alias_unit or it.get("ui_unit") or "PACKET"
+            resolved_unit = alias_unit or pdf_unit or "PACKET"
+            # If billed in KG and pack_divisor is still 1.0, infer pack weight from matched catalogue SKU
+            if resolved_unit == "KG" and pack_divisor == 1.0 and match_res.get("product_id") in prod_by_id:
+                mp = prod_by_id[match_res["product_id"]]
+                pkg_hay = f"{mp.packaging_unit or ''} {mp.name or ''}".lower()
+                if re.search(r"(?:^|\s)(?:1/2|half)\s*(?:kg|kgs|kilo)\b", pkg_hay):
+                    pack_divisor = 0.5
+                else:
+                    m_kg = re.search(r"(\d+(?:\.\d+)?)\s*(?:kg|kgs|kilogram|kilo)\b", pkg_hay)
+                    if m_kg:
+                        pack_divisor = max(0.01, float(m_kg.group(1)))
+                    else:
+                        m_gm = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams)\b", pkg_hay)
+                        if m_gm:
+                            pack_divisor = max(0.01, round(float(m_gm.group(1)) / 1000.0, 3))
             billed_qty = it["invoiced_qty"]
             billed_rate = it.get("billed_rate", it["purchase_cost"])
             tax_rate = float(it.get("tax_rate", 0.0) or 0.0)

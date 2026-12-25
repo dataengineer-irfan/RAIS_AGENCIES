@@ -689,18 +689,18 @@ export const PurchaseBuilderModal = ({
           const isHalf = rawBillUnit === '0.5 KG' || rawBillUnit === 'HALF_KG';
           const uiUnit = isHalf ? 'HALF_KG' : rawBillUnit;
           if (pId) fetchProductIntel(pId);
+          const inferredFactor = (uiUnit === 'KG' || uiUnit === 'HALF_KG' || uiUnit === 'NOS')
+            ? inferPackFactor(matchedProd, it.supplier_item || it.product_name, uiUnit)
+            : '1';
+          const backendDiv = Number(it.pack_divisor || 1);
+          const finalDiv = backendDiv !== 1 ? String(backendDiv) : inferredFactor;
           return {
             product_id: pId,
             raw_description: it.supplier_item || it.product_name || 'Item',
             pack_size: it.unit_description || '',
             qty: String(it.billed_qty ?? it.invoiced_qty ?? it.packets ?? it.quantity ?? 1),
             units_per_pack: String(it.units_per_pack || 1),
-            pack_divisor: String(
-              it.pack_divisor ||
-              (uiUnit === 'KG' || uiUnit === 'HALF_KG' || uiUnit === 'NOS'
-                ? inferPackFactor(matchedProd, it.supplier_item || it.product_name, uiUnit)
-                : 1)
-            ),
+            pack_divisor: finalDiv,
             unit: uiUnit,
             unit_price: String(it.billed_rate ?? it.unit_price ?? it.purchase_cost ?? it.cost_per_packet ?? it.rate ?? 0),
             discount: '0',

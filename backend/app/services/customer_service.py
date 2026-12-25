@@ -543,6 +543,11 @@ class CustomerService:
                 cost_map[row.product_id] = Decimal(str(row.purchase_cost))
 
         # Single batch query for invoice items aggregated per customer/SKU/description
+        from app.services.cost_resolver import (
+            compute_cogs_with_snapshot,
+            historical_cogs_columns,
+        )
+        rec_cost_col, uncov_qty_col, uncov_rev_col = historical_cogs_columns()
         inv_item_rows = db.query(
             Invoice.customer_id,
             InvoiceItem.product_id,
@@ -550,7 +555,10 @@ class CustomerService:
             func.coalesce(func.sum(InvoiceItem.line_total), 0),
             Product.base_price,
             InvoiceItem.item_description,
-            Product.purchase_cost
+            Product.purchase_cost,
+            rec_cost_col,
+            uncov_qty_col,
+            uncov_rev_col,
         ).join(InvoiceItem, Invoice.id == InvoiceItem.invoice_id)\
          .outerjoin(Product, Product.id == InvoiceItem.product_id)\
          .filter(
@@ -574,17 +582,17 @@ class CustomerService:
             base_p = Decimal(str(row[4] or "0")) if row[4] is not None else Decimal("0")
             desc = (row[5] or "").strip()
             prod_cost = Decimal(str(row[6] or "0")) if len(row) > 6 and row[6] is not None else Decimal("0")
+            rec_cost = row[7]
+            uncov_qty = row[8]
+            uncov_rev = row[9]
 
             if desc and desc not in items_map[cid] and len(items_map[cid]) < 8:
                 items_map[cid].append(desc)
 
             pcost = (prod_cost if prod_cost > Decimal("0") else None) or cost_map.get(pid)
-            if pcost and pcost > Decimal("0"):
-                cogs = pcost * qty
-            elif base_p > Decimal("0"):
-                cogs = base_p * Decimal("0.80") * qty
-            else:
-                cogs = ltotal * Decimal("0.80")
+            if not pcost and base_p > Decimal("0"):
+                pcost = base_p * Decimal("0.80")
+            cogs = compute_cogs_with_snapshot(rec_cost, uncov_qty, uncov_rev, pcost)
 
             profit = ltotal - cogs
             profit_map[cid] = profit_map.get(cid, Decimal("0.00")) + profit
