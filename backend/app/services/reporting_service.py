@@ -413,10 +413,19 @@ class ReportingService:
         ]
 
         # 11. Overall Profit & Loss calculation
+        from app.services.cost_resolver import (
+            build_product_cost_map,
+            compute_cogs_with_snapshot,
+            historical_cogs_columns,
+        )
+        rec_cost_col, uncov_qty_col, uncov_rev_col = historical_cogs_columns()
         inv_items_sold = db.query(
             InvoiceItem.product_id,
             func.coalesce(func.sum(InvoiceItem.quantity), 0),
-            func.coalesce(func.sum(InvoiceItem.line_total), 0)
+            func.coalesce(func.sum(InvoiceItem.line_total), 0),
+            rec_cost_col,
+            uncov_qty_col,
+            uncov_rev_col,
         ).join(Invoice, Invoice.id == InvoiceItem.invoice_id)\
          .filter(Invoice.status.in_(valid_statuses))\
          .group_by(InvoiceItem.product_id).all()
@@ -431,7 +440,8 @@ class ReportingService:
             InvoiceItem.unit_price,
             InvoiceItem.line_total,
             InvoiceItem.product_id,
-            Invoice.created_at
+            Invoice.created_at,
+            InvoiceItem.landed_cost,
         ).join(InvoiceItem, Invoice.id == InvoiceItem.invoice_id)\
          .outerjoin(Customer, Customer.id == Invoice.customer_id)\
          .outerjoin(Product, Product.id == InvoiceItem.product_id)\
@@ -440,23 +450,24 @@ class ReportingService:
              Invoice.status.notin_([InvoiceStatus.CANCELLED.value, InvoiceStatus.VOID.value])
          ).all()
 
-        from app.services.cost_resolver import build_product_cost_map
-        all_cost_pids = {pid for pid, _, _ in inv_items_sold if pid} | {
-            row[7] for row in today_sold_items if row[7]
+        all_cost_pids = {
+            pid for pid, _, _, _, uncov_q, _ in inv_items_sold
+            if pid and Decimal(str(uncov_q or "0")) > Decimal("0")
+        } | {
+            row[7] for row in today_sold_items
+            if row[7] and not (row[9] and Decimal(str(row[9])) > Decimal("0"))
         }
         cost_map = build_product_cost_map(db, product_ids=all_cost_pids)
 
         total_rev = Decimal("0.00")
         total_cost = Decimal("0.00")
 
-        for prod_id, qty, line_total in inv_items_sold:
+        for prod_id, qty, line_total, rec_cost, uncov_qty, uncov_rev in inv_items_sold:
             rev = Decimal(str(line_total or "0.00"))
             total_rev += rev
-            p_cost = cost_map.get(prod_id)
-            if p_cost and p_cost > Decimal("0.00"):
-                total_cost += p_cost * Decimal(str(qty or "0.00"))
-            else:
-                total_cost += rev * Decimal("0.80")
+            total_cost += compute_cogs_with_snapshot(
+                rec_cost, uncov_qty, uncov_rev, cost_map.get(prod_id)
+            )
 
         # Guarantee overall net profit reflects any unapportioned invoice discounts / round-offs
         total_invoice_discounts = db.query(func.coalesce(func.sum(Invoice.discount_amount), 0)).filter(
@@ -478,10 +489,10 @@ class ReportingService:
 
         # 12b. Live Margin Leakage Anomaly Check (Today's invoices sold below landed cost)
         margin_leakage_alerts = []
-        for inv_num, b_name, sku, p_name, qty, u_price, l_total, pid, c_at in today_sold_items:
+        for inv_num, b_name, sku, p_name, qty, u_price, l_total, pid, c_at, item_landed in today_sold_items:
             qty_d = Decimal(str(qty or "0"))
             u_price_d = Decimal(str(u_price or "0"))
-            p_cost = cost_map.get(pid)
+            p_cost = Decimal(str(item_landed)) if (item_landed and Decimal(str(item_landed)) > Decimal("0")) else cost_map.get(pid)
             if p_cost and u_price_d < p_cost:
                 loss_per_unit = p_cost - u_price_d
                 margin_leakage_alerts.append({

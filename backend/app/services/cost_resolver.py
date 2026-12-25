@@ -8,9 +8,11 @@ Priority for current SKU cost:
 """
 from decimal import Decimal
 from typing import Dict, Iterable, Optional, Tuple
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session
 from app.models.catalogue import Product
 from app.models.inventory import StockMovement
+from app.models.invoice import InvoiceItem
 
 
 def _pos_decimal(val) -> Optional[Decimal]:
@@ -159,3 +161,36 @@ def resolve_single_product_cost(
         return (up * fallback_ratio).quantize(Decimal("0.01")), "ESTIMATED_80PCT"
 
     return Decimal("0.00"), "ESTIMATED_80PCT"
+
+
+def historical_cogs_columns():
+    """
+    SQLAlchemy aggregate columns for `InvoiceItem` that lock COGS to the
+    `InvoiceItem.landed_cost` recorded at billing time, returning:
+    `(recorded_cost, uncovered_qty, uncovered_rev)`.
+    """
+    has_snapshot = and_(InvoiceItem.landed_cost.isnot(None), InvoiceItem.landed_cost > 0)
+    no_snapshot = or_(InvoiceItem.landed_cost.is_(None), InvoiceItem.landed_cost <= 0)
+    return (
+        func.coalesce(func.sum(case((has_snapshot, InvoiceItem.landed_cost * InvoiceItem.quantity), else_=0)), 0),
+        func.coalesce(func.sum(case((no_snapshot, InvoiceItem.quantity), else_=0)), 0),
+        func.coalesce(func.sum(case((no_snapshot, InvoiceItem.line_total), else_=0)), 0),
+    )
+
+
+def compute_cogs_with_snapshot(
+    recorded_cost,
+    uncovered_qty,
+    uncovered_rev,
+    fallback_unit_cost: Optional[Decimal],
+    fallback_ratio: Decimal = Decimal("0.80"),
+) -> Decimal:
+    """Combines invoice-time `landed_cost` COGS with fallback cost for legacy lines lacking a snapshot."""
+    cogs = Decimal(str(recorded_cost or "0.00"))
+    u_qty = Decimal(str(uncovered_qty or "0.00"))
+    if u_qty > Decimal("0.00"):
+        if fallback_unit_cost is not None and fallback_unit_cost > Decimal("0.00"):
+            cogs += fallback_unit_cost * u_qty
+        else:
+            cogs += Decimal(str(uncovered_rev or "0.00")) * fallback_ratio
+    return cogs

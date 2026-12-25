@@ -123,12 +123,21 @@ class ProductPerformanceService:
         # 1. Fetch all active products with category eagerly loaded in 1 query
         products = db.query(Product).options(joinedload(Product.category)).filter(Product.is_active == True).all()
 
-        # 2. Query period sales per product from issued/paid invoices
+        # 2. Query period sales per product from issued/paid invoices (locking COGS to invoice-time landed_cost)
+        from app.services.cost_resolver import (
+            build_product_cost_map,
+            compute_cogs_with_snapshot,
+            historical_cogs_columns,
+        )
+        rec_cost_col, uncov_qty_col, uncov_rev_col = historical_cogs_columns()
         recent_sales = db.query(
             InvoiceItem.product_id,
             func.sum(InvoiceItem.quantity).label("units_period"),
             func.sum(InvoiceItem.line_total).label("revenue_period"),
-            func.count(func.distinct(Invoice.id)).label("orders_period")
+            func.count(func.distinct(Invoice.id)).label("orders_period"),
+            rec_cost_col.label("recorded_cost"),
+            uncov_qty_col.label("uncovered_qty"),
+            uncov_rev_col.label("uncovered_rev"),
         ).join(Invoice, Invoice.id == InvoiceItem.invoice_id)\
          .filter(
              Invoice.status.in_(["ISSUED", "PAID", "PARTIALLY_PAID", "OVERDUE"]),
@@ -140,7 +149,10 @@ class ProductPerformanceService:
             r.product_id: {
                 "units": float(r.units_period or 0),
                 "revenue": float(r.revenue_period or 0),
-                "orders": int(r.orders_period or 0)
+                "orders": int(r.orders_period or 0),
+                "recorded_cost": Decimal(str(r.recorded_cost or 0)),
+                "uncovered_qty": Decimal(str(r.uncovered_qty or 0)),
+                "uncovered_rev": Decimal(str(r.uncovered_rev or 0)),
             } for r in recent_sales
         }
 
@@ -159,20 +171,20 @@ class ProductPerformanceService:
             prior_sales_map = {r.product_id: float(r.revenue_prior or 0) for r in prior_sales}
 
         # 3. Fetch authoritative purchase costs (Product.purchase_cost -> StockMovement.purchase_cost)
-        from app.services.cost_resolver import build_product_cost_map
-        cost_map = {
-            pid: float(c)
-            for pid, c in build_product_cost_map(db, products=products).items()
-        }
+        dec_cost_map = build_product_cost_map(db, products=products)
+        cost_map = {pid: float(c) for pid, c in dec_cost_map.items()}
 
         # Build 30-day profit map for percentiles
         recent_profit_map = {}
         for p in products:
             stats = recent_sales_map.get(p.id, {"units": 0, "revenue": 0, "orders": 0})
             rev = stats["revenue"]
-            u = stats["units"]
-            pc = cost_map.get(p.id)
-            c = (pc * u) if (pc is not None and pc > 0) else (rev * 0.80)
+            c = float(compute_cogs_with_snapshot(
+                stats.get("recorded_cost", 0),
+                stats.get("uncovered_qty", 0),
+                stats.get("uncovered_rev", 0),
+                dec_cost_map.get(p.id),
+            ))
             recent_profit_map[p.id] = rev - c
 
         # Determine Top Revenue, Top Volume & Top Profit Percentile Cutoffs among active sellers
@@ -226,7 +238,12 @@ class ProductPerformanceService:
             unit_cost = pcost if (pcost is not None and pcost > 0) else round(base_price * 0.80, 2)
 
             if units > 0 and revenue > 0:
-                cost_30d = (pcost * units) if (pcost is not None and pcost > 0) else (revenue * 0.80)
+                cost_30d = float(compute_cogs_with_snapshot(
+                    stats.get("recorded_cost", 0),
+                    stats.get("uncovered_qty", 0),
+                    stats.get("uncovered_rev", 0),
+                    dec_cost_map.get(p.id),
+                ))
                 profit_30d = revenue - cost_30d
                 margin_pct = (profit_30d / revenue * 100) if revenue > 0 else 0.0
             else:

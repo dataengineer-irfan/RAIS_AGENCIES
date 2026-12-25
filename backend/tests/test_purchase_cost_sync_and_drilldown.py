@@ -208,3 +208,57 @@ def test_stock_receipt_syncs_product_purchase_cost_and_ignores_blank_cost(db):
     )
     assert inv.items[0].landed_cost == Decimal("25.00")
     assert inv.items[0].cost_source == "INWARD_RECEIPT"
+
+
+def test_new_purchase_cost_does_not_alter_past_invoice_profits(db):
+    """
+    When a new purchase bill raises Product.purchase_cost later, profits on
+    already-billed invoices must remain locked to their billing-time landed_cost.
+    """
+    from app.services.product_performance_service import ProductPerformanceService
+
+    cat, cust, prod, admin = _seed_entities(db)
+    prod.purchase_cost = Decimal("12.00")
+    prod.base_price = Decimal("20.00")
+    prod.current_stock = Decimal("20.00")
+    db.flush()
+
+    # 1. Invoice 10 units @ Rs.20.00 when purchase_cost = Rs.12.00 -> Profit = Rs.80.00
+    inv = BillingService.create_invoice(
+        db,
+        InvoiceCreate(
+            customer_id=cust.id,
+            invoice_date=date.today(),
+            items=[InvoiceItemCreate(product_id=prod.id, quantity=Decimal("10.00"), unit_price=Decimal("20.00"))],
+            auto_issue=True,
+        ),
+        user_id=admin.id,
+    )
+    assert inv.items[0].landed_cost == Decimal("12.00")
+
+    # 2. New purchase bill later raises Product.purchase_cost to Rs.18.00
+    prod.purchase_cost = Decimal("18.00")
+    db.flush()
+    invalidate_drilldown_cache()
+
+    # 3. Analytics drilldown & ProductPerformanceService must still report Rs.80.00 profit
+    drill = get_metric_drilldown(
+        metric="profit",
+        level="product",
+        category_id=cat.id,
+        customer_id=None,
+        period="today",
+        db=db,
+        current_user=admin,
+    )
+    prod_row = next(r for r in drill["items"] if r["id"] == prod.id)
+    assert prod_row["profit"] == 80.0
+    assert prod_row["cost"] == 120.0
+
+    matrix = ProductPerformanceService.get_product_matrix(db, force_refresh=True, period="today")
+    mat_row = next(r for r in matrix["items"] if r["product_id"] == prod.id)
+    assert mat_row["profit_30d"] == 80.0
+    assert mat_row["cost_30d"] == 120.0
+
+    kpis = ReportingService.get_dashboard_kpis(db, force_refresh=True)
+    assert float(kpis.overall_profit) >= 80.0

@@ -144,11 +144,20 @@ def get_executive_briefing(
         Invoice.outstanding_amount > 0
     ).scalar() or 0
 
-    # Calculate MTD gross profit (aggregated per SKU in SQL)
+    # Calculate MTD gross profit (aggregated per SKU in SQL, locking COGS to invoice-time landed_cost)
+    from app.services.cost_resolver import (
+        build_product_cost_map,
+        compute_cogs_with_snapshot,
+        historical_cogs_columns,
+    )
+    rec_cost_col, uncov_qty_col, uncov_rev_col = historical_cogs_columns()
     mtd_items = db.query(
         InvoiceItem.product_id,
         func.coalesce(func.sum(InvoiceItem.quantity), 0),
-        func.coalesce(func.sum(InvoiceItem.line_total), 0)
+        func.coalesce(func.sum(InvoiceItem.line_total), 0),
+        rec_cost_col,
+        uncov_qty_col,
+        uncov_rev_col,
     ).join(Invoice, Invoice.id == InvoiceItem.invoice_id)\
      .filter(
          Invoice.invoice_date >= first_day_month,
@@ -156,19 +165,19 @@ def get_executive_briefing(
          Invoice.status.in_(valid_statuses)
      ).group_by(InvoiceItem.product_id).all()
 
-    # Authoritative purchase cost mapping (Product.purchase_cost -> StockMovement.purchase_cost)
-    from app.services.cost_resolver import build_product_cost_map
-    mtd_pids = [pid for pid, _, _ in mtd_items if pid]
-    cost_map = {pid: float(c) for pid, c in build_product_cost_map(db, product_ids=mtd_pids).items()}
+    # Authoritative purchase cost mapping (only for legacy lines lacking landed_cost)
+    mtd_pids = [
+        pid for pid, _, _, _, uncov_q, _ in mtd_items
+        if pid and Decimal(str(uncov_q or "0")) > Decimal("0")
+    ]
+    cost_map = build_product_cost_map(db, product_ids=mtd_pids)
 
     mtd_profit = 0.0
-    for pid, qty, l_total in mtd_items:
+    for pid, qty, l_total, rec_cost, uncov_qty, uncov_rev in mtd_items:
         line_rev = float(l_total or 0)
-        c = cost_map.get(pid)
-        if c and c > 0:
-            c_tot = c * float(qty or 0)
-        else:
-            c_tot = line_rev * 0.80
+        c_tot = float(compute_cogs_with_snapshot(
+            rec_cost, uncov_qty, uncov_rev, cost_map.get(pid)
+        ))
         mtd_profit += (line_rev - c_tot)
     mtd_profit = round(mtd_profit, 2)
     # Ensure MTD net profit accounts for any unapportioned invoice discounts / round-offs

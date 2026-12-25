@@ -129,11 +129,20 @@ def get_metric_drilldown(
 
     valid_statuses = ["ISSUED", "PAID", "PARTIALLY_PAID", "DRAFT", "OVERDUE"]
 
-    # 1. Single aggregated query for all product sales
+    # 1. Single aggregated query for all product sales (locking COGS to invoice-time landed_cost)
+    from app.services.cost_resolver import (
+        build_product_cost_map,
+        compute_cogs_with_snapshot,
+        historical_cogs_columns,
+    )
+    rec_cost_col, uncov_qty_col, uncov_rev_col = historical_cogs_columns()
     sales_query = db.query(
         InvoiceItem.product_id,
         func.coalesce(func.sum(InvoiceItem.quantity), 0).label("units_sold"),
-        func.coalesce(func.sum(InvoiceItem.line_total), 0).label("total_revenue")
+        func.coalesce(func.sum(InvoiceItem.line_total), 0).label("total_revenue"),
+        rec_cost_col.label("recorded_cost"),
+        uncov_qty_col.label("uncovered_qty"),
+        uncov_rev_col.label("uncovered_rev"),
     ).join(Invoice, Invoice.id == InvoiceItem.invoice_id)\
      .filter(Invoice.status.in_(valid_statuses))
 
@@ -165,7 +174,13 @@ def get_metric_drilldown(
 
     sales_rows = sales_query.group_by(InvoiceItem.product_id).all()
     sales_map = {
-        row.product_id: (Decimal(str(row.units_sold)), Decimal(str(row.total_revenue)))
+        row.product_id: (
+            Decimal(str(row.units_sold)),
+            Decimal(str(row.total_revenue)),
+            Decimal(str(row.recorded_cost)),
+            Decimal(str(row.uncovered_qty)),
+            Decimal(str(row.uncovered_rev)),
+        )
         for row in sales_rows
     }
 
@@ -176,20 +191,20 @@ def get_metric_drilldown(
     all_prods = prods_query.all()
 
     # 3. Build authoritative purchase cost map (Product.purchase_cost -> StockMovement.purchase_cost)
-    from app.services.cost_resolver import build_product_cost_map
     cost_map = build_product_cost_map(db, products=all_prods)
 
     # Precompute product-level commercial metrics in memory (<1ms)
     prod_metrics = {}
     for p in all_prods:
-        p_units, p_rev = sales_map.get(p.id, (Decimal("0"), Decimal("0")))
+        p_units, p_rev, p_rec_cost, p_uncov_qty, p_uncov_rev = sales_map.get(
+            p.id, (Decimal("0"), Decimal("0"), Decimal("0"), Decimal("0"), Decimal("0"))
+        )
         pcost = cost_map.get(p.id)
         unit_cost = pcost if (pcost and pcost > Decimal("0")) else (Decimal(str(p.base_price)) * Decimal("0.80"))
 
-        if pcost and pcost > Decimal("0"):
-            p_cost = pcost * p_units
-        else:
-            p_cost = p_rev * Decimal("0.80")
+        p_cost = compute_cogs_with_snapshot(
+            p_rec_cost, p_uncov_qty, p_uncov_rev, pcost
+        )
 
         p_profit = p_rev - p_cost
         margin_pct = (p_profit / p_rev * 100) if p_rev > Decimal("0") else Decimal("0")
