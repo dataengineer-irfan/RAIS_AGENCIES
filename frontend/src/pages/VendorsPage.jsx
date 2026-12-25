@@ -7,6 +7,7 @@ import {
 import api, { catalogueApi, clearApiCache } from '../services/api';
 import { emitDataUpdated } from '../utils/eventBus';
 import { PurchaseBuilderModal } from '../components/PurchaseBuilderModal';
+import { EmptyState } from '../components/UiPolish';
 import { downloadAndShareVendorAdvice } from '../utils/vendorPaymentImageGenerator';
 
 const formatINR = (v) =>
@@ -697,10 +698,18 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
               </select>
             </div>
             <div className="space-y-1.5 max-h-[460px] overflow-y-auto pr-0.5">
-              {filteredVendors.length === 0 && (
-                <div className="text-center py-6 text-xs text-slate-400">
-                  {loading ? 'Loading vendors...' : 'No vendors yet. Click "+ Add Vendor" to onboard City Agencies, Jubilee, or Hyperpure.'}
+              {loading ? (
+                <div className="space-y-2 animate-pulse">
+                  {[1, 2, 3, 4].map((i) => (
+                    <div key={i} className="h-20 rounded-xl bg-slate-200/70 dark:bg-slate-800/50" />
+                  ))}
                 </div>
+              ) : filteredVendors.length === 0 && (
+                <EmptyState
+                  icon={Building2}
+                  title="No vendors found"
+                  subtitle='Click "+ Add Vendor" to onboard City Agencies, Jubilee, or Hyperpure.'
+                />
               )}
               {filteredVendors.map((v) => {
                 const active = v.id === selectedVendorId;

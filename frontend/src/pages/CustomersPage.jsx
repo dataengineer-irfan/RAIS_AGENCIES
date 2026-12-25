@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { EmptyState } from '../components/UiPolish';
 import { 
   Users, 
   UserPlus, 
@@ -912,16 +913,13 @@ export const CustomersPage = ({
                 ))}
               </div>
             ) : filteredCustomers.length === 0 ? (
-              <div className="text-center py-12 text-slate-500 text-xs space-y-2">
-                <Users className="w-8 h-8 mx-auto text-slate-600" />
-                <p>No customer accounts match active slicers.</p>
-                <button
-                  onClick={handleResetFilters}
-                  className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-amber-400 rounded-lg text-[11px] font-bold"
-                >
-                  Reset Slicers
-                </button>
-              </div>
+              <EmptyState
+                icon={Users}
+                title="No customer accounts match"
+                subtitle="Reset active filters to view all outlets."
+                actionLabel="Reset Slicers"
+                onAction={handleResetFilters}
+              />
             ) : (
               filteredCustomers.map(cust => {
                 const isSelected = cust.id === (selectedCustomer?.id || selectedCustomerId);

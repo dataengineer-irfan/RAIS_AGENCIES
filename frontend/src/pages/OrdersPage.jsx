@@ -23,6 +23,7 @@ import {
   XCircle
 } from 'lucide-react';
 import { orderApi, billingApi } from '../services/api';
+import { EmptyState } from '../components/UiPolish';
 import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileHelpers';
 import { shareOrderOnWhatsApp, shareInvoiceOnWhatsApp, shareInvoiceImageFile } from '../utils/whatsappShare';
 import { useAuth } from '../context/AuthContext';
@@ -423,9 +424,11 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                 ))}
               </div>
             ) : filteredOrders.length === 0 ? (
-              <div className="text-center py-12 text-slate-500 text-xs">
-                No matching order bookings found.
-              </div>
+              <EmptyState
+                icon={ShoppingBag}
+                title="No matching order bookings"
+                subtitle="Try adjusting your search or order status filter."
+              />
             ) : (
               filteredOrders.map(ord => {
                 const isSelected = ord.id === selectedOrderId;

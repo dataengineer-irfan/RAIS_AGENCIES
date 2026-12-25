@@ -32,6 +32,7 @@ import {
   User
 } from 'lucide-react';
 import { billingApi, customerApi, getApiErrorMessage } from '../services/api';
+import { EmptyState } from '../components/UiPolish';
 import { playSoundboxChime } from '../utils/soundbox';
 import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileHelpers';
 import { StatusBadge } from '../components/StatusBadge';
@@ -945,9 +946,11 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
                 ))}
               </div>
             ) : filteredInvoices.length === 0 ? (
-              <div className="text-center py-12 text-slate-500 text-xs">
-                No matching invoices found.
-              </div>
+              <EmptyState
+                icon={FileText}
+                title="No matching invoices"
+                subtitle="Try changing the search text, date filter, or payment status."
+              />
             ) : (
               (filteredInvoices || []).map(inv => {
                 const isSelected = inv?.id === selectedInvoiceId;

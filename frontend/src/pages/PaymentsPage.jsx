@@ -25,6 +25,7 @@ import {
   Clock
 } from 'lucide-react';
 import { paymentApi, catalogueApi, getLocalCachedSnapshot } from '../services/api';
+import { EmptyState } from '../components/UiPolish';
 import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileHelpers';
 import { sharePaymentOnWhatsApp, sharePaymentImageFile } from '../utils/whatsappShare';
 import { resolvePaymentBuyerInfo } from '../utils/creditAccountHelpers';
@@ -867,9 +868,11 @@ export const PaymentsPage = ({ onOpenPaymentModal, onNavigate }) => {
                 ))}
               </div>
             ) : filteredPayments.length === 0 ? (
-              <div className="text-center py-12 text-slate-500 text-xs">
-                No matching payment settlements found.
-              </div>
+              <EmptyState
+                icon={CreditCard}
+                title="No matching payment settlements"
+                subtitle="Try clearing the search box or switching the date filter."
+              />
             ) : (
               (filteredPayments || []).map(p => {
                 const isSelected = p?.id === selectedPaymentId;

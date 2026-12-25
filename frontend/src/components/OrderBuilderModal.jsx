@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { ShoppingBag, Plus, Trash2, X, AlertTriangle, CheckCircle, CheckCircle2, Calculator, MessageSquare, Minus, Sparkles, RefreshCw } from 'lucide-react';
+import { ShoppingBag, Plus, Trash2, X, AlertTriangle, CheckCircle, CheckCircle2, Calculator, MessageSquare, Minus, Sparkles, RefreshCw, Zap } from 'lucide-react';
 import { customerApi, catalogueApi, orderApi, getApiErrorMessage } from '../services/api';
 import { SmartProductSearchPicker } from './SmartProductSearchPicker';
 import { SearchableCustomerSelect } from './SearchableCustomerSelect';
+import { QuickStockInwardModal } from './QuickStockInwardModal';
 import { shareOrderOnWhatsApp } from '../utils/whatsappShare';
 import { formatProductDisplay, sortProductsByCleanName } from '../utils/productHelpers';
 import { getLocalDateString } from '../utils/dateUtils';
@@ -24,6 +25,35 @@ export const OrderBuilderModal = ({ isOpen, onClose, onOrderCreated, preselected
   const [initialLoading, setInitialLoading] = useState(false);
   const [error, setError] = useState('');
   const [createdOrder, setCreatedOrder] = useState(null);
+  const [quickStockTarget, setQuickStockTarget] = useState(null);
+
+  const handleOpenQuickStockModal = (item, idx) => {
+    const prod = products.find((p) => String(p.id) === String(item?.product_id));
+    if (!prod) return;
+    const curStock = parseFloat(prod.current_stock ?? item.current_stock ?? 0);
+    const neededQty = parseFloat(item.quantity || 1);
+    setQuickStockTarget({
+      product: prod,
+      neededQty,
+      shortfall: Math.max(1, neededQty - Math.max(0, curStock)),
+      currentStock: curStock,
+      itemIndex: idx,
+    });
+  };
+
+  const handleStockUpdated = (updatedProduct, newStock) => {
+    if (!updatedProduct) return;
+    setProducts((prev) =>
+      prev.map((p) => (p.id === updatedProduct.id ? { ...p, current_stock: newStock } : p))
+    );
+    setItems((prev) =>
+      prev.map((it) =>
+        String(it.product_id) === String(updatedProduct.id)
+          ? { ...it, current_stock: newStock }
+          : it
+      )
+    );
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -539,10 +569,23 @@ export const OrderBuilderModal = ({ isOpen, onClose, onOrderCreated, preselected
                           Pack: <span className="text-slate-300 font-semibold">{item.packaging_unit || 'PKT'}</span> | Rate: ₹{item.unit_price}
                         </span>
                         {isStockLow ? (
-                          <span className="text-amber-400 font-bold flex items-center gap-1">
-                            <AlertTriangle className="w-3 h-3" />
-                            <span>Low stock ({item.current_stock} available)</span>
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-amber-400 font-bold flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3" />
+                              <span>Low stock ({item.current_stock} available)</span>
+                            </span>
+                            {item.product_id && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenQuickStockModal(item, idx)}
+                                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold text-[10px] transition"
+                                title="Receive stock for this SKU right here"
+                              >
+                                <Zap className="w-2.5 h-2.5" />
+                                <span>+Stock</span>
+                              </button>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-emerald-400 font-semibold flex items-center gap-1">
                             <CheckCircle className="w-3 h-3" />
@@ -617,6 +660,13 @@ export const OrderBuilderModal = ({ isOpen, onClose, onOrderCreated, preselected
         )}
 
       </div>
+
+      <QuickStockInwardModal
+        isOpen={Boolean(quickStockTarget)}
+        target={quickStockTarget}
+        onClose={() => setQuickStockTarget(null)}
+        onStockUpdated={handleStockUpdated}
+      />
     </div>
   );
 };

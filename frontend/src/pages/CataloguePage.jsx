@@ -32,6 +32,7 @@ import {
   Archive
 } from 'lucide-react';
 import { catalogueApi, getApiErrorMessage } from '../services/api';
+import { EmptyState, SkeletonTableRows } from '../components/UiPolish';
 import { useAuth } from '../context/AuthContext';
 import { ProductModal } from '../components/ProductModal';
 import { WhatsAppPriceListModal } from '../components/WhatsAppPriceListModal';
@@ -111,17 +112,23 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
   };
 
   const handleRestoreSku = async (prod) => {
+    const prevProducts = products;
+    // Optimistically mark SKU active immediately; roll back if server rejects
+    setProducts((curr) =>
+      curr.map((p) => (p.id === prod.id ? { ...p, is_active: true } : p))
+    );
+    setActionBanner({
+      type: 'success',
+      text: `Restored SKU '${prod.sku}' (${prod.name}) to active catalogue.`,
+    });
     try {
       await catalogueApi.updateProduct(prod.id, { is_active: true });
-      setActionBanner({
-        type: 'success',
-        text: `Restored SKU '${prod.sku}' (${prod.name}) to active catalogue.`,
-      });
       await loadCatalogue();
     } catch (err) {
+      setProducts(prevProducts);
       setActionBanner({
         type: 'error',
-        text: getApiErrorMessage(err, 'Could not restore SKU.'),
+        text: getApiErrorMessage(err, 'Could not restore SKU. Reverted change.'),
       });
     }
   };
@@ -726,9 +733,11 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
                   ))}
                 </div>
               ) : groupedCategories.length === 0 ? (
-                <div className="text-center py-12 text-slate-500 text-xs">
-                  No matching product SKUs found.
-                </div>
+                <EmptyState
+                  icon={Package}
+                  title="No matching product SKUs"
+                  subtitle="Try clearing your search or category filter."
+                />
               ) : (
                 groupedCategories.map(group => {
                   const isCollapsed = collapsedCategories[group.category.id];
@@ -906,15 +915,15 @@ export const CataloguePage = ({ onOpenOrderForProduct }) => {
               </thead>
               <tbody>
                 {loading ? (
-                  <tr>
-                    <td colSpan="7" className="py-12 text-center text-slate-500 text-xs">
-                      Loading hierarchical catalogue matrix...
-                    </td>
-                  </tr>
+                  <SkeletonTableRows rows={6} cols={7} />
                 ) : groupedCategories.length === 0 ? (
                   <tr>
-                    <td colSpan="7" className="py-12 text-center text-slate-500 text-xs">
-                      No matching product SKUs found.
+                    <td colSpan="7">
+                      <EmptyState
+                        icon={Package}
+                        title="No matching product SKUs"
+                        subtitle="Try clearing your search or category filter."
+                      />
                     </td>
                   </tr>
                 ) : (
