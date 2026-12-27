@@ -563,17 +563,14 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
   };
 
   return (
-    <div className="p-3 sm:p-5 pb-24 md:pb-6 space-y-4 text-slate-900 dark:text-slate-100">
+    <div className="p-3 sm:p-4 pb-24 md:pb-6 space-y-3 text-slate-900 dark:text-slate-100">
       {/* Header & Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2">
-            <Building2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
-            Vendors & Procurement Hub
+          <h1 className="text-lg sm:text-xl font-black tracking-tight flex items-center gap-2">
+            <Building2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+            Vendors &amp; Procurement
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Supplier bills, camera/PDF upload, dual-role contra settlement & purchase rate intelligence
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -591,66 +588,50 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
         </div>
       </div>
 
-      {/* KPI Summary Cards */}
       {loadError && (
         <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-between gap-2">
           <span>Error loading vendors: {loadError}</span>
           <button onClick={loadCore} className="px-2.5 py-1 rounded bg-rose-600 text-white font-bold">Retry</button>
         </div>
       )}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="text-[11px] font-bold uppercase text-slate-500">Active Vendors</div>
-          <div className="text-2xl font-black mt-0.5">{vendors.length}</div>
-          <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">
-            {vendors.filter((v) => v.party_type === 'BOTH').length} Dual-Role Parties
-          </div>
-        </div>
-        <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="text-[11px] font-bold uppercase text-slate-500">Pending Approvals</div>
-          <div className="text-2xl font-black mt-0.5 text-amber-600 dark:text-amber-400">{pendingApprovalsCount}</div>
-          <div className="text-[11px] text-slate-500">Bills, payments & contra</div>
-        </div>
-        <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="text-[11px] font-bold uppercase text-slate-500">Price Hike Alerts</div>
-          <div className="text-2xl font-black mt-0.5 text-rose-600 dark:text-rose-400">{anomalies.length}</div>
-          <div className="text-[11px] text-slate-500">Above historical min/last rate</div>
-        </div>
-        <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs">
-          <div className="text-[11px] font-bold uppercase text-slate-500">
-            {selectedVendor ? `${selectedVendor.business_name} Net` : 'Selected Party Net'}
-          </div>
-          <div className={`text-xl font-black mt-0.5 ${
-            (ledgerData?.net_position || 0) < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
-          }`}>
-            {ledgerData ? formatINR(Math.abs(ledgerData.net_position)) : '—'}
-          </div>
-          <div className="text-[11px] text-slate-500">
-            {ledgerData ? (ledgerData.net_position < 0 ? 'RAIS Payable' : ledgerData.net_position > 0 ? 'RAIS Receivable' : 'Settled') : 'Select vendor'}
-          </div>
-        </div>
-      </div>
 
-      {/* Main Navigation Pills */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
-        {[
-          { id: 'dossier', label: 'Party Dossier & Ledger' },
-          { id: 'approvals', label: `Approvals Queue (${pendingApprovalsCount})` },
-          { id: 'intelligence', label: 'Rate Matrix & Price Alerts' },
-          { id: 'gst', label: 'GST Register (CA)' },
-        ].map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setMainTab(t.id)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
-              mainTab === t.id
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+      {/* Main Navigation Pills + Compact KPI Chips */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { id: 'dossier', label: 'Party Dossier & Bills' },
+            { id: 'approvals', label: `Approvals (${pendingApprovalsCount})` },
+            { id: 'intelligence', label: `Rate Alerts (${anomalies.length})` },
+            { id: 'gst', label: 'GST Register (CA)' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setMainTab(t.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                mainTab === t.id
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+          <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+            Vendors: <strong>{vendors.length}</strong>
+          </span>
+          {pendingApprovalsCount > 0 && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
+              Pending: <strong>{pendingApprovalsCount}</strong>
+            </span>
+          )}
+          {anomalies.length > 0 && (
+            <span className="px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300">
+              Price Hikes: <strong>{anomalies.length}</strong>
+            </span>
+          )}
+        </div>
       </div>
 
       {/* TAB 1: MASTER-DETAIL PARTY DOSSIER */}
@@ -784,7 +765,7 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                     <div className="text-xs text-slate-500 mt-0.5">
                       {selectedVendor.contact_person} • {selectedVendor.phone}
                       {selectedVendor.gstin ? ` • GSTIN: ${selectedVendor.gstin}` : ''}
-                      {selectedVendor.payment_terms ? ` • ${selectedVendor.payment_terms}` : ''}
+                      {selectedVendor.payment_terms && String(selectedVendor.payment_terms) !== '0' ? ` • ${selectedVendor.payment_terms}` : ''}
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -831,44 +812,41 @@ export const VendorsPage = ({ user, openPurchaseTrigger = false, onPurchaseTrigg
                   </div>
                 </div>
 
-                {/* Financial Position Strip */}
-                {ledgerData && (
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900">
-                      <div className="text-[10px] font-bold uppercase text-rose-700 dark:text-rose-300">RAIS Payable</div>
-                      <div className="text-base font-black text-rose-700 dark:text-rose-300">{formatINR(ledgerData.payable_by_rais)}</div>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900">
-                      <div className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">RAIS Receivable</div>
-                      <div className="text-base font-black text-emerald-700 dark:text-emerald-300">{formatINR(ledgerData.receivable_by_rais)}</div>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                      <div className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400">Net Position</div>
-                      <div className="text-base font-black">
-                        {formatINR(Math.abs(ledgerData.net_position))} {ledgerData.net_position < 0 ? 'Due' : ledgerData.net_position > 0 ? 'Rec' : ''}
-                      </div>
-                    </div>
+                {/* Compact Financial Position Strip + Dossier Sub-Tabs */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                  <div className="flex gap-1.5">
+                    {[
+                      { id: 'bills', label: `Purchase Bills (${selectedVendorBills.length})` },
+                      { id: 'ledger', label: `Unified Ledger (${ledgerData?.entries?.length || 0})` },
+                    ].map((st) => (
+                      <button
+                        key={st.id}
+                        onClick={() => setDossierTab(st.id)}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                          dossierTab === st.id
+                            ? 'bg-slate-900 dark:bg-slate-700 text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
                   </div>
-                )}
-
-                {/* Dossier Sub-Tabs */}
-                <div className="flex gap-2">
-                  {[
-                    { id: 'ledger', label: `Unified Ledger (${ledgerData?.entries?.length || 0})` },
-                    { id: 'bills', label: `Purchase Bills (${selectedVendorBills.length})` },
-                  ].map((st) => (
-                    <button
-                      key={st.id}
-                      onClick={() => setDossierTab(st.id)}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold ${
-                        dossierTab === st.id
-                          ? 'bg-slate-900 dark:bg-slate-700 text-white'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      {st.label}
-                    </button>
-                  ))}
+                  {ledgerData && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 font-bold">
+                        Payable: {formatINR(ledgerData.payable_by_rais)}
+                      </span>
+                      {Number(ledgerData.receivable_by_rais || 0) > 0.01 && (
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 font-bold">
+                          Rec: {formatINR(ledgerData.receivable_by_rais)}
+                        </span>
+                      )}
+                      <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-black">
+                        Net: {formatINR(Math.abs(ledgerData.net_position))} {ledgerData.net_position < 0 ? 'Due' : ledgerData.net_position > 0 ? 'Rec' : ''}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {dossierTab === 'ledger' && (
