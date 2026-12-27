@@ -40,6 +40,8 @@ export const PaymentModal = ({
   const [amount, setAmount] = useState('');
   const [discountAmount, setDiscountAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('UPI');
+  const [splitCash, setSplitCash] = useState('');
+  const [splitUpi, setSplitUpi] = useState('');
   const [referenceNumber, setReferenceNumber] = useState('');
   const [notes, setNotes] = useState('');
   const [partyOwnerName, setPartyOwnerName] = useState('');
@@ -58,6 +60,8 @@ export const PaymentModal = ({
     setError('');
     setSuccessMsg('');
     setDiscountAmount('');
+    setSplitCash('');
+    setSplitUpi('');
     setPartyOwnerName('');
     try {
       const custList = await customerApi.list({ limit: 500 });
@@ -125,6 +129,8 @@ export const PaymentModal = ({
     setCustomerId(cId);
     setSelectedInvoiceId('');
     setDiscountAmount('');
+    setSplitCash('');
+    setSplitUpi('');
     setPartyOwnerName('');
     setIsAmountManuallyEdited(false);
     if (cId) {
@@ -187,15 +193,11 @@ export const PaymentModal = ({
 
     setSubmitting(true);
     try {
-      // Auto-clamp allocation so it never exceeds invoice outstanding balance
+      const baseKey = getOrGenerateSubmissionKey();
       const matchedInvoice = (openInvoices || []).find(i => i?.id === selectedInvoiceId);
-      const allocatedAmount = (selectedInvoiceId && matchedInvoice)
-        ? Math.min(amtNum, parseFloat(matchedInvoice.outstanding_amount || 0))
+      const maxInvAlloc = (selectedInvoiceId && matchedInvoice)
+        ? parseFloat(matchedInvoice.outstanding_amount || 0)
         : (selectedInvoiceId ? amtNum : 0);
-
-      const allocations = selectedInvoiceId && allocatedAmount > 0
-        ? [{ invoice_id: selectedInvoiceId, amount: allocatedAmount }]
-        : [];
 
       const trimmedParty = partyOwnerName.trim();
       const trimmedNotes = notes.trim();
@@ -203,22 +205,65 @@ export const PaymentModal = ({
         ? `${trimmedParty} — ${trimmedNotes}`
         : (trimmedNotes || trimmedParty);
 
-      const payload = {
-        customer_id: customerId,
-        amount: amtNum,
-        discount_amount: discNum > 0 ? discNum : 0,
-        payment_method: paymentMethod,
-        reference_number: referenceNumber.trim() || undefined,
-        notes: combinedNotes || undefined,
-        allocations: allocations,
-        idempotency_key: getOrGenerateSubmissionKey()
-      };
+      let result;
+      let successLabel;
+      if (paymentMethod === 'SPLIT') {
+        const cashNum = parseFloat(splitCash) || 0;
+        const upiNum = parseFloat(splitUpi) || 0;
+        if (cashNum <= 0 || upiNum <= 0) {
+          setSubmitting(false);
+          setError('Enter both Cash and UPI amounts greater than zero for a Split payment.');
+          return;
+        }
+        const cashAlloc = selectedInvoiceId ? Math.min(cashNum, maxInvAlloc) : 0;
+        const remAlloc = Math.max(0, maxInvAlloc - cashAlloc);
+        const upiAlloc = selectedInvoiceId ? Math.min(upiNum, remAlloc) : 0;
 
-      const result = await paymentApi.record(payload);
+        const cashRes = await paymentApi.record({
+          customer_id: customerId,
+          amount: cashNum,
+          discount_amount: discNum > 0 ? discNum : 0,
+          payment_method: 'CASH',
+          reference_number: referenceNumber.trim() || undefined,
+          notes: combinedNotes ? `${combinedNotes} (Split Cash)` : 'Split Cash',
+          allocations: selectedInvoiceId && cashAlloc > 0 ? [{ invoice_id: selectedInvoiceId, amount: cashAlloc }] : [],
+          idempotency_key: `${baseKey}-cash`,
+        });
+        const upiRes = await paymentApi.record({
+          customer_id: customerId,
+          amount: upiNum,
+          discount_amount: 0,
+          payment_method: 'UPI',
+          reference_number: referenceNumber.trim() || undefined,
+          notes: combinedNotes ? `${combinedNotes} (Split UPI)` : 'Split UPI',
+          allocations: selectedInvoiceId && upiAlloc > 0 ? [{ invoice_id: selectedInvoiceId, amount: upiAlloc }] : [],
+          idempotency_key: `${baseKey}-upi`,
+        });
+        result = upiRes || cashRes;
+        const discText = discNum > 0 ? ` + ₹${discNum.toFixed(2)} discount` : '';
+        successLabel = `Split payment recorded: ₹${cashNum.toFixed(2)} Cash + ₹${upiNum.toFixed(2)} UPI${discText}!`;
+      } else {
+        const allocatedAmount = selectedInvoiceId ? Math.min(amtNum, maxInvAlloc) : 0;
+        const allocations = selectedInvoiceId && allocatedAmount > 0
+          ? [{ invoice_id: selectedInvoiceId, amount: allocatedAmount }]
+          : [];
+        result = await paymentApi.record({
+          customer_id: customerId,
+          amount: amtNum,
+          discount_amount: discNum > 0 ? discNum : 0,
+          payment_method: paymentMethod,
+          reference_number: referenceNumber.trim() || undefined,
+          notes: combinedNotes || undefined,
+          allocations: allocations,
+          idempotency_key: baseKey,
+        });
+        const discText = discNum > 0 ? ` (with ₹${discNum.toFixed(2)} cash discount)` : '';
+        successLabel = `Payment ${result?.payment_number || 'REC'} of ₹${amtNum.toFixed(2)}${discText} recorded successfully!`;
+      }
+
       submissionKeyRef.current = null; // Successfully processed, clear submission key
       setError('');
-      const discText = discNum > 0 ? ` (with ₹${discNum.toFixed(2)} cash discount)` : '';
-      setSuccessMsg(`Payment ${result?.payment_number || 'REC'} of ₹${amtNum.toFixed(2)}${discText} recorded successfully!`);
+      setSuccessMsg(successLabel);
 
       // Safely perform post-save side effects
       try {
@@ -438,11 +483,19 @@ export const PaymentModal = ({
               </label>
               <select
                 value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPaymentMethod(val);
+                  if (val === 'SPLIT' && !splitCash && !splitUpi && amtNum > 0) {
+                    setSplitCash('');
+                    setSplitUpi(amtNum.toFixed(2));
+                  }
+                }}
                 className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-medium"
               >
                 <option value="UPI" className="bg-slate-900 text-white">UPI / PhonePe / GPay</option>
                 <option value="CASH" className="bg-slate-900 text-white">Cash</option>
+                <option value="SPLIT" className="bg-slate-900 text-white">⚡ Split (Cash + UPI)</option>
                 <option value="NEFT_RTGS" className="bg-slate-900 text-white">Bank Transfer (NEFT/RTGS)</option>
                 <option value="CHEQUE" className="bg-slate-900 text-white">Cheque</option>
                 <option value="CARD" className="bg-slate-900 text-white">Card</option>
@@ -462,6 +515,52 @@ export const PaymentModal = ({
               />
             </div>
           </div>
+
+          {/* Split Cash + UPI Inputs */}
+          {paymentMethod === 'SPLIT' && (
+            <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-amber-300 mb-1">
+                  Cash (₹) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={splitCash}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSplitCash(v);
+                    const total = (parseFloat(v) || 0) + (parseFloat(splitUpi) || 0);
+                    setAmount(total > 0 ? total.toFixed(2) : '');
+                    setIsAmountManuallyEdited(true);
+                  }}
+                  placeholder="e.g. 700"
+                  className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono font-bold text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-amber-300 mb-1">
+                  UPI (₹) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={splitUpi}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSplitUpi(v);
+                    const total = (parseFloat(splitCash) || 0) + (parseFloat(v) || 0);
+                    setAmount(total > 0 ? total.toFixed(2) : '');
+                    setIsAmountManuallyEdited(true);
+                  }}
+                  placeholder="e.g. 200"
+                  className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-xs font-mono font-bold text-white focus:outline-none focus:border-amber-500"
+                />
+              </div>
+            </div>
+          )}
 
           {/* Settlement Breakdown Card */}
           {activeDue > 0 && (amtNum > 0 || discNum > 0) && (
