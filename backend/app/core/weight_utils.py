@@ -49,7 +49,27 @@ def extract_unit_weight_kg(packaging_unit: Optional[str], product_name: Optional
         except ValueError:
             pass
 
-    # Default fallback: 1 unit = 1.0 multiplier
+    # 4. Non-weight service & packaging disposables (no explicit KG/GM/LTR) -> 0.0 KG
+    if any(
+        kw in raw_str
+        for kw in (
+            "SERVICE",
+            "DELIVERY CHARGE",
+            "TISSUE",
+            "PIZZA BOX",
+            "BURGER BOX",
+            "CHICKEN BOX",
+            "BUCKET",
+            "BUKET",
+            "MAYONIES CUP",
+            "PORTION CUP",
+            "BUTTER PAPER",
+            "GREASEPROOF",
+        )
+    ):
+        return 0.0
+
+    # Default fallback for food packets without explicit weight: 1 unit = 1.0 multiplier
     return 1.0
 
 def format_weight_display(total_kg: float) -> str:

@@ -20,6 +20,12 @@ def test_extract_unit_weight_kg():
     assert extract_unit_weight_kg("1 PACKET", "CHICKEN MOMOS") == 1.0
     assert extract_unit_weight_kg("100 NOS", "BURGER BUNS") == 1.0
 
+    # 5. Service & packaging disposables without explicit weight -> 0.0 KG
+    assert extract_unit_weight_kg("1 PACKET", "Tissue papers old") == 0.0
+    assert extract_unit_weight_kg("1 SERVICE", "Delivery Charges") == 0.0
+    assert extract_unit_weight_kg("100 NOS", "PIZZA BOX 8x8 PRINTED") == 0.0
+    assert extract_unit_weight_kg("1 packet", "MAYONIES CUPS 35 MM") == 0.0
+
 def test_format_weight_display():
     assert format_weight_display(250.5) == "250.5 KG"
     assert format_weight_display(1250.0) == "1,250.0 KG"
