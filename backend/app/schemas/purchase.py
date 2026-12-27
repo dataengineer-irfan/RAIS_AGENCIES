@@ -20,6 +20,7 @@ class PurchaseItemCreate(BaseModel):
     discount: Decimal = Decimal("0.00")
     tax_rate: Decimal = Decimal("0.00")
     rate_includes_gst: bool = False
+    exclude_freight: bool = False
     override_reason: Optional[str] = None
 
 
@@ -89,6 +90,7 @@ class PurchaseItemResponse(BaseModel):
     discount: Decimal
     tax_rate: Decimal
     line_total: Decimal
+    exclude_freight: bool = False
     price_anomaly_flag: bool
     override_reason: Optional[str] = None
 

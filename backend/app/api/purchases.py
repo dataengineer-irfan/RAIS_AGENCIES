@@ -39,22 +39,30 @@ def _encode_pack_size(
     pack_size: Optional[str],
     units_per_pack: Decimal,
     pack_divisor: Optional[Decimal] = None,
+    exclude_freight: bool = False,
 ) -> Optional[str]:
     cleaned = re.sub(r"\s*\[(?:x|÷|/)\d+(?:\.\d+)?\]", "", (pack_size or "")).strip()
+    cleaned = re.sub(r"\s*\[no-frt\]", "", cleaned, flags=re.IGNORECASE).strip()
+    frt_tag = " [no-frt]" if exclude_freight else ""
     div_val = Decimal(str(pack_divisor)) if pack_divisor else Decimal("1")
     if div_val > Decimal("0") and div_val != Decimal("1"):
         d_str = str(div_val.normalize())
         if "." in d_str:
             d_str = d_str.rstrip("0").rstrip(".")
-        return f"{cleaned} [÷{d_str}]".strip()[:50]
+        return f"{cleaned} [÷{d_str}]{frt_tag}".strip()[:50]
 
     up = Decimal(str(units_per_pack or "1"))
     if up > Decimal("0") and up != Decimal("1"):
         up_str = str(up.normalize())
         if "." in up_str:
             up_str = up_str.rstrip("0").rstrip(".")
-        return f"{cleaned} [x{up_str}]".strip()[:50]
-    return cleaned[:50] if cleaned else None
+        return f"{cleaned} [x{up_str}]{frt_tag}".strip()[:50]
+    combined = f"{cleaned}{frt_tag}".strip()
+    return combined[:50] if combined else None
+
+
+def _has_no_freight(pack_size: Optional[str]) -> bool:
+    return bool(pack_size and "[no-frt]" in str(pack_size).lower())
 
 
 def _extract_pack_conversion(pack_size: Optional[str]) -> tuple:
@@ -96,6 +104,7 @@ def _to_purchase_response(
         mul, div = _extract_pack_conversion(item_res.pack_size)
         item_res.units_per_pack = mul
         item_res.pack_divisor = div
+        item_res.exclude_freight = _has_no_freight(item_res.pack_size)
         item_res.stock_qty = ((Decimal(str(item_res.qty)) * mul) / div).quantize(Decimal("0.01"))
 
     if synced_refs is not None:
@@ -174,6 +183,7 @@ def _build_purchase_items(db: Session, items_in) -> tuple:
                     it.pack_size,
                     getattr(it, "units_per_pack", Decimal("1")),
                     getattr(it, "pack_divisor", None),
+                    bool(getattr(it, "exclude_freight", False)),
                 ),
                 qty=it.qty,
                 unit=it.unit,
@@ -202,7 +212,8 @@ def _apply_approval_effects(
 
     freight_pool = Decimal(str(purchase.freight_charges or "0.00")) if spread_freight else Decimal("0.00")
     mapped_items = [x for x in purchase.items if x.product_id]
-    mapped_value_sum = sum((Decimal(str(x.line_total or "0.00")) for x in mapped_items), Decimal("0.00"))
+    freight_eligible_items = [x for x in mapped_items if not _has_no_freight(x.pack_size)]
+    eligible_value_sum = sum((Decimal(str(x.line_total or "0.00")) for x in freight_eligible_items), Decimal("0.00"))
 
     for it in purchase.items:
         if not it.product_id:
@@ -213,11 +224,11 @@ def _apply_approval_effects(
             continue
         base_per_unit = ((Decimal(str(it.unit_price)) * div) / mul).quantize(Decimal("0.01"))
         freight_share = Decimal("0.00")
-        if freight_pool > Decimal("0.00") and len(mapped_items) > 0:
-            if mapped_value_sum > Decimal("0.00"):
-                freight_share = freight_pool * (Decimal(str(it.line_total or "0.00")) / mapped_value_sum)
+        if freight_pool > Decimal("0.00") and not _has_no_freight(it.pack_size) and len(freight_eligible_items) > 0:
+            if eligible_value_sum > Decimal("0.00"):
+                freight_share = freight_pool * (Decimal(str(it.line_total or "0.00")) / eligible_value_sum)
             else:
-                freight_share = freight_pool / Decimal(str(len(mapped_items)))
+                freight_share = freight_pool / Decimal(str(len(freight_eligible_items)))
         landed = ((Decimal(str(it.line_total)) + freight_share) / stock_qty).quantize(Decimal("0.01"))
 
         db.add(

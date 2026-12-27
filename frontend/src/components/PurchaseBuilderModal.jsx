@@ -337,6 +337,7 @@ const EMPTY_ROW = () => ({
   unit_price: '',
   discount: '0',
   tax_rate: '0',
+  exclude_freight: false,
   override_reason: '',
   initial_stock_qty: 0,
   initial_product_id: '',
@@ -483,6 +484,7 @@ export const PurchaseBuilderModal = ({
             unit_price: String(it.unit_price ?? '0'),
             discount: String(it.discount ?? '0'),
             tax_rate: String(it.tax_rate ?? '0'),
+            exclude_freight: Boolean(it.exclude_freight),
             override_reason: it.override_reason || '',
             initial_stock_qty: calcStockQty,
             initial_product_id: it.product_id || '',
@@ -793,13 +795,13 @@ export const PurchaseBuilderModal = ({
     const rawBeforeRound = Math.max(0, subtotal - discountTotal + taxTotal + freight);
     const grandTotal = Math.max(0, rawBeforeRound + roundVal);
     const mappedLineSum = rows.reduce(
-      (acc, r, i) => (r.product_id ? acc + (lineTotals[i] || 0) : acc),
+      (acc, r, i) => (r.product_id && !r.exclude_freight ? acc + (lineTotals[i] || 0) : acc),
       0
     );
     const freightPerRow = rows.map((r, i) => {
-      if (!spreadFreight || freight <= 0 || !r.product_id) return 0;
+      if (!spreadFreight || freight <= 0 || !r.product_id || r.exclude_freight) return 0;
       if (mappedLineSum > 0) return freight * ((lineTotals[i] || 0) / mappedLineSum);
-      const mappedCount = rows.filter((x) => Boolean(x.product_id)).length;
+      const mappedCount = rows.filter((x) => Boolean(x.product_id) && !x.exclude_freight).length;
       return mappedCount > 0 ? freight / mappedCount : 0;
     });
     return { subtotal, discountTotal, taxTotal, freight, roundVal, rawBeforeRound, grandTotal, lineTotals, freightPerRow };
@@ -837,6 +839,7 @@ export const PurchaseBuilderModal = ({
           discount: parseFloat(r.discount || 0),
           tax_rate: parseFloat(r.tax_rate || 0),
           rate_includes_gst: rateInclGst,
+          exclude_freight: Boolean(r.exclude_freight),
           override_reason: r.override_reason?.trim() || null,
         };
       });
@@ -1443,6 +1446,24 @@ export const PurchaseBuilderModal = ({
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 font-semibold">
+                        {spreadFreight && computed.freight > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => updateRow(idx, 'exclude_freight', !r.exclude_freight)}
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${
+                              r.exclude_freight
+                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                                : 'bg-sky-100 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800'
+                            }`}
+                            title={
+                              r.exclude_freight
+                                ? 'Freight skipped on this item (spread across remaining items). Click to include.'
+                                : 'Included in freight split. Click to skip freight on this item.'
+                            }
+                          >
+                            {r.exclude_freight ? 'No Frt' : '+Frt'}
+                          </button>
+                        )}
                         <span className="text-slate-600 dark:text-slate-300">
                           Landed/Unit: <strong className="text-slate-900 dark:text-white">₹{effUnitCost.toFixed(2)}</strong>
                           {freightShare > 0.01 && (
