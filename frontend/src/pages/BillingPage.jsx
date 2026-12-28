@@ -29,7 +29,8 @@ import {
   Lock,
   Package,
   Users,
-  User
+  User,
+  RotateCcw
 } from 'lucide-react';
 import { billingApi, customerApi, getApiErrorMessage } from '../services/api';
 import { EmptyState } from '../components/UiPolish';
@@ -39,6 +40,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
 import { InvoiceBuilderModal } from '../components/InvoiceBuilderModal';
+import { CustomerReturnModal } from '../components/CustomerReturnModal';
 import { shareInvoiceOnWhatsApp, shareInvoiceImageFile } from '../utils/whatsappShare';
 import { formatInvoiceDateTime } from '../utils/invoiceImageGenerator';
 import { emitDataUpdated } from '../utils/eventBus';
@@ -78,6 +80,7 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
   const [customDate, setCustomDate] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState('ALL');
   const [customersList, setCustomersList] = useState([]);
+  const [returnModalOpen, setReturnModalOpen] = useState(false);
   
   // Master-Detail State (Pre-seeded at Frame 0 from persistent cache)
   const [selectedInvoiceId, setSelectedInvoiceId] = useState(() => {
@@ -708,15 +711,25 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
             </button>
           )}
 
-          {/* Right: + Invoice CTA */}
+          {/* Right: Return + Invoice CTAs */}
           {hasRole(['ADMIN', 'OPERATOR']) && (
-            <button
-              onClick={onOpenInvoiceBuilder}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow-md shadow-amber-500/20 transition-all hover:scale-105 shrink-0 whitespace-nowrap"
-            >
-              <PlusCircle className="w-3.5 h-3.5" />
-              <span>+ Invoice</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() => setReturnModalOpen(true)}
+                className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-400 border border-slate-700 font-bold rounded-xl text-xs transition shrink-0 whitespace-nowrap"
+                title="Record Customer Return / Credit Note"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Return</span>
+              </button>
+              <button
+                onClick={onOpenInvoiceBuilder}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow-md shadow-amber-500/20 transition-all hover:scale-105 shrink-0 whitespace-nowrap"
+              >
+                <PlusCircle className="w-3.5 h-3.5" />
+                <span>+ Invoice</span>
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -768,14 +781,23 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
           </div>
 
           {hasRole(['ADMIN', 'OPERATOR']) && (
-            <button
-              onClick={onOpenInvoiceBuilder}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-xs shrink-0 shadow-sm active:scale-95 transition"
-              title="Create Wholesale Bill"
-            >
-              <PlusCircle className="w-3.5 h-3.5" />
-              <span>+ Bill</span>
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                onClick={() => setReturnModalOpen(true)}
+                className="p-1.5 bg-slate-950 border border-slate-800 text-amber-400 rounded-lg text-xs shrink-0"
+                title="Customer Return / Credit Note"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={onOpenInvoiceBuilder}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-xs shrink-0 shadow-sm active:scale-95 transition"
+                title="Create Wholesale Bill"
+              >
+                <PlusCircle className="w-3.5 h-3.5" />
+                <span>+ Bill</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -1693,6 +1715,20 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
           }}
         />
       )}
+
+      <CustomerReturnModal
+        isOpen={returnModalOpen}
+        onClose={() => setReturnModalOpen(false)}
+        preselectedInvoice={selectedInvoiceDetails}
+        onReturnCreated={(ret) => {
+          setNotification({
+            type: 'success',
+            message: `Return ${ret.return_number} (₹${Number(ret.total_amount).toFixed(2)}) recorded.`,
+          });
+          setTimeout(() => setNotification(null), 4500);
+          loadInvoices();
+        }}
+      />
 
       {/* Floating Notification (Clears Mobile Bottom Nav) */}
       {notification && (

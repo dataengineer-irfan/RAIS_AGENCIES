@@ -272,7 +272,7 @@ class ReportingService:
                 iq = iq.filter(Invoice.invoice_date <= end_d)
             rev, cnt = iq.first() or (0, 0)
 
-            # Collections & Payment Method breakdown
+            # Collections & Payment Method breakdown (exclude non-cash CREDIT_NOTE adjustments)
             pq = db.query(
                 func.coalesce(func.sum(Payment.amount), 0).label("tot_coll"),
                 func.count(Payment.id).label("pay_cnt"),
@@ -280,7 +280,7 @@ class ReportingService:
                 func.coalesce(func.sum(case((Payment.payment_method.in_([
                     PaymentMethod.UPI.value, PaymentMethod.NEFT_RTGS.value, PaymentMethod.CARD.value
                 ]), Payment.amount), else_=0)), 0).label("upi_coll")
-            )
+            ).filter(Payment.payment_method != PaymentMethod.CREDIT_NOTE.value)
             if start_d:
                 pq = pq.filter(Payment.payment_date >= start_d)
             if end_d:

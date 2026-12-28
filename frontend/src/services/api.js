@@ -1077,4 +1077,16 @@ export const executiveApi = {
   }
 };
 
+export const customerReturnApi = {
+  list: async (params = {}) => {
+    const response = await api.get('/customer-returns', { params });
+    return response.data;
+  },
+  create: async (data) => {
+    const response = await api.post('/customer-returns', data);
+    clearApiCache();
+    return response.data;
+  },
+};
+
 export default api;

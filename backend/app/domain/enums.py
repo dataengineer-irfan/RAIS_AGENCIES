@@ -39,6 +39,7 @@ class PaymentMethod(str, Enum):
     NEFT_RTGS = "NEFT_RTGS"
     CHEQUE = "CHEQUE"
     CARD = "CARD"
+    CREDIT_NOTE = "CREDIT_NOTE"
 
 class AuditAction(str, Enum):
     CREATE = "CREATE"
