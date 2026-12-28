@@ -8,6 +8,7 @@ import { formatProductDisplay, sortProductsByCleanName } from '../utils/productH
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { VoiceDictationModal } from './VoiceDictationModal';
 import { SearchableCustomerSelect } from './SearchableCustomerSelect';
+import { SearchableProductDropdown } from './SearchableProductDropdown';
 import { IS_VOICE_ENABLED } from '../utils/featureFlags';
 import { getLocalDateString } from '../utils/dateUtils';
 import { emitDataUpdated } from '../utils/eventBus';
@@ -2216,31 +2217,21 @@ export const InvoiceBuilderModal = ({
                                 : 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
                             }`}>
                               <div className="col-span-4">
-                                <select
+                                <SearchableProductDropdown
+                                  products={products}
                                   value={item.product_id}
-                                  data-billing-sku={index}
-                                  onChange={(e) => {
-                                    handleProductChange(index, e.target.value);
-                                    if (e.target.value) {
+                                  dataAttr={index}
+                                  placeholder="-- Search & Choose SKU --"
+                                  onChange={(prodId) => {
+                                    handleProductChange(index, prodId);
+                                    if (prodId) {
                                       setTimeout(() => {
                                         const qEl = document.querySelector(`[data-billing-qty="${index}"]`);
                                         if (qEl) { qEl.focus(); qEl.select?.(); }
                                       }, 50);
                                     }
                                   }}
-                                  required
-                                  className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white font-medium focus:outline-none focus:border-amber-500 truncate"
-                                >
-                                  <option value="" className="bg-slate-900 text-slate-400">-- Choose Catalogue SKU --</option>
-                                  {sortProductsByCleanName(products).map((p) => {
-                                    const { cleanName, brandName } = formatProductDisplay(p);
-                                    return (
-                                      <option key={p.id} value={p.id} className="bg-slate-900 text-white py-1">
-                                        {cleanName}{brandName ? ` (${brandName})` : ''} • {p.packaging_unit || 'PKT'} — ₹{parseFloat(p.base_price).toFixed(2)}
-                                      </option>
-                                    );
-                                  })}
-                                </select>
+                                />
                                 {(selProd || isRet) && (
                                   <div className="flex items-center gap-1.5 mt-1 px-0.5 text-[10px] flex-wrap">
                                     {isRet && (
@@ -2500,22 +2491,15 @@ export const InvoiceBuilderModal = ({
                         <div className="sm:hidden bg-slate-950/85 p-3 rounded-xl border border-slate-800 space-y-2.5 shadow-sm">
                           {/* Row 1: Product Dropdown + Delete */}
                           <div className="flex items-center gap-2">
-                            <select
-                              value={item.product_id}
-                              onChange={(e) => handleProductChange(index, e.target.value)}
-                              required
-                              className="flex-1 min-w-0 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white font-medium focus:outline-none focus:border-amber-500 truncate"
-                            >
-                              <option value="" className="bg-slate-900 text-slate-400">-- Choose Catalogue SKU --</option>
-                              {sortProductsByCleanName(products).map((p) => {
-                                const { cleanName, brandName } = formatProductDisplay(p);
-                                return (
-                                  <option key={p.id} value={p.id} className="bg-slate-900 text-white py-1">
-                                    {cleanName}{brandName ? ` (${brandName})` : ''} • {p.packaging_unit || 'PKT'} — ₹{parseFloat(p.base_price).toFixed(2)}
-                                  </option>
-                                );
-                              })}
-                            </select>
+                            <div className="flex-1 min-w-0">
+                              <SearchableProductDropdown
+                                products={products}
+                                value={item.product_id}
+                                placeholder="-- Search & Choose SKU --"
+                                className="py-2"
+                                onChange={(prodId) => handleProductChange(index, prodId)}
+                              />
+                            </div>
                             <button
                               type="button"
                               onClick={() => removeItemRow(index)}
