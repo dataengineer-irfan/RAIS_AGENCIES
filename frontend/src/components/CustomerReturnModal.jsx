@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { RotateCcw, X, CheckCircle2, AlertTriangle, Package } from 'lucide-react';
+import { RotateCcw, X, CheckCircle2, AlertTriangle, Package, Share2 } from 'lucide-react';
 import { billingApi, catalogueApi, customerApi, customerReturnApi, getApiErrorMessage } from '../services/api';
 import { SearchableCustomerSelect } from './SearchableCustomerSelect';
 import { SmartProductSearchPicker } from './SmartProductSearchPicker';
+import { shareCustomerReturnSlip } from '../utils/returnSlipGenerator';
 import { emitDataUpdated } from '../utils/eventBus';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
@@ -31,10 +32,12 @@ export const CustomerReturnModal = ({
   const [condition, setCondition] = useState('GOOD'); // GOOD | DAMAGED
   const [settlement, setSettlement] = useState('CREDIT_ADJUST'); // CREDIT_ADJUST | REFUND_CASH | REFUND_UPI
   const [notes, setNotes] = useState('');
+  const [createdReturn, setCreatedReturn] = useState(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setError('');
+    setCreatedReturn(null);
     setQty('1');
     setCondition('GOOD');
     setSettlement('CREDIT_ADJUST');
@@ -144,7 +147,7 @@ export const CustomerReturnModal = ({
       });
       emitDataUpdated('customer-return-created', { return: created });
       if (onReturnCreated) onReturnCreated(created);
-      onClose();
+      setCreatedReturn(created);
     } catch (err) {
       setError(getApiErrorMessage(err, 'Could not save customer return.'));
     } finally {
@@ -173,6 +176,44 @@ export const CustomerReturnModal = ({
           </button>
         </div>
 
+        {createdReturn ? (
+          <div className="p-5 space-y-4 text-xs">
+            <div className="p-4 rounded-xl bg-emerald-950/50 border border-emerald-500/40 text-emerald-200 space-y-1.5">
+              <div className="flex items-center gap-2 font-black text-sm text-emerald-300">
+                <CheckCircle2 className="w-5 h-5" />
+                <span>Credit Note {createdReturn.return_number} Recorded</span>
+              </div>
+              <p className="text-slate-300">
+                <strong>{createdReturn.customer_name}</strong> • {createdReturn.item_description} × {Number(createdReturn.qty)} ={' '}
+                <strong className="text-amber-300">₹{Number(createdReturn.total_amount).toFixed(2)}</strong>
+              </p>
+              <p className="text-[11px] text-slate-400">
+                {createdReturn.condition === 'GOOD' ? 'Restocked to Depot' : 'Logged as Damaged (No Restock)'} •{' '}
+                {createdReturn.settlement === 'CREDIT_ADJUST' ? 'Adjusted in Customer Due' : 'Cash/UPI Refund Logged'}
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const cust = customers.find((c) => String(c.id) === String(createdReturn.customer_id));
+                  shareCustomerReturnSlip(createdReturn, cust?.phone || '');
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>Share Credit Note on WhatsApp</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto flex-1 text-xs">
           {error && (
             <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-300 flex items-center gap-2">
@@ -362,6 +403,7 @@ export const CustomerReturnModal = ({
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );
