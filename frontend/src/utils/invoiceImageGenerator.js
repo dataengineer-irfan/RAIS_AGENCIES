@@ -1275,24 +1275,26 @@ export const generateInvoiceCanvas = ({
       }
     }
     const unit = formatCrossSellUnit(rawUnit);
-    const qty = itm.quantity || 1;
+    const qty = Number(itm.quantity || 1);
     const rate = parseFloat(itm.unit_price || 0).toFixed(2);
-    const lineTot = parseFloat(itm.line_total || (qty * parseFloat(itm.unit_price || 0))).toFixed(2);
+    const rawLineTot = parseFloat(itm.line_total ?? (qty * parseFloat(itm.unit_price || 0)));
+    const isReturnLine = qty < 0 || rawLineTot < 0 || /^RETURN\b/i.test(rawItemName);
+    const lineTotStr = `${rawLineTot < 0 ? '-' : ''}₹${Math.abs(rawLineTot).toFixed(2)}${isReturnLine ? ' (CR)' : ''}`;
 
     ctx.fillStyle = '#64748b';
     ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(`${idx + 1}`, 42, curY + 22);
 
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = isReturnLine ? '#b91c1c' : '#1e293b';
     ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(fitTextToWidth(ctx, name, 348), 64, curY + 22);
+    ctx.fillText(fitTextToWidth(ctx, isReturnLine && !/^RETURN/i.test(name) ? `RETURN: ${name}` : name, 348), 64, curY + 22);
 
     ctx.fillStyle = '#475569';
     ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.fillText(fitTextToWidth(ctx, unit, 82), 425, curY + 22);
 
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = isReturnLine ? '#b91c1c' : '#0f172a';
     ctx.font = `bold 12px ${SANS_FONT}`;
     ctx.textAlign = 'right';
     ctx.fillText(`${qty}`, 535, curY + 22);
@@ -1301,9 +1303,9 @@ export const generateInvoiceCanvas = ({
     ctx.font = `500 11.5px ${SANS_FONT}`;
     ctx.fillText(`₹${rate}`, 635, curY + 22);
 
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = isReturnLine ? '#b91c1c' : '#0f172a';
     ctx.font = `bold 12px ${SANS_FONT}`;
-    ctx.fillText(`₹${lineTot}`, tableRightX, curY + 22);
+    ctx.fillText(lineTotStr, tableRightX, curY + 22);
     ctx.textAlign = 'left';
 
     curY += rowHeight;

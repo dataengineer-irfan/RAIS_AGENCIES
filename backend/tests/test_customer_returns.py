@@ -117,3 +117,52 @@ def test_damaged_return_refund_does_not_restock(db):
     assert ret.condition == "DAMAGED"
     rows = list_customer_returns(customer_id=cust.id, limit=10, db=db, current_user=admin)
     assert len(rows) == 1
+
+
+def test_invoice_with_inline_return_item_nets_total_and_restocks(db):
+    cat, cust, prod_ret, admin = _seed_return_fixture(db)
+    prod_sale = Product(
+        id=f"prod-sale-{uuid.uuid4().hex[:6]}",
+        category_id=cat.id,
+        sku=f"SALE-{uuid.uuid4().hex[:4]}",
+        name="Amul Fries 6mm",
+        brand="Amul",
+        packaging_unit="2.5 KG PACKET",
+        unit_quantity=Decimal("1.00"),
+        base_price=Decimal("300.00"),
+        purchase_cost=Decimal("210.00"),
+        tax_rate=Decimal("0.00"),
+        current_stock=Decimal("10.00"),
+        min_stock_alert=Decimal("2.00"),
+        is_active=True,
+    )
+    db.add(prod_sale)
+    db.flush()
+
+    inv = BillingService.create_invoice(
+        db,
+        InvoiceCreate(
+            customer_id=cust.id,
+            invoice_date=date.today(),
+            items=[
+                InvoiceItemCreate(product_id=prod_sale.id, quantity=Decimal("2.00"), unit_price=Decimal("300.00")),
+                InvoiceItemCreate(
+                    product_id=prod_ret.id,
+                    quantity=Decimal("1.00"),
+                    unit_price=Decimal("280.00"),
+                    is_return=True,
+                    return_condition="GOOD",
+                ),
+            ],
+            auto_issue=True,
+        ),
+        user_id=admin.id,
+    )
+    db.refresh(prod_sale)
+    db.refresh(prod_ret)
+
+    assert inv.total_amount == Decimal("320.00")
+    assert prod_sale.current_stock == Decimal("8.00")
+    assert prod_ret.current_stock == Decimal("11.00")
+    _, _, cust_due = CustomerService.get_customer_balances(db, cust.id)
+    assert cust_due == Decimal("320.00")

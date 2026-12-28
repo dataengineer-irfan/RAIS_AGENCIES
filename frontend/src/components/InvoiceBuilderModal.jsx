@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { X, Plus, Trash2, Calculator, CheckCircle2, FileText, Printer, Sparkles, Package, Eye, ArrowLeft, Building2, User, Phone, MapPin, History, Calendar, CreditCard, ShieldCheck, MessageSquare, Minus, AlertTriangle, Mic, Share2, Zap, RefreshCw, Check } from 'lucide-react';
+import { X, Plus, Trash2, Calculator, CheckCircle2, FileText, Printer, Sparkles, Package, Eye, ArrowLeft, Building2, User, Phone, MapPin, History, Calendar, CreditCard, ShieldCheck, MessageSquare, Minus, AlertTriangle, Mic, Share2, Zap, RefreshCw, Check, RotateCcw } from 'lucide-react';
 import { customerApi, catalogueApi, billingApi, paymentApi, inventoryApi, getApiErrorMessage } from '../services/api';
 import { SmartProductSearchPicker } from './SmartProductSearchPicker';
 import { QuickStockInwardModal } from './QuickStockInwardModal';
@@ -387,10 +387,13 @@ export const InvoiceBuilderModal = ({
     const prod = products.find(p => p.id === prodId);
     const newItems = [...items];
     if (prod) {
+      const isRet = Boolean(newItems[index]?.is_return);
+      const lastCustPrice = customerPricingHistory?.[prod.id]?.last_price;
+      const defaultPrice = isRet && lastCustPrice > 0 ? parseFloat(lastCustPrice) : parseFloat(prod.base_price || 0);
       newItems[index] = {
         ...newItems[index],
         product_id: prod.id,
-        unit_price: parseFloat(prod.base_price || 0),
+        unit_price: defaultPrice,
         purchase_cost: parseFloat(prod.landed_cost || prod.purchase_cost || 0),
         packaging_unit: prod.packaging_unit || 'PKT',
         isAmbiguous: false,
@@ -420,9 +423,24 @@ export const InvoiceBuilderModal = ({
     setItems([...items, { product_id: '', quantity: 1, unit_price: 0, discount_rate: 0, packaging_unit: 'PKT' }]);
   };
 
+  const addReturnRow = () => {
+    setItems([
+      ...items,
+      {
+        product_id: '',
+        quantity: 1,
+        unit_price: 0,
+        discount_rate: 0,
+        packaging_unit: 'PKT',
+        is_return: true,
+        return_condition: 'GOOD',
+      },
+    ]);
+  };
+
   const handleQuickAddProduct = (prod) => {
     if (!prod) return;
-    const existingIdx = items.findIndex(i => i.product_id === prod.id);
+    const existingIdx = items.findIndex(i => i.product_id === prod.id && !i.is_return);
     if (existingIdx >= 0) {
       const newItems = [...items];
       newItems[existingIdx].quantity = (parseFloat(newItems[existingIdx].quantity) || 0) + 1;
@@ -516,7 +534,7 @@ export const InvoiceBuilderModal = ({
   const quantitiesByProductId = useMemo(() => {
     const map = {};
     items.forEach(itm => {
-      if (itm.product_id) {
+      if (itm.product_id && !itm.is_return) {
         map[itm.product_id] = (map[itm.product_id] || 0) + (parseFloat(itm.quantity) || 0);
       }
     });
@@ -526,7 +544,7 @@ export const InvoiceBuilderModal = ({
   // Identify any line items where billing quantity exceeds available depot stock
   const overStockItems = useMemo(() => {
     return items.filter(itm => {
-      if (!itm?.product_id) return false;
+      if (!itm?.product_id || itm.is_return) return false;
       const prod = products.find(p => p.id === itm.product_id);
       if (!prod) return false;
       const curStock = parseFloat(prod.current_stock ?? 0);
@@ -546,6 +564,8 @@ export const InvoiceBuilderModal = ({
   // Live Calculations (Direct Wholesale Price - No GST + Weight & Margin)
   const calculateTotals = () => {
     let subtotal = 0;
+    let saleSubtotal = 0;
+    let returnCredit = 0;
     let itemDiscounts = 0;
     let totalWeightKg = 0;
     let totalEstimatedCost = 0;
@@ -555,13 +575,20 @@ export const InvoiceBuilderModal = ({
     items.forEach(itm => {
       const qty = parseFloat(itm.quantity) || 0;
       const rate = parseFloat(itm.unit_price) || 0;
-      const disc = parseFloat(itm.discount_rate) || 0;
+      const isRet = Boolean(itm.is_return);
+      const disc = isRet ? 0 : (parseFloat(itm.discount_rate) || 0);
 
       const gross = qty * rate;
       const discAmt = gross * (disc / 100);
 
-      subtotal += gross;
-      itemDiscounts += discAmt;
+      if (isRet) {
+        subtotal -= gross;
+        returnCredit += gross;
+      } else {
+        subtotal += gross;
+        saleSubtotal += gross;
+        itemDiscounts += discAmt;
+      }
 
       // Dynamic unit weight calculation in KG
       const prod = products.find(p => p.id === itm.product_id);
@@ -573,15 +600,15 @@ export const InvoiceBuilderModal = ({
         const gm = raw.match(/(\d+(?:\.\d+)?)\s*(?:GM|GMS|G)\b/);
         if (gm) mult = parseFloat(gm[1]) / 1000.0;
       }
-      totalWeightKg += qty * mult;
+      totalWeightKg += (isRet ? -qty : qty) * mult;
 
       // Genuine landed cost resolution from catalogue
       if (itm.product_id && qty > 0) {
-        activeItemCount++;
+        if (!isRet) activeItemCount++;
         const cost = parseFloat(itm.purchase_cost || prod?.landed_cost || prod?.purchase_cost || 0);
         if (cost > 0) {
-          totalEstimatedCost += qty * cost;
-        } else {
+          totalEstimatedCost += (isRet ? -qty : qty) * cost;
+        } else if (!isRet) {
           hasMissingCost = true;
         }
       }
@@ -589,7 +616,8 @@ export const InvoiceBuilderModal = ({
 
     const invDisc = parseFloat(invoiceDiscount) || 0;
     const totalDiscount = itemDiscounts + invDisc;
-    const grandTotal = Math.max(0, subtotal - totalDiscount);
+    const rawNetTotal = subtotal - totalDiscount;
+    const grandTotal = Math.max(0, rawNetTotal);
     
     // Calculate margin only if all active items have recorded landed costs
     let estMarginPct = '--';
@@ -603,6 +631,9 @@ export const InvoiceBuilderModal = ({
 
     return {
       subtotal: parseFloat(subtotal || 0).toFixed(2),
+      saleSubtotal: parseFloat(saleSubtotal || 0).toFixed(2),
+      returnCredit: parseFloat(returnCredit || 0).toFixed(2),
+      rawNetTotal,
       discount: parseFloat(totalDiscount || 0).toFixed(2),
       total: parseFloat(grandTotal || 0).toFixed(2),
       weightKg: totalWeightKg.toFixed(1),
@@ -760,10 +791,16 @@ export const InvoiceBuilderModal = ({
       }
     }
 
-    // Check for below-cost / severe pricing outliers
+    // Check for below-cost / severe pricing outliers (skip return credit lines)
+    if (totals.rawNetTotal < 0) {
+      setError('Return credit cannot exceed the new items total on this invoice. Use Billing → Return for standalone credit notes.');
+      return;
+    }
+
     if (!bypassPriceWarning) {
       const outliers = [];
       (items || []).forEach((itm, idx) => {
+        if (itm.is_return) return;
         const prod = (products || []).find(p => p.id === itm.product_id);
         const cost = prod ? parseFloat(prod.landed_cost || prod.purchase_cost || 0) : 0;
         const price = parseFloat(itm.unit_price || 0);
@@ -795,7 +832,9 @@ export const InvoiceBuilderModal = ({
         product_id: itm?.product_id,
         quantity: parseFloat(itm?.quantity || 1),
         unit_price: parseFloat(itm?.unit_price || 0),
-        discount_rate: parseFloat(itm?.discount_rate || 0)
+        discount_rate: itm?.is_return ? 0 : parseFloat(itm?.discount_rate || 0),
+        is_return: Boolean(itm?.is_return),
+        return_condition: itm?.return_condition || 'GOOD',
       }));
 
       let res;
@@ -2095,8 +2134,17 @@ export const InvoiceBuilderModal = ({
                       )}
                       <button
                         type="button"
+                        onClick={addReturnRow}
+                        className="flex items-center gap-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:text-rose-500 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-0.5 rounded-lg border border-rose-500/25 transition-colors"
+                        title="Add a returned item credit line to this invoice"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Return Item</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={addItemRow}
-                        className="flex items-center gap-1 text-[11px] font-bold text-amber-400 hover:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 px-2 py-0.5 rounded-lg border border-amber-500/20 transition-colors"
+                        className="flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 hover:text-amber-600 dark:hover:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 px-2 py-0.5 rounded-lg border border-amber-500/25 transition-colors"
                       >
                         <Plus className="w-3 h-3" />
                         <span>Add Row</span>
@@ -2146,21 +2194,27 @@ export const InvoiceBuilderModal = ({
                     <div className="space-y-2.5">
                       {(items || []).map((item, index) => {
                         const selProd = (products || []).find(p => p?.id === item?.product_id);
+                        const isRet = Boolean(item.is_return);
                         const curStock = parseFloat(selProd?.current_stock ?? 0);
                         const qtyVal = parseFloat(item.quantity) || 0;
-                        const isExceedingStock = selProd && qtyVal > curStock;
-                        const isZeroStock = selProd && curStock <= 0;
-                        const isLowStock = selProd && curStock > 0 && curStock <= parseFloat(selProd.min_stock_alert || 10);
-                        const lineTotal = (qtyVal * parseFloat(item.unit_price || 0) * (1 - (parseFloat(item.discount_rate || 0) / 100))).toFixed(2);
+                        const isExceedingStock = !isRet && selProd && qtyVal > curStock;
+                        const isZeroStock = !isRet && selProd && curStock <= 0;
+                        const isLowStock = !isRet && selProd && curStock > 0 && curStock <= parseFloat(selProd.min_stock_alert || 10);
+                        const rawLineTotal = qtyVal * parseFloat(item.unit_price || 0) * (1 - ((isRet ? 0 : parseFloat(item.discount_rate || 0)) / 100));
+                        const lineTotal = (isRet ? -rawLineTotal : rawLineTotal).toFixed(2);
                         const landedCost = selProd ? parseFloat(selProd.landed_cost || selProd.purchase_cost || 0) : 0;
                         const unitPriceVal = parseFloat(item.unit_price || 0);
-                        const isBelowCost = selProd && unitPriceVal > 0 && landedCost > 0 && unitPriceVal < landedCost;
-                        const isCostMissing = selProd && landedCost <= 0;
+                        const isBelowCost = !isRet && selProd && unitPriceVal > 0 && landedCost > 0 && unitPriceVal < landedCost;
+                        const isCostMissing = !isRet && selProd && landedCost <= 0;
 
                         return (
                           <React.Fragment key={index}>
                             {/* ─── DESKTOP TABLE ROW (sm and up) ─── */}
-                            <div className="hidden sm:grid grid-cols-12 gap-2 bg-slate-950/70 p-1.5 sm:p-2 rounded-xl border border-slate-800 hover:border-slate-700 transition-colors items-center">
+                            <div className={`hidden sm:grid grid-cols-12 gap-2 p-2 rounded-xl border transition-colors items-center ${
+                              isRet
+                                ? 'bg-rose-500/5 border-rose-500/40 border-l-4 border-l-rose-500'
+                                : 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+                            }`}>
                               <div className="col-span-4">
                                 <select
                                   value={item.product_id}
@@ -2187,39 +2241,59 @@ export const InvoiceBuilderModal = ({
                                     );
                                   })}
                                 </select>
-                                {selProd && (
-                                  <div className="flex items-center gap-1.5 mt-0.5 px-1 text-[10px] flex-wrap">
-                                    <span className="font-mono text-slate-500">SKU: {selProd.sku}</span>
-                                    <span className="text-slate-600">•</span>
-                                    {isZeroStock ? (
-                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                                        Out of Stock (0 {selProd.packaging_unit})
+                                {(selProd || isRet) && (
+                                  <div className="flex items-center gap-1.5 mt-1 px-0.5 text-[10px] flex-wrap">
+                                    {isRet && (
+                                      <>
+                                        <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-rose-500/20 text-rose-600 dark:text-rose-300 border border-rose-500/40">
+                                          RETURN (CREDIT)
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleItemFieldChange(index, 'return_condition', item.return_condition === 'DAMAGED' ? 'GOOD' : 'DAMAGED')}
+                                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                                            item.return_condition === 'DAMAGED'
+                                              ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                                              : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                          }`}
+                                          title="Click to toggle Good (Restock) vs Damaged"
+                                        >
+                                          {item.return_condition === 'DAMAGED' ? 'Damaged (No Restock)' : 'Good (Restock)'}
+                                        </button>
+                                      </>
+                                    )}
+                                    {selProd && (
+                                      <span className="font-mono text-slate-500">SKU: {selProd.sku}</span>
+                                    )}
+                                    {!isRet && selProd && (isZeroStock ? (
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30">
+                                        Out of Stock ({selProd.packaging_unit || 'PKT'})
                                       </span>
                                     ) : isLowStock ? (
-                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                                        Low Stock: {curStock} {selProd.packaging_unit}
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30">
+                                        Low Stock: {curStock} ({selProd.packaging_unit || 'PKT'})
                                       </span>
                                     ) : (
-                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
-                                        In Stock: {curStock} {selProd.packaging_unit}
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25">
+                                        In Stock: {curStock} ({selProd.packaging_unit || 'PKT'})
                                       </span>
-                                    )}
+                                    ))}
                                     {isBelowCost && (
-                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-500/25 text-rose-300 border border-rose-500/40 flex items-center gap-1 shadow-xs" title={`Landed cost is ₹${landedCost.toFixed(2)}. Selling at ₹${unitPriceVal.toFixed(2)}`}>
-                                        <AlertTriangle className="w-2.5 h-2.5 text-rose-400 shrink-0" />
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-500/20 text-rose-600 dark:text-rose-300 border border-rose-500/40 flex items-center gap-1" title={`Landed cost is ₹${landedCost.toFixed(2)}. Selling at ₹${unitPriceVal.toFixed(2)}`}>
+                                        <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
                                         <span>Below Cost (-₹{(landedCost - unitPriceVal).toFixed(1)}/unit)</span>
                                       </span>
                                     )}
                                     {isCostMissing && (
-                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-normal bg-slate-800/80 text-slate-400 border border-slate-700/60" title="No purchase cost recorded in catalogue">
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-normal bg-slate-800/10 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 border border-slate-300 dark:border-slate-700/60" title="No purchase cost recorded in catalogue">
                                         Cost: N/A
                                       </span>
                                     )}
-                                    {(isZeroStock || isLowStock || isExceedingStock) && (
+                                    {!isRet && selProd && (isZeroStock || isLowStock || isExceedingStock) && (
                                       <button
                                         type="button"
                                         onClick={() => handleOpenQuickStockModal(selProd, qtyVal, index)}
-                                        className="px-1.5 py-0.2 rounded text-[9px] font-black bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 border border-amber-500/40 flex items-center gap-1 transition-colors active:scale-95 cursor-pointer shadow-2xs"
+                                        className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-500/20 hover:bg-amber-500/30 text-amber-700 dark:text-amber-400 border border-amber-500/40 flex items-center gap-1 transition-colors active:scale-95 cursor-pointer"
                                         title="Quick Inward Stock without losing this bill"
                                       >
                                         <Zap className="w-2.5 h-2.5 fill-current" />
@@ -2394,10 +2468,15 @@ export const InvoiceBuilderModal = ({
 
                               {/* Col 5: Total Amount (₹) Beside Product */}
                               <div className="col-span-2 text-right flex flex-col justify-center pr-1">
-                                <span className="font-mono font-black text-xs sm:text-sm text-emerald-400">
-                                  ₹{parseFloat(lineTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                <span className={`font-mono font-black text-xs sm:text-sm ${
+                                  isRet ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'
+                                }`}>
+                                  {isRet ? '-' : ''}₹{Math.abs(parseFloat(lineTotal)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                 </span>
-                                {parseFloat(item.discount_rate || 0) > 0 && (
+                                {isRet && (
+                                  <span className="text-[9px] font-bold text-rose-500 uppercase">Credit</span>
+                                )}
+                                {!isRet && parseFloat(item.discount_rate || 0) > 0 && (
                                   <span className="text-[9px] font-mono text-slate-500 line-through">
                                     ₹{(qtyVal * unitPriceVal).toFixed(2)}
                                   </span>

@@ -8,6 +8,8 @@ class InvoiceItemCreate(BaseModel):
     quantity: Decimal = Field(..., gt=Decimal("0.00"), description="Quantity must be strictly positive (> 0)")
     unit_price: Optional[Decimal] = Field(None, gt=Decimal("0.00"), description="Unit price must be strictly positive (> 0) if provided")
     discount_rate: Decimal = Field(Decimal("0.00"), ge=Decimal("0.00"), le=Decimal("100.00"), description="Discount rate between 0% and 100%")
+    is_return: bool = False
+    return_condition: str = "GOOD"
 
 class InvoiceItemResponse(BaseModel):
     id: str

@@ -96,7 +96,7 @@ class BillingService:
         for item in items_data:
             qty = Decimal(str(item["quantity"]))
             unit_price = Decimal(str(item["unit_price"]))
-            discount_rate = Decimal(str(item.get("discount_rate", "0.00")))
+            discount_rate = Decimal("0.00") if qty < Decimal("0.00") else Decimal(str(item.get("discount_rate", "0.00")))
             # GST removed per business directive
             tax_rate = Decimal("0.00")
 
@@ -124,6 +124,10 @@ class BillingService:
             })
 
         net_discount = quantize_amount(total_item_discounts + invoice_level_discount)
+        if subtotal < Decimal("0.00"):
+            raise InvalidFinancialOperationException(
+                "Return credit cannot exceed the new items total on this invoice. Use Billing -> Return for standalone credit notes."
+            )
         if net_discount > subtotal:
             raise InvalidFinancialOperationException(
                 f"Total discount (₹{net_discount}) cannot exceed invoice subtotal (₹{subtotal}). "
@@ -192,13 +196,21 @@ class BillingService:
             if not product.is_active:
                 raise RaisAppException(detail=f"Product '{product.name}' is inactive.")
             
+            is_ret = bool(getattr(itm, "is_return", False))
+            ret_cond = (getattr(itm, "return_condition", "GOOD") or "GOOD").upper()
+            signed_qty = -abs(qty) if is_ret else qty
+            desc_text = (
+                f"RETURN ({'DAMAGED' if ret_cond == 'DAMAGED' else 'GOOD'}): {product.name}"
+                if is_ret else product.name
+            )
+
             if itm.unit_price is None:
                 unit_price = product.base_price
             else:
                 unit_price = Decimal(str(itm.unit_price))
                 if unit_price <= Decimal("0.00"):
                     raise InvalidFinancialOperationException(f"Unit price must be strictly positive (> 0), got {unit_price}.")
-                if unit_price != product.base_price:
+                if not is_ret and unit_price != product.base_price:
                     # Negotiated pricing override: log audit trail
                     base_pr = product.base_price if product.base_price and product.base_price > Decimal("0.00") else Decimal("1.00")
                     diff_pct = (((unit_price - base_pr) / base_pr) * 100).quantize(Decimal("0.1"))
@@ -244,16 +256,18 @@ class BillingService:
 
             prepared_items.append({
                 "product_id": product.id,
-                "item_description": product.name,
+                "item_description": desc_text,
                 "brand": product.brand,
                 "packaging_unit": product.packaging_unit,
                 "hsn_code": product.hsn_code,
-                "quantity": qty,
+                "quantity": signed_qty,
                 "unit_price": unit_price,
-                "discount_rate": itm.discount_rate,
+                "discount_rate": Decimal("0.00") if is_ret else itm.discount_rate,
                 "tax_rate": product.tax_rate,
                 "landed_cost": frozen_cost,
-                "cost_source": cost_src
+                "cost_source": cost_src,
+                "is_return": is_ret,
+                "return_condition": ret_cond,
             })
 
         calc = BillingService.calculate_invoice_totals(prepared_items, data.discount_amount)
@@ -317,8 +331,13 @@ class BillingService:
         if not data.order_id:
             from app.services.inventory_service import InventoryService
             product_deductions = defaultdict(Decimal)
+            good_returns = defaultdict(Decimal)
             for itm in calc["items"]:
-                product_deductions[itm["product_id"]] += Decimal(str(itm["quantity"]))
+                q_dec = Decimal(str(itm["quantity"]))
+                if q_dec > Decimal("0.00"):
+                    product_deductions[itm["product_id"]] += q_dec
+                elif q_dec < Decimal("0.00") and itm.get("return_condition", "GOOD") == "GOOD":
+                    good_returns[itm["product_id"]] += abs(q_dec)
 
             for pid in sorted(product_deductions.keys()):
                 InventoryService.deduct_stock_for_invoice(
@@ -328,6 +347,29 @@ class BillingService:
                     invoice_number=invoice.invoice_number,
                     user_id=user_id
                 )
+
+            for pid in sorted(good_returns.keys()):
+                ret_qty = good_returns[pid]
+                prod_obj = db.query(Product).filter(Product.id == pid).with_for_update().first()
+                if prod_obj and ret_qty > Decimal("0.00"):
+                    prev_s = Decimal(str(prod_obj.current_stock or "0.00"))
+                    new_s = prev_s + ret_qty
+                    prod_obj.current_stock = new_s
+                    db.add(
+                        StockMovement(
+                            product_id=prod_obj.id,
+                            movement_type="RETURN_IN",
+                            quantity_change=ret_qty,
+                            previous_stock=prev_s,
+                            new_stock=new_s,
+                            unit=prod_obj.packaging_unit or "PACKET",
+                            purchase_cost=prod_obj.purchase_cost,
+                            reference_type="INVOICE",
+                            reference_number=invoice.invoice_number,
+                            reason=f"Customer Return (Good) on Invoice {invoice.invoice_number}",
+                            created_by_id=user_id,
+                        )
+                    )
 
         # ─── DOUBLE-ENTRY CUSTOMER LEDGER: Post Debit Entry for Issued Invoice ───
         if invoice.status == InvoiceStatus.ISSUED.value and invoice.total_amount > Decimal("0.00"):
