@@ -1357,18 +1357,32 @@ export const InvoiceBuilderModal = ({
                         }
                       }
 
+                      const isRet = Boolean(itm.is_return);
+                      const condLabel = (itm.return_condition || 'GOOD').toUpperCase();
+
                       return (
-                        <tr key={idx} className="border-b border-gray-200 text-xs">
-                          <td className="py-2.5 text-center font-mono text-gray-500">{idx + 1}</td>
-                          <td className="py-2.5 pl-2 font-semibold text-gray-900">
-                            {prod?.name || 'Product'} <span className="text-[10px] text-gray-500 font-mono">({prod?.sku || 'SKU'})</span>
+                        <tr key={idx} className={`border-b text-xs ${isRet ? 'border-rose-200 bg-rose-50/70' : 'border-gray-200'}`}>
+                          <td className={`py-2.5 text-center font-mono ${isRet ? 'text-rose-600 font-bold' : 'text-gray-500'}`}>{idx + 1}</td>
+                          <td className={`py-2.5 pl-2 font-semibold ${isRet ? 'text-rose-800' : 'text-gray-900'}`}>
+                            <div>
+                              {prod?.name || 'Product'} <span className={`text-[10px] font-mono ${isRet ? 'text-rose-600' : 'text-gray-500'}`}>({prod?.sku || 'SKU'})</span>
+                            </div>
+                            {isRet && (
+                              <div className="mt-0.5">
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-700 text-[9px] font-black uppercase tracking-wide">
+                                  RETURN (CREDIT • {condLabel})
+                                </span>
+                              </div>
+                            )}
                           </td>
-                          <td className="py-2.5 text-center text-gray-700 font-medium text-xs font-mono">{pkg}</td>
-                          <td className="py-2.5 text-center text-gray-500 font-mono text-xs">{hsn}</td>
-                          <td className="py-2.5 text-center font-bold font-mono text-gray-900">{qty}</td>
-                          <td className="py-2.5 text-right font-mono text-gray-800">₹{parseFloat(rate || 0).toFixed(2)}</td>
-                          <td className="py-2.5 text-right text-gray-600 font-mono text-xs">{disc}%</td>
-                          <td className="py-2.5 text-right pr-2 font-bold font-mono text-gray-900">₹{parseFloat(lineTotal || 0).toFixed(2)}</td>
+                          <td className={`py-2.5 text-center font-medium text-xs font-mono ${isRet ? 'text-rose-700' : 'text-gray-700'}`}>{pkg}</td>
+                          <td className={`py-2.5 text-center font-mono text-xs ${isRet ? 'text-rose-600' : 'text-gray-500'}`}>{hsn}</td>
+                          <td className={`py-2.5 text-center font-bold font-mono ${isRet ? 'text-rose-700' : 'text-gray-900'}`}>{isRet ? `-${qty}` : qty}</td>
+                          <td className={`py-2.5 text-right font-mono ${isRet ? 'text-rose-700' : 'text-gray-800'}`}>₹{parseFloat(rate || 0).toFixed(2)}</td>
+                          <td className={`py-2.5 text-right font-mono text-xs ${isRet ? 'text-rose-600' : 'text-gray-600'}`}>{disc}%</td>
+                          <td className={`py-2.5 text-right pr-2 font-bold font-mono ${isRet ? 'text-rose-700' : 'text-gray-900'}`}>
+                            {isRet ? `-₹${parseFloat(lineTotal || 0).toFixed(2)}` : `₹${parseFloat(lineTotal || 0).toFixed(2)}`}
+                          </td>
                         </tr>
                       );
                     })}
@@ -1436,10 +1450,27 @@ export const InvoiceBuilderModal = ({
                   </div>
 
                   <div className="col-span-5 text-xs space-y-1 font-mono">
-                    <div className="flex justify-between text-gray-600">
-                      <span>Subtotal:</span>
-                      <span>₹{totals.subtotal}</span>
-                    </div>
+                    {parseFloat(totals.returnCredit || 0) > 0 ? (
+                      <>
+                        <div className="flex justify-between text-gray-600">
+                          <span>Sale Subtotal:</span>
+                          <span>₹{(parseFloat(totals.subtotal || 0) + parseFloat(totals.returnCredit || 0)).toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between text-rose-700 font-semibold">
+                          <span>Return Credit:</span>
+                          <span>-₹{parseFloat(totals.returnCredit || 0).toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between text-gray-800 font-semibold border-t border-gray-200 pt-0.5">
+                          <span>Subtotal (Net):</span>
+                          <span>₹{totals.subtotal}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex justify-between text-gray-600">
+                        <span>Subtotal:</span>
+                        <span>₹{totals.subtotal}</span>
+                      </div>
+                    )}
                     {parseFloat(totals.discount) > 0 && (
                       <div className="flex justify-between text-emerald-600">
                         <span>Discount:</span>

@@ -290,16 +290,23 @@ def get_printable_invoice(
         price = float(getattr(itm, 'unit_price', 0))
         disc = float(getattr(itm, 'discount_rate', 0) or 0)
         ltotal = float(getattr(itm, 'line_total', 0))
+        is_ret = float(qty or 0) < 0 or ltotal < 0
+        row_cls = "border-b border-rose-200 text-sm bg-rose-50" if is_ret else "border-b border-gray-200 text-sm"
+        desc_cls = "text-rose-800" if is_ret else "text-gray-900"
+        desc_badge = ' <span class="inline-block ml-1 px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-700 text-[10px] font-extrabold uppercase">CREDIT</span>' if is_ret else ""
+        qty_cls = "text-rose-700" if is_ret else "text-gray-900"
+        ltotal_cls = "text-rose-700" if is_ret else "text-gray-900"
+        ltotal_str = f"-₹{abs(ltotal):.2f} (CR)" if is_ret else f"₹{ltotal:.2f}"
         items_rows += f"""
-        <tr class="border-b border-gray-200 text-sm">
-            <td class="py-2.5 text-center text-gray-500 font-mono text-xs">{idx}</td>
-            <td class="py-2.5 font-semibold text-gray-900 pl-1">{desc}</td>
-            <td class="py-2.5 text-center text-gray-700 font-medium text-xs font-mono">{pkg}</td>
-            <td class="py-2.5 text-center text-gray-500 font-mono text-xs">{hsn}</td>
-            <td class="py-2.5 text-center font-bold font-mono text-gray-900">{qty}</td>
-            <td class="py-2.5 text-right font-mono text-gray-800">₹{price:.2f}</td>
-            <td class="py-2.5 text-right text-gray-600 font-mono text-xs">{disc:.1f}%</td>
-            <td class="py-2.5 text-right font-bold font-mono text-gray-900 pr-1">₹{ltotal:.2f}</td>
+        <tr class="{row_cls}">
+            <td class="py-2.5 text-center {'text-rose-600 font-bold' if is_ret else 'text-gray-500'} font-mono text-xs">{idx}</td>
+            <td class="py-2.5 font-semibold {desc_cls} pl-1">{desc}{desc_badge}</td>
+            <td class="py-2.5 text-center {'text-rose-700' if is_ret else 'text-gray-700'} font-medium text-xs font-mono">{pkg}</td>
+            <td class="py-2.5 text-center {'text-rose-600' if is_ret else 'text-gray-500'} font-mono text-xs">{hsn}</td>
+            <td class="py-2.5 text-center font-bold font-mono {qty_cls}">{qty}</td>
+            <td class="py-2.5 text-right font-mono {'text-rose-700' if is_ret else 'text-gray-800'}">₹{price:.2f}</td>
+            <td class="py-2.5 text-right {'text-rose-600' if is_ret else 'text-gray-600'} font-mono text-xs">{disc:.1f}%</td>
+            <td class="py-2.5 text-right font-bold font-mono {ltotal_cls} pr-1">{ltotal_str}</td>
         </tr>
         """
 
