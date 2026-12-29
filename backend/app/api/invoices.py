@@ -184,28 +184,35 @@ def get_printable_invoice(
         except Exception:
             created_str = str(inv.invoice_date)
 
+    # Seasonal greeting strip strictly driven by BILL date (inv.invoice_date), never today's date
+    from app.core.seasonal_invoice import get_active_season, render_seasonal_strip_html
+    active_season = get_active_season(getattr(inv, "invoice_date", None))
+    seasonal_strip_html = render_seasonal_strip_html(active_season)
+
     # Render rich HTML invoice template for direct print / PDF generation
     # Calculate intelligent in-stock restock recommendation based on customer history (strictly NO PRICES)
+    # Rule: during an active season, hide the companion/restock recommendation strip to keep 1-page fit.
     restock_banner = ""
-    try:
-        from app.services.recommendation_service import RecommendationService
-        exclude_pids = [str(getattr(itm, 'product_id', '')) for itm in (inv.items or []) if getattr(itm, 'product_id', None)]
-        current_descs = [getattr(itm, 'item_description', '') for itm in (inv.items or []) if getattr(itm, 'item_description', None)]
-        suggestion = RecommendationService.get_customer_restock_suggestion(
-            db=db,
-            customer_id=str(inv.customer_id),
-            exclude_product_ids=exclude_pids,
-            current_item_descriptions=current_descs
-        )
-        if suggestion:
-            ctx_note = suggestion.get("context_note", "In Stock at Depot")
-            p_name = suggestion.get("name", "Product")
-            p_unit = suggestion.get("packaging_unit", "PACKET")
-            p_img = suggestion.get("image_url", "https://rais-frontend.onrender.com/assets/products/boxes_display_pizza_burger.jpg")
-            te_note = suggestion.get("telugu_note", "రాయచోటి డిపోలో తాజా స్టాక్ సిద్ధంగా ఉంది")
-            import urllib.parse
-            encoded_pname = urllib.parse.quote(p_name)
-            restock_banner = f"""
+    if active_season is None:
+        try:
+            from app.services.recommendation_service import RecommendationService
+            exclude_pids = [str(getattr(itm, 'product_id', '')) for itm in (inv.items or []) if getattr(itm, 'product_id', None)]
+            current_descs = [getattr(itm, 'item_description', '') for itm in (inv.items or []) if getattr(itm, 'item_description', None)]
+            suggestion = RecommendationService.get_customer_restock_suggestion(
+                db=db,
+                customer_id=str(inv.customer_id),
+                exclude_product_ids=exclude_pids,
+                current_item_descriptions=current_descs
+            )
+            if suggestion:
+                ctx_note = suggestion.get("context_note", "In Stock at Depot")
+                p_name = suggestion.get("name", "Product")
+                p_unit = suggestion.get("packaging_unit", "PACKET")
+                p_img = suggestion.get("image_url", "https://rais-frontend.onrender.com/assets/products/boxes_display_pizza_burger.jpg")
+                te_note = suggestion.get("telugu_note", "రాయచోటి డిపోలో తాజా స్టాక్ సిద్ధంగా ఉంది")
+                import urllib.parse
+                encoded_pname = urllib.parse.quote(p_name)
+                restock_banner = f"""
             <div class="mt-5 p-3.5 bg-gradient-to-r from-amber-50/90 via-orange-50/50 to-amber-50/90 border border-amber-300 rounded-xl text-xs flex items-center justify-between gap-4 shadow-sm">
                 <div class="flex items-center gap-3.5">
                     <div class="w-16 h-16 rounded-lg bg-white border border-amber-200 p-1 flex items-center justify-center shrink-0 shadow-sm overflow-hidden">
@@ -232,8 +239,8 @@ def get_printable_invoice(
                 </div>
             </div>
             """
-    except Exception:
-        restock_banner = ""
+        except Exception:
+            restock_banner = ""
 
     # Build single smart All-in-1 Store QR code cleanly offline
     import base64
@@ -323,13 +330,31 @@ def get_printable_invoice(
         <meta name="twitter:card" content="summary_large_image">
         <script src="https://cdn.tailwindcss.com"></script>
         <style>
-            @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap');
+            @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap');
             body {{
-                font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+                font-family: 'Plus Jakarta Sans', 'Noto Sans Telugu', 'Nirmala UI', -apple-system, BlinkMacSystemFont, sans-serif;
+            }}
+            .telugu-text {{
+                font-family: 'Noto Sans Telugu', 'Nirmala UI', 'Gautami', sans-serif;
             }}
             @media print {{
+                @page {{ size: A4 portrait; margin: 7mm; }}
                 .no-print {{ display: none !important; }}
-                body {{ print-color-adjust: exact; -webkit-print-color-adjust: exact; background: #ffffff !important; padding: 0 !important; }}
+                body {{ print-color-adjust: exact !important; -webkit-print-color-adjust: exact !important; background: #ffffff !important; padding: 0 !important; }}
+                .invoice-sheet {{ padding: 6px 12px !important; border: none !important; box-shadow: none !important; max-width: 100% !important; }}
+                .invoice-sheet table {{ margin-top: 8px !important; margin-bottom: 8px !important; }}
+                .invoice-sheet table td, .invoice-sheet table th {{ padding-top: 5px !important; padding-bottom: 5px !important; }}
+                .invoice-sheet .my-6 {{ margin-top: 8px !important; margin-bottom: 8px !important; }}
+                .invoice-sheet .my-3 {{ margin-top: 6px !important; margin-bottom: 6px !important; }}
+                .invoice-sheet .mt-8 {{ margin-top: 10px !important; }}
+                .invoice-sheet .pb-6 {{ padding-bottom: 8px !important; }}
+                .invoice-sheet .pb-4 {{ padding-bottom: 8px !important; }}
+                .invoice-sheet .p-4 {{ padding: 9px 12px !important; }}
+                .invoice-sheet .p-3\\.5 {{ padding: 8px 10px !important; }}
+                .invoice-sheet .pt-4 {{ padding-top: 8px !important; }}
+                .invoice-sheet img.w-28 {{ width: 92px !important; height: 92px !important; }}
+                .seasonal-strip {{ print-color-adjust: exact !important; -webkit-print-color-adjust: exact !important; break-inside: avoid !important; page-break-inside: avoid !important; margin: 6px 0 !important; padding: 6px 10px !important; flex-wrap: nowrap !important; gap: 8px !important; }}
+                .seasonal-chip {{ print-color-adjust: exact !important; -webkit-print-color-adjust: exact !important; padding: 3px 8px !important; font-size: 9.5px !important; }}
             }}
         </style>
     </head>
@@ -347,9 +372,9 @@ def get_printable_invoice(
             }}
         </script>
 
-        <div class="max-w-4xl mx-auto bg-white p-8 rounded-lg shadow-md border border-gray-200">
+        <div class="invoice-sheet max-w-4xl mx-auto bg-white p-8 rounded-lg shadow-md border border-gray-200">
             <!-- Header -->
-            <div class="flex justify-between items-start border-b-2 border-gray-900 pb-6">
+            <div class="flex justify-between items-start border-b-2 border-gray-900 {'pb-4' if seasonal_strip_html else 'pb-6'}">
                 <div>
                     <div class="flex items-center gap-3">
                         {RAIS_CREST_SVG}
@@ -374,8 +399,10 @@ def get_printable_invoice(
                 </div>
             </div>
 
+            {seasonal_strip_html}
+
             <!-- Bill To -->
-            <div class="grid grid-cols-2 gap-6 my-6 p-4 bg-gray-50 rounded border border-gray-200 text-xs">
+            <div class="grid grid-cols-2 gap-6 {'my-3 p-3.5' if seasonal_strip_html else 'my-6 p-4'} bg-gray-50 rounded border border-gray-200 text-xs">
                 <div>
                     <h3 class="font-bold text-gray-500 uppercase tracking-wider mb-1">Billed To (Customer):</h3>
                     <p class="text-base font-bold text-gray-900">{inv.customer_name}</p>
