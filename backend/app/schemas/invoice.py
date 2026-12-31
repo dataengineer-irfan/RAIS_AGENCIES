@@ -10,6 +10,9 @@ class InvoiceItemCreate(BaseModel):
     discount_rate: Decimal = Field(Decimal("0.00"), ge=Decimal("0.00"), le=Decimal("100.00"), description="Discount rate between 0% and 100%")
     is_return: bool = False
     return_condition: str = "GOOD"
+    combo_group_id: Optional[str] = Field(None, max_length=36)
+    combo_label: Optional[str] = Field(None, max_length=150)
+    combo_qty: Optional[Decimal] = Field(None, gt=Decimal("0.00"))
 
 class InvoiceItemResponse(BaseModel):
     id: str
@@ -32,6 +35,9 @@ class InvoiceItemResponse(BaseModel):
     cogs: Optional[Decimal] = None
     gross_profit: Optional[Decimal] = None
     gross_margin_pct: Optional[Decimal] = None
+    combo_group_id: Optional[str] = None
+    combo_label: Optional[str] = None
+    combo_qty: Optional[Decimal] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -142,5 +148,8 @@ class InvoiceSummary(BaseModel):
     cogs: Optional[Decimal] = None
     gross_profit: Optional[Decimal] = None
     gross_margin_pct: Optional[Decimal] = None
+    combo_group_id: Optional[str] = None
+    combo_label: Optional[str] = None
+    combo_qty: Optional[Decimal] = None
 
     model_config = ConfigDict(from_attributes=True)

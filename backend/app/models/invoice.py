@@ -75,6 +75,9 @@ class InvoiceItem(Base):
     line_total = Column(Numeric(12, 2), nullable=False)
     landed_cost = Column(Numeric(12, 2), nullable=True) # Frozen procurement landed cost at issuance
     cost_source = Column(String(30), nullable=True) # INWARD_RECEIPT, PRODUCT_MASTER, ESTIMATED_80PCT
+    combo_group_id = Column(String(36), nullable=True, index=True) # Links items bundled into one combo row for customers
+    combo_label = Column(String(150), nullable=True) # Customer-facing combo name (e.g. "New Year Cafe Combo")
+    combo_qty = Column(Numeric(10, 2), nullable=True) # Number of combo sets sold (e.g. 1, 2)
 
     invoice = relationship("Invoice", back_populates="items")
     product = relationship("Product")

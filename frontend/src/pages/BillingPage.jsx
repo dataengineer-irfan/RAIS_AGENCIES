@@ -1339,6 +1339,14 @@ export const BillingPage = ({ onOpenInvoiceBuilder, onOpenPaymentForInvoice, onN
                                   {item.hsn_code && (
                                     <span className="font-mono text-[9px] text-slate-500 dark:text-slate-500">HSN: {item.hsn_code}</span>
                                   )}
+                                  {item.combo_group_id && (
+                                    <span
+                                      className="font-mono text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30"
+                                      title="Customer sees only the combined combo rate on printed/WhatsApp bills"
+                                    >
+                                      COMBO: {item.combo_label || 'Combo'}
+                                    </span>
+                                  )}
                                 </div>
                                 <h5 className="font-bold text-slate-900 dark:text-white text-xs truncate mt-0.5">
                                   {item.item_description || item.item_name || item.product_name || 'Item'}

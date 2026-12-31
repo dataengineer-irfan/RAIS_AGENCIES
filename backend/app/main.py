@@ -27,6 +27,10 @@ try:
         _conn.execute(_text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS walkin_phone VARCHAR(30) NULL"))
         _conn.execute(_text("ALTER TABLE invoices ADD COLUMN IF NOT EXISTS walkin_address VARCHAR(255) NULL"))
         _conn.execute(_text("CREATE INDEX IF NOT EXISTS ix_invoices_walkin_phone ON invoices (walkin_phone)"))
+        _conn.execute(_text("ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS combo_group_id VARCHAR(36) NULL"))
+        _conn.execute(_text("ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS combo_label VARCHAR(150) NULL"))
+        _conn.execute(_text("ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS combo_qty NUMERIC(10,2) NULL"))
+        _conn.execute(_text("CREATE INDEX IF NOT EXISTS ix_invoice_items_combo_group_id ON invoice_items (combo_group_id)"))
         _conn.commit()
     _startup_db = SessionLocal()
     try:

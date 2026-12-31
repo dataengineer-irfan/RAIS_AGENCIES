@@ -1,3 +1,4 @@
+import html as html_lib
 import io
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -18,6 +19,66 @@ from app.core.config import settings
 from app.core.brand import RAIS_CREST_SVG, draw_rais_crest
 
 router = APIRouter(prefix="/invoices", tags=["Invoices / Billing"])
+
+
+def _fmt_qty(val) -> str:
+    try:
+        f = float(val or 0)
+        return str(int(f)) if f.is_integer() else f"{f:g}"
+    except Exception:
+        return str(val)
+
+
+def group_invoice_items_for_display(items) -> list:
+    """Group items sharing combo_group_id into one customer-facing combo row.
+
+    Strictly preserves real line totals for the combo while exposing ZERO individual
+    item prices or rates on customer-facing outputs.
+    """
+    entries = []
+    combo_buckets = {}
+    for itm in (items or []):
+        gid = (getattr(itm, "combo_group_id", None) or "").strip()
+        if not gid:
+            entries.append({"kind": "item", "item": itm})
+            continue
+        if gid not in combo_buckets:
+            bucket = {
+                "kind": "combo",
+                "combo_group_id": gid,
+                "combo_label": (getattr(itm, "combo_label", None) or "").strip() or "Combo Offer",
+                "combo_qty": getattr(itm, "combo_qty", None) or 1,
+                "total": 0.0,
+                "members": [],
+            }
+            combo_buckets[gid] = bucket
+            entries.append(bucket)
+        bucket = combo_buckets[gid]
+        desc = getattr(itm, "item_description", "Product") or "Product"
+        pkg = getattr(itm, "packaging_unit", "PKT") or "PKT"
+        if any(w in desc.upper() for w in ["BOX", "BUCKET", "CONTAINER"]) and "KG" in pkg.upper():
+            pkg = "100 NOS"
+        qty = getattr(itm, "quantity", 1)
+        ltotal = float(getattr(itm, "line_total", 0) or 0)
+        bucket["total"] = round(bucket["total"] + ltotal, 2)
+        bucket["members"].append({
+            "desc": desc,
+            "qty": _fmt_qty(qty),
+            "pkg": pkg,
+        })
+
+    for entry in entries:
+        if entry["kind"] == "combo":
+            try:
+                c_qty = float(entry["combo_qty"] or 1)
+                if c_qty <= 0:
+                    c_qty = 1.0
+            except Exception:
+                c_qty = 1.0
+            entry["combo_qty"] = c_qty
+            entry["combo_qty_display"] = _fmt_qty(c_qty)
+            entry["unit_rate"] = round(entry["total"] / c_qty, 2)
+    return entries
 
 @router.get("", response_model=List[InvoiceResponse])
 def list_invoices(
@@ -287,7 +348,36 @@ def get_printable_invoice(
     """ if is_gst_invoice else ""
 
     items_rows = ""
-    for idx, itm in enumerate(inv.items, 1):
+    for idx, entry in enumerate(group_invoice_items_for_display(inv.items), 1):
+        if entry["kind"] == "combo":
+            c_label = html_lib.escape(entry["combo_label"])
+            c_qty_str = entry["combo_qty_display"]
+            c_rate = entry["unit_rate"]
+            c_total = entry["total"]
+            bullets = "".join(
+                f'<div class="text-xs font-medium text-gray-700 leading-snug mt-0.5">'
+                f'• {html_lib.escape(m["desc"])} <span class="text-gray-500 font-normal">({html_lib.escape(m["pkg"])})</span> × <strong class="text-gray-900">{html_lib.escape(m["qty"])}</strong>'
+                f'</div>'
+                for m in entry["members"]
+            )
+            items_rows += f"""
+        <tr class="border-b border-gray-200 text-sm">
+            <td class="py-2.5 text-center text-gray-500 font-mono text-xs align-top">{idx}</td>
+            <td class="py-2.5 font-semibold text-gray-900 pl-1">
+                <span>{c_label}</span> <span class="inline-block ml-1 px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold uppercase">COMBO</span>
+                <div class="mt-1 pl-2 border-l-2 border-gray-200">{bullets}</div>
+            </td>
+            <td class="py-2.5 text-center text-gray-700 font-medium text-xs font-mono align-top">COMBO</td>
+            <td class="py-2.5 text-center text-gray-500 font-mono text-xs align-top">-</td>
+            <td class="py-2.5 text-center font-bold font-mono text-gray-900 align-top">{c_qty_str}</td>
+            <td class="py-2.5 text-right font-mono text-gray-800 align-top">₹{c_rate:.2f}</td>
+            <td class="py-2.5 text-right text-gray-600 font-mono text-xs align-top">0.0%</td>
+            <td class="py-2.5 text-right font-bold font-mono text-gray-900 pr-1 align-top">₹{c_total:.2f}</td>
+        </tr>
+        """
+            continue
+
+        itm = entry["item"]
         desc = getattr(itm, 'item_description', 'Product')
         pkg = getattr(itm, 'packaging_unit', 'PKT') or 'PKT'
         if any(w in desc.upper() for w in ["BOX", "BUCKET", "CONTAINER"]) and "KG" in pkg.upper():
@@ -576,11 +666,19 @@ def get_invoice_image(
             created_str = str(inv.invoice_date)
 
     items = list(inv.items) if inv.items else []
-    item_count = len(items) if items else 1
-    
-    # Dynamic sizing based on item rows + restock recommendation strip
+    grouped_items = group_invoice_items_for_display(items)
+
+    # Dynamic sizing based on item rows + combo sub-lines + restock recommendation strip
     width = 800
     row_height = 34
+    combo_sub_h = 18
+    if grouped_items:
+        table_rows_h = sum(
+            row_height + (len(g["members"]) * combo_sub_h) + 6 if g["kind"] == "combo" else row_height
+            for g in grouped_items
+        )
+    else:
+        table_rows_h = row_height
     
     suggestion = None
     try:
@@ -598,7 +696,7 @@ def get_invoice_image(
 
     rec_strip_h = 50 if suggestion else 0
     notes_extra_h = 18 if (getattr(inv, 'notes', None) and str(inv.notes).strip()) else 0
-    height = 612 + (item_count * row_height) + rec_strip_h + notes_extra_h
+    height = 612 + table_rows_h + rec_strip_h + notes_extra_h
     
     img = Image.new("RGB", (width, height), color=(255, 255, 255))
     draw = ImageDraw.Draw(img)
@@ -679,8 +777,30 @@ def get_invoice_image(
     draw_right(tbl_right, tbl_y + 8, "TOTAL (₹)", fill=(248, 250, 252), font=f_bold)
 
     cur_y = tbl_y + 30
-    if items:
-        for idx, itm in enumerate(items, 1):
+    if grouped_items:
+        for idx, entry in enumerate(grouped_items, 1):
+            if entry["kind"] == "combo":
+                sub_count = len(entry["members"])
+                c_row_h = row_height + (sub_count * combo_sub_h) + 6
+                bg = (255, 255, 255) if idx % 2 == 1 else (248, 250, 252)
+                draw.rectangle([(30, cur_y), (width - 30, cur_y + c_row_h)], fill=bg)
+                draw.line([(30, cur_y + c_row_h), (width - 30, cur_y + c_row_h)], fill=(241, 245, 249))
+                draw.text((42, cur_y + 9), str(idx), fill=(100, 116, 139), font=f_regular)
+                c_lbl = entry["combo_label"][:30] + ("..." if len(entry["combo_label"]) > 30 else "")
+                draw.text((76, cur_y + 9), f"{c_lbl} (COMBO)", fill=(30, 41, 59), font=f_bold)
+                draw.text((385, cur_y + 9), "COMBO", fill=(100, 116, 139), font=f_regular)
+                draw_right(535, cur_y + 9, str(entry["combo_qty_display"]), fill=(15, 23, 42), font=f_bold)
+                draw_right(635, cur_y + 9, f"₹{entry['unit_rate']:.2f}", fill=(71, 85, 105), font=f_regular)
+                draw_right(tbl_right, cur_y + 9, f"₹{entry['total']:.2f}", fill=(15, 23, 42), font=f_bold)
+                sub_y = cur_y + 30
+                for mem in entry["members"]:
+                    m_name = mem["desc"][:46] + ("..." if len(mem["desc"]) > 46 else "")
+                    draw.text((88, sub_y), f"• {m_name} ({mem['pkg']}) x {mem['qty']}", fill=(71, 85, 105), font=f_regular)
+                    sub_y += combo_sub_h
+                cur_y += c_row_h
+                continue
+
+            itm = entry["item"]
             bg = (255, 255, 255) if idx % 2 == 1 else (248, 250, 252)
             draw.rectangle([(30, cur_y), (width - 30, cur_y + row_height)], fill=bg)
             draw.line([(30, cur_y + row_height), (width - 30, cur_y + row_height)], fill=(241, 245, 249))

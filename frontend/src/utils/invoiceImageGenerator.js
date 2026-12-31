@@ -7,6 +7,7 @@
 import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
 import { saveOrShareBlob } from './mobileHelpers.js';
 import { summarizeInvoiceSettlement, resolveInvoiceBuyerInfo } from './creditAccountHelpers.js';
+import { groupInvoiceItemsForDisplay } from './comboHelpers.js';
 import {
   SANS_FONT,
   cleanDisplayText,
@@ -1084,7 +1085,12 @@ export const generateInvoiceCanvas = ({
   const headerHeight = 160;
   const tableHeaderHeight = 34;
   const rowHeight = 36;
-  const tableHeight = tableHeaderHeight + (processedItems.length * rowHeight);
+  const comboSubHeight = 18;
+  const groupedItems = groupInvoiceItemsForDisplay(processedItems, products);
+  const tableRowsHeight = groupedItems.reduce((acc, entry) => (
+    acc + (entry.kind === 'combo' ? rowHeight + (entry.members.length * comboSubHeight) + 8 : rowHeight)
+  ), 0);
+  const tableHeight = tableHeaderHeight + tableRowsHeight;
   const boxHeight = isClearedCleanly ? 122 : 176;
   const wordsStripHeight = isClearedCleanly ? 0 : 22;
   const linksHeight = 186;
@@ -1251,8 +1257,85 @@ export const generateInvoiceCanvas = ({
 
   curY += tableHeaderHeight;
 
-  // Table Rows
-  processedItems.forEach((itm, idx) => {
+  // Table Rows (grouped combos hide individual item rates, matching existing invoice fonts & colors)
+  groupedItems.forEach((entry, idx) => {
+    if (entry.kind === 'combo') {
+      const cRowH = rowHeight + (entry.members.length * comboSubHeight) + 8;
+      const isEvenCombo = idx % 2 === 0;
+      ctx.fillStyle = isEvenCombo ? '#ffffff' : '#f8fafc';
+      ctx.fillRect(tableX, curY, tableWidth, cRowH);
+      ctx.strokeStyle = '#f1f5f9';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(tableX, curY + cRowH);
+      ctx.lineTo(tableX + tableWidth, curY + cRowH);
+      ctx.stroke();
+
+      ctx.fillStyle = '#64748b';
+      ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${idx + 1}`, 42, curY + 22);
+
+      const comboTitle = formatCrossSellDisplayName(entry.combo_label);
+      ctx.fillStyle = '#1e293b';
+      ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      const fittedTitle = fitTextToWidth(ctx, comboTitle, 290);
+      ctx.fillText(fittedTitle, 64, curY + 22);
+      const titleW = ctx.measureText(fittedTitle).width;
+
+      // Subtle brand-amber "COMBO" pill matching the footer thank-you strip & header gold
+      const pillX = 64 + titleW + 8;
+      const pillY = curY + 10;
+      ctx.fillStyle = '#fef3c7';
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1;
+      if (ctx.roundRect) {
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, 44, 15, 4);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillRect(pillX, pillY, 44, 15);
+        ctx.strokeRect(pillX, pillY, 44, 15);
+      }
+      ctx.fillStyle = '#92400e';
+      ctx.font = 'bold 8.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('COMBO', pillX + 22, pillY + 10.5);
+      ctx.textAlign = 'left';
+
+      ctx.fillStyle = '#475569';
+      ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText('1 Combo', 425, curY + 22);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `bold 12px ${SANS_FONT}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(`${entry.combo_qty_display}`, 535, curY + 22);
+
+      ctx.fillStyle = '#334155';
+      ctx.font = `500 11.5px ${SANS_FONT}`;
+      ctx.fillText(`₹${entry.unit_rate.toFixed(2)}`, 635, curY + 22);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `bold 12px ${SANS_FONT}`;
+      ctx.fillText(`₹${entry.total.toFixed(2)}`, tableRightX, curY + 22);
+      ctx.textAlign = 'left';
+
+      let subY = curY + 40;
+      ctx.fillStyle = '#475569';
+      ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      entry.members.forEach((mem) => {
+        const cleanDesc = formatCrossSellDisplayName(mem.desc);
+        const cleanUnit = formatCrossSellUnit(mem.pkg);
+        ctx.fillText(fitTextToWidth(ctx, `• ${cleanDesc} (${cleanUnit}) × ${mem.qty}`, 390), 74, subY);
+        subY += comboSubHeight;
+      });
+      curY += cRowH;
+      return;
+    }
+
+    const itm = entry.item;
     const isEven = idx % 2 === 0;
     ctx.fillStyle = isEven ? '#ffffff' : '#f8fafc';
     ctx.fillRect(tableX, curY, tableWidth, rowHeight);

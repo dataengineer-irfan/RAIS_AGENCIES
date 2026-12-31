@@ -198,6 +198,9 @@ class BillingService:
             
             is_ret = bool(getattr(itm, "is_return", False))
             ret_cond = (getattr(itm, "return_condition", "GOOD") or "GOOD").upper()
+            combo_gid = None if is_ret else ((getattr(itm, "combo_group_id", None) or "").strip() or None)
+            combo_lbl = (getattr(itm, "combo_label", None) or "").strip() or None if combo_gid else None
+            combo_qty_val = (getattr(itm, "combo_qty", None) or Decimal("1.00")) if combo_gid else None
             signed_qty = -abs(qty) if is_ret else qty
             desc_text = (
                 f"RETURN ({'DAMAGED' if ret_cond == 'DAMAGED' else 'GOOD'}): {product.name}"
@@ -247,7 +250,8 @@ class BillingService:
                             "negotiated_unit_price": str(unit_price),
                             "variance_pct": str(diff_pct),
                             "is_below_cost": is_below_cost,
-                            "is_severe_outlier": is_severe_outlier
+                            "is_severe_outlier": is_severe_outlier,
+                            "combo_label": combo_lbl
                         }
                     )
 
@@ -268,6 +272,9 @@ class BillingService:
                 "cost_source": cost_src,
                 "is_return": is_ret,
                 "return_condition": ret_cond,
+                "combo_group_id": combo_gid,
+                "combo_label": combo_lbl,
+                "combo_qty": combo_qty_val,
             })
 
         calc = BillingService.calculate_invoice_totals(prepared_items, data.discount_amount)
@@ -322,7 +329,10 @@ class BillingService:
                 tax_amount=itm["tax_amount"],
                 line_total=itm["line_total"],
                 landed_cost=itm.get("landed_cost"),
-                cost_source=itm.get("cost_source")
+                cost_source=itm.get("cost_source"),
+                combo_group_id=itm.get("combo_group_id"),
+                combo_label=itm.get("combo_label"),
+                combo_qty=itm.get("combo_qty")
             )
             db.add(inv_item)
 
@@ -838,6 +848,10 @@ class BillingService:
                 else:
                     frozen_cost, cost_src = resolve_single_product_cost(db, product, unit_price=unit_price)
 
+                combo_gid = (getattr(itm, "combo_group_id", None) or "").strip() or None
+                combo_lbl = (getattr(itm, "combo_label", None) or "").strip() or None if combo_gid else None
+                combo_qty_val = (getattr(itm, "combo_qty", None) or Decimal("1.00")) if combo_gid else None
+
                 prepared_items.append({
                     "product_id": product.id,
                     "item_description": product.name,
@@ -849,7 +863,10 @@ class BillingService:
                     "discount_rate": itm.discount_rate,
                     "tax_rate": product.tax_rate,
                     "landed_cost": frozen_cost,
-                    "cost_source": cost_src
+                    "cost_source": cost_src,
+                    "combo_group_id": combo_gid,
+                    "combo_label": combo_lbl,
+                    "combo_qty": combo_qty_val
                 })
 
             # 3. Calculate new totals
@@ -909,7 +926,10 @@ class BillingService:
                     tax_amount=itm["tax_amount"],
                     line_total=itm["line_total"],
                     landed_cost=itm.get("landed_cost"),
-                    cost_source=itm.get("cost_source")
+                    cost_source=itm.get("cost_source"),
+                    combo_group_id=itm.get("combo_group_id"),
+                    combo_label=itm.get("combo_label"),
+                    combo_qty=itm.get("combo_qty")
                 )
                 db.add(inv_item)
 
@@ -1278,7 +1298,10 @@ class BillingService:
                         unit_cost=unit_c.quantize(Decimal("0.01")),
                         cogs=item_cogs,
                         gross_profit=item_profit,
-                        gross_margin_pct=item_margin
+                        gross_margin_pct=item_margin,
+                        combo_group_id=getattr(itm, "combo_group_id", None),
+                        combo_label=getattr(itm, "combo_label", None),
+                        combo_qty=getattr(itm, "combo_qty", None)
                     )
                 )
 

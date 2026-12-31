@@ -9,6 +9,7 @@ import {
 import { generatePaymentFile, downloadPaymentImage } from './paymentImageGenerator.js';
 import { resolvePaymentOverallDue, summarizeInvoiceSettlement, resolveInvoiceBuyerInfo, resolvePaymentBuyerInfo } from './creditAccountHelpers.js';
 import { formatDisplayTitleCase } from './receiptCanvasHelpers.js';
+import { groupInvoiceItemsForDisplay } from './comboHelpers.js';
 
 export { formatCustomerDisplayName };
 
@@ -139,13 +140,22 @@ export const shareInvoiceOnWhatsApp = async ({
   // Date + Short Time format (e.g., "29 Oct 2026 • 03:55 PM")
   const { fullText: invoiceDateTimeStr } = formatInvoiceDateTime(invoice?.invoice_date, invoice?.created_at);
 
-  // Mobile-Optimized Compact Item Lines (capped at 5 to avoid 'Read more')
-  const totalItemsCount = (items || []).length;
+  // Mobile-Optimized Compact Item Lines (grouped combos hide individual item rates)
+  const groupedItems = groupInvoiceItemsForDisplay(items || [], effectiveProducts);
+  const totalItemsCount = groupedItems.length;
   const maxDisplayItems = 5;
-  const displayedItems = (items || []).slice(0, maxDisplayItems);
+  const displayedItems = groupedItems.slice(0, maxDisplayItems);
 
-  let itemLines = displayedItems.map((itm) => {
-    const p = products.find(prod => prod.id === itm.product_id);
+  let itemLines = displayedItems.map((entry) => {
+    if (entry.kind === 'combo') {
+      const totalStr = entry.total.toLocaleString('en-IN', { minimumFractionDigits: 2 });
+      const memberLines = entry.members
+        .map((m) => `   • ${m.desc} (${m.pkg}) × ${m.qty}`)
+        .join('\n');
+      return `🎁 *${entry.combo_label}* (COMBO × ${entry.combo_qty_display}) = ₹${totalStr}\n${memberLines}`;
+    }
+    const itm = entry.item;
+    const p = effectiveProducts.find(prod => prod.id === itm.product_id);
     const name = p?.name || itm.item_description || itm.product_name || 'Item';
     const rawQty = parseFloat(itm.quantity || 1);
     const qty = Number.isInteger(rawQty) ? rawQty : rawQty.toFixed(2);

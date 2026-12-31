@@ -22,6 +22,7 @@ import {
   matchWalkinBuyer,
   filterWalkinSuggestions
 } from '../utils/creditAccountHelpers';
+import { allocateComboPrice, summarizeComboStats } from '../utils/comboHelpers';
 
 export const InvoiceBuilderModal = ({ 
   isOpen, 
@@ -50,6 +51,13 @@ export const InvoiceBuilderModal = ({
   const [customerPricingHistory, setCustomerPricingHistory] = useState({});
   const [pricingHistoryLoading, setPricingHistoryLoading] = useState(false);
   const [pricingHistoryError, setPricingHistoryError] = useState(false);
+
+  // Combo Bundling State (Admin-only price splitting + customer rate hiding)
+  const [comboPanelOpen, setComboPanelOpen] = useState(false);
+  const [comboSelectedIndices, setComboSelectedIndices] = useState([]);
+  const [comboLabelInput, setComboLabelInput] = useState('');
+  const [comboQtyInput, setComboQtyInput] = useState('1');
+  const [comboPriceInput, setComboPriceInput] = useState('');
 
   // Quick Stock Inward & Shortfall Recovery State
   const [quickStockTarget, setQuickStockTarget] = useState(null);
@@ -179,7 +187,10 @@ export const InvoiceBuilderModal = ({
               quantity: parseFloat(itm.quantity) || 1,
               unit_price: parseFloat(itm.unit_price) || (matched ? parseFloat(matched.base_price || 0) : 0),
               discount_rate: parseFloat(itm.discount_rate) || 0,
-              packaging_unit: itm.packaging_unit || matched?.packaging_unit || 'PKT'
+              packaging_unit: itm.packaging_unit || matched?.packaging_unit || 'PKT',
+              combo_group_id: itm.combo_group_id || null,
+              combo_label: itm.combo_label || null,
+              combo_qty: itm.combo_qty ? parseFloat(itm.combo_qty) : null
             };
           }));
         } else {
@@ -203,6 +214,11 @@ export const InvoiceBuilderModal = ({
       setWalkinPhone('');
       setWalkinAddress('');
       setAutoCreditSwitchNotice('');
+      setComboPanelOpen(false);
+      setComboSelectedIndices([]);
+      setComboLabelInput('');
+      setComboQtyInput('1');
+      setComboPriceInput('');
       const curToday = getLocalDateString();
       setInvoiceDate(curToday);
       setDueDate(curToday);
@@ -562,6 +578,70 @@ export const InvoiceBuilderModal = ({
     setItems(items.filter((_, i) => i !== index));
   };
 
+  const openComboPanel = () => {
+    const eligible = (items || [])
+      .map((itm, idx) => (!itm?.is_return && itm?.product_id && !itm?.combo_group_id ? idx : -1))
+      .filter((idx) => idx >= 0);
+    setComboSelectedIndices(eligible);
+    setComboLabelInput('');
+    setComboQtyInput('1');
+    setComboPriceInput('');
+    setComboPanelOpen(true);
+  };
+
+  const toggleComboIndex = (idx) => {
+    setComboSelectedIndices((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx].sort((a, b) => a - b)
+    );
+  };
+
+  const handleApplyCombo = () => {
+    const label = comboLabelInput.trim();
+    const validIndices = comboSelectedIndices.filter((idx) => items[idx] && items[idx].product_id && !items[idx].is_return);
+    const cQty = parseFloat(comboQtyInput) || 1;
+    const cPrice = parseFloat(comboPriceInput) || 0;
+    if (validIndices.length < 2) {
+      setError('Select at least 2 products to bundle as a combo.');
+      return;
+    }
+    if (!label) {
+      setError('Enter a Combo Name (e.g. "New Year Cafe Combo").');
+      return;
+    }
+    if (cPrice <= 0 || cQty <= 0) {
+      setError('Enter a valid Combo Price and Combo Qty greater than 0.');
+      return;
+    }
+
+    const { priceByIdx } = allocateComboPrice(items, validIndices, cPrice, cQty, products);
+    const gid = `combo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const next = items.map((itm, idx) => {
+      if (!priceByIdx.has(idx)) return itm;
+      return {
+        ...itm,
+        unit_price: priceByIdx.get(idx),
+        discount_rate: 0,
+        combo_group_id: gid,
+        combo_label: label,
+        combo_qty: cQty,
+      };
+    });
+    setItems(next);
+    setError('');
+    setComboPanelOpen(false);
+    setComboSelectedIndices([]);
+  };
+
+  const handleUnbundleCombo = (comboGroupId) => {
+    setItems((prev) =>
+      prev.map((itm) =>
+        itm.combo_group_id === comboGroupId
+          ? { ...itm, combo_group_id: null, combo_label: null, combo_qty: null }
+          : itm
+      )
+    );
+  };
+
   // Live Calculations (Direct Wholesale Price - No GST + Weight & Margin)
   const calculateTotals = () => {
     let subtotal = 0;
@@ -800,8 +880,31 @@ export const InvoiceBuilderModal = ({
 
     if (!bypassPriceWarning) {
       const outliers = [];
+      const seenComboGids = new Set();
       (items || []).forEach((itm, idx) => {
         if (itm.is_return) return;
+        if (itm.combo_group_id) {
+          if (seenComboGids.has(itm.combo_group_id)) return;
+          seenComboGids.add(itm.combo_group_id);
+          const memberIndices = items
+            .map((m, mi) => (m.combo_group_id === itm.combo_group_id ? mi : -1))
+            .filter((mi) => mi >= 0);
+          const stats = summarizeComboStats(items, memberIndices, null, products);
+          if (!stats.hasMissingCost && stats.totalCost > 0 && stats.totalRevenue < stats.totalCost) {
+            const cQty = Math.max(1, parseFloat(itm.combo_qty || 1));
+            outliers.push({
+              index: idx,
+              sku: 'COMBO',
+              name: `${itm.combo_label || 'Combo Offer'} (Combo)`,
+              qty: cQty,
+              unitPrice: stats.totalRevenue / cQty,
+              landedCost: stats.totalCost / cQty,
+              lossPerUnit: (stats.totalCost - stats.totalRevenue) / cQty,
+              totalLoss: stats.totalCost - stats.totalRevenue
+            });
+          }
+          return;
+        }
         const prod = (products || []).find(p => p.id === itm.product_id);
         const cost = prod ? parseFloat(prod.landed_cost || prod.purchase_cost || 0) : 0;
         const price = parseFloat(itm.unit_price || 0);
@@ -836,6 +939,9 @@ export const InvoiceBuilderModal = ({
         discount_rate: itm?.is_return ? 0 : parseFloat(itm?.discount_rate || 0),
         is_return: Boolean(itm?.is_return),
         return_condition: itm?.return_condition || 'GOOD',
+        combo_group_id: itm?.is_return ? null : (itm?.combo_group_id || null),
+        combo_label: itm?.is_return || !itm?.combo_group_id ? null : (itm?.combo_label || null),
+        combo_qty: itm?.is_return || !itm?.combo_group_id ? null : (parseFloat(itm?.combo_qty || 1) || 1),
       }));
 
       let res;
@@ -2164,6 +2270,17 @@ export const InvoiceBuilderModal = ({
                           <span>Clear Items</span>
                         </button>
                       )}
+                      {items.filter((i) => !i.is_return && i.product_id).length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => (comboPanelOpen ? setComboPanelOpen(false) : openComboPanel())}
+                          className="flex items-center gap-1 text-[11px] font-bold text-purple-600 dark:text-purple-300 hover:text-purple-500 bg-purple-500/10 hover:bg-purple-500/20 px-2 py-0.5 rounded-lg border border-purple-500/30 transition-colors"
+                          title="Bundle selected items into a single combo rate (hides individual rates from customer)"
+                        >
+                          <Package className="w-3 h-3" />
+                          <span>Bundle Combo</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={addReturnRow}
@@ -2183,6 +2300,104 @@ export const InvoiceBuilderModal = ({
                       </button>
                     </div>
                   </div>
+
+                  {/* Inline Bundle as Combo Panel (hides individual item rates on customer bill) */}
+                  {comboPanelOpen && (() => {
+                    const eligibleRows = (items || [])
+                      .map((itm, idx) => ({ itm, idx }))
+                      .filter(({ itm }) => !itm?.is_return && itm?.product_id);
+                    const targetTotal = Math.round(((parseFloat(comboQtyInput) || 1) * (parseFloat(comboPriceInput) || 0)) * 100) / 100;
+                    const previewStats = summarizeComboStats(items, comboSelectedIndices, targetTotal > 0 ? targetTotal : null, products);
+                    return (
+                      <div className="p-3 bg-purple-950/30 border border-purple-500/40 rounded-xl space-y-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="font-black text-purple-300 uppercase tracking-wider text-[11px]">Bundle Items as Combo</span>
+                            <span className="text-[10px] text-slate-400 ml-2">Customer sees 1 combo price (no individual rates). Admin keeps full profit margin.</span>
+                          </div>
+                          <button type="button" onClick={() => setComboPanelOpen(false)} className="text-slate-400 hover:text-white text-xs font-bold px-1">✕</button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {eligibleRows.map(({ itm, idx }) => {
+                            const prod = (products || []).find((p) => p.id === itm.product_id);
+                            const checked = comboSelectedIndices.includes(idx);
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => toggleComboIndex(idx)}
+                                className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition-colors ${
+                                  checked
+                                    ? 'bg-purple-500/25 border-purple-400 text-purple-100'
+                                    : 'bg-slate-900/70 border-slate-700 text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                <span>{checked ? '✓' : '+'}</span>
+                                <span>{prod?.name || 'Item'}</span>
+                                <span className="font-mono text-[10px] opacity-80">×{itm.quantity}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                          <div className="sm:col-span-5">
+                            <label className="text-[10px] font-bold text-slate-400 uppercase block mb-0.5">Combo Name *</label>
+                            <input
+                              type="text"
+                              value={comboLabelInput}
+                              onChange={(e) => setComboLabelInput(e.target.value)}
+                              placeholder="e.g. New Year Cafe Combo"
+                              className="w-full bg-slate-950 border border-purple-500/40 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-purple-400"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="text-[10px] font-bold text-slate-400 uppercase block mb-0.5">Combo Qty</label>
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              value={comboQtyInput}
+                              onChange={(e) => setComboQtyInput(e.target.value)}
+                              className="w-full bg-slate-950 border border-purple-500/40 rounded-lg px-2.5 py-1.5 text-xs text-center font-mono font-bold text-slate-100 focus:outline-none focus:border-purple-400"
+                            />
+                          </div>
+                          <div className="sm:col-span-3">
+                            <label className="text-[10px] font-bold text-slate-400 uppercase block mb-0.5">Price / Combo (₹) *</label>
+                            <input
+                              type="number"
+                              min="1"
+                              step="any"
+                              value={comboPriceInput}
+                              onChange={(e) => setComboPriceInput(e.target.value)}
+                              placeholder={previewStats.regularSum > 0 ? `Reg ₹${previewStats.regularSum}` : 'e.g. 999'}
+                              className="w-full bg-slate-950 border border-purple-500/40 rounded-lg px-2.5 py-1.5 text-xs text-right font-mono font-bold text-amber-300 focus:outline-none focus:border-purple-400"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <button
+                              type="button"
+                              onClick={handleApplyCombo}
+                              className="w-full py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs shadow-sm transition-colors"
+                            >
+                              Apply Combo
+                            </button>
+                          </div>
+                        </div>
+                        {comboSelectedIndices.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono pt-1 border-t border-purple-500/20">
+                            <span className="text-slate-400">Regular: <strong className="text-slate-200">₹{previewStats.regularSum.toFixed(2)}</strong></span>
+                            <span className="text-slate-400">Combo Total: <strong className="text-purple-200">₹{previewStats.totalRevenue.toFixed(2)}</strong></span>
+                            <span className="text-slate-400">Cost: <strong className="text-slate-200">{previewStats.hasMissingCost ? 'Missing' : `₹${previewStats.totalCost.toFixed(2)}`}</strong></span>
+                            {!previewStats.hasMissingCost && (
+                              <span className={previewStats.profit < 0 ? 'text-rose-400 font-bold' : previewStats.marginPct < 10 ? 'text-amber-300 font-bold' : 'text-emerald-400 font-bold'}>
+                                Profit: ₹{previewStats.profit.toFixed(2)} ({previewStats.marginPct?.toFixed(1) ?? '0.0'}%)
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Optional Notes / Party Name Row */}
                   {(showNotes || notes) && (
@@ -2239,13 +2454,52 @@ export const InvoiceBuilderModal = ({
                         const isBelowCost = !isRet && selProd && unitPriceVal > 0 && landedCost > 0 && unitPriceVal < landedCost;
                         const isCostMissing = !isRet && selProd && landedCost <= 0;
 
+                        const isComboFirst = Boolean(
+                          item.combo_group_id &&
+                          items.findIndex((other) => other.combo_group_id === item.combo_group_id) === index
+                        );
+                        const comboBannerStats = isComboFirst
+                          ? summarizeComboStats(
+                              items,
+                              items.map((m, mi) => (m.combo_group_id === item.combo_group_id ? mi : -1)).filter((mi) => mi >= 0),
+                              null,
+                              products
+                            )
+                          : null;
+
                         return (
                           <React.Fragment key={index}>
+                            {isComboFirst && comboBannerStats && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-purple-500/15 border border-purple-500/35 text-[11px]">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="px-1.5 py-0.5 rounded bg-purple-600 text-white font-black text-[9px] uppercase tracking-wider">COMBO</span>
+                                  <span className="font-bold text-purple-200">{item.combo_label || 'Combo Offer'}</span>
+                                  <span className="font-mono text-slate-300">
+                                    ({item.combo_qty || 1} × ₹{(comboBannerStats.totalRevenue / Math.max(1, parseFloat(item.combo_qty || 1))).toFixed(2)} = <strong>₹{comboBannerStats.totalRevenue.toFixed(2)}</strong>)
+                                  </span>
+                                  {!comboBannerStats.hasMissingCost && (
+                                    <span className={`font-mono font-bold px-1.5 py-0.2 rounded ${comboBannerStats.profit < 0 ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/15 text-emerald-300'}`}>
+                                      Cost ₹{comboBannerStats.totalCost.toFixed(0)} · Profit ₹{comboBannerStats.profit.toFixed(0)} ({comboBannerStats.marginPct?.toFixed(1) ?? '0.0'}%)
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] text-purple-300/80 italic">Hidden rates on customer bill</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUnbundleCombo(item.combo_group_id)}
+                                  className="text-[10px] font-bold text-purple-200 hover:text-white underline"
+                                >
+                                  Unbundle
+                                </button>
+                              </div>
+                            )}
                             {/* ─── DESKTOP TABLE ROW (sm and up) ─── */}
                             <div className={`hidden sm:grid grid-cols-12 gap-2 p-2 rounded-xl border transition-colors items-center ${
                               isRet
                                 ? 'bg-rose-500/5 border-rose-500/40 border-l-4 border-l-rose-500'
-                                : 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
+                                : item.combo_group_id
+                                  ? 'bg-purple-500/5 border-purple-500/35 border-l-4 border-l-purple-500'
+                                  : 'bg-slate-950/70 border-slate-800 hover:border-slate-700'
                             }`}>
                               <div className="col-span-4">
                                 <SearchableProductDropdown
@@ -2283,6 +2537,11 @@ export const InvoiceBuilderModal = ({
                                           {item.return_condition === 'DAMAGED' ? 'Damaged (No Restock)' : 'Good (Restock)'}
                                         </button>
                                       </>
+                                    )}
+                                    {item.combo_group_id && (
+                                      <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                                        COMBO: {item.combo_label || 'Combo'}
+                                      </span>
                                     )}
                                     {selProd && (
                                       <span className="font-mono text-slate-500">SKU: {selProd.sku}</span>
@@ -2519,7 +2778,7 @@ export const InvoiceBuilderModal = ({
                             </div>
 
                         {/* ─── MOBILE CARD ROW (< sm) ─── */}
-                        <div className="sm:hidden bg-slate-950/85 p-3 rounded-xl border border-slate-800 space-y-2.5 shadow-sm">
+                        <div className={`sm:hidden p-3 rounded-xl border space-y-2.5 shadow-sm ${item.combo_group_id ? 'bg-purple-950/20 border-purple-500/40' : 'bg-slate-950/85 border-slate-800'}`}>
                           {/* Row 1: Product Dropdown + Delete */}
                           <div className="flex items-center gap-2">
                             <div className="flex-1 min-w-0">

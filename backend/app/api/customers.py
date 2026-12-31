@@ -250,7 +250,8 @@ def get_customer_pricing_history(
      .outerjoin(UserModel, UserModel.id == Invoice.created_by_id)\
      .filter(
          Invoice.customer_id == customer_id,
-         Invoice.status.in_(valid_statuses)
+         Invoice.status.in_(valid_statuses),
+         InvoiceItem.combo_group_id.is_(None)
      )\
      .order_by(Invoice.invoice_date.desc(), Invoice.created_at.desc()).all()
 
