@@ -34,8 +34,12 @@ def _normalize_bill_date(bill_date: Any) -> Optional[date]:
         return None
 
 
-def get_active_season(bill_date: Any) -> Optional[Dict[str, Any]]:
-    """Return the matching season dict for the BILL date (never today's date), or None."""
+def get_active_season(bill_date: Any, is_retail: bool = False) -> Optional[Dict[str, Any]]:
+    """Return the matching season dict for the BILL date (never today's date), or None.
+
+    When `is_retail` is True (e.g. walk-in Cash Account CUST-0044 / CUST-0051), uses
+    `retail_products` if configured so bulk packaging boxes are never suggested.
+    """
     target = _normalize_bill_date(bill_date)
     if target is None:
         return None
@@ -49,11 +53,16 @@ def get_active_season(bill_date: Any) -> Optional[Dict[str, Any]]:
         except (KeyError, ValueError):
             continue
         if start <= target <= end:
+            chosen_products = (
+                season.get("retail_products")
+                if is_retail and season.get("retail_products")
+                else season.get("products", [])
+            )
             return {
                 **season,
                 "offer": season.get("offer") or default_offer,
                 "whatsapp_number": wa_number,
-                "products": list(season.get("products", []))[:3],
+                "products": list(chosen_products)[:3],
             }
     return None
 

@@ -45,3 +45,20 @@ def test_strip_html_contains_telugu_offer_and_whatsapp_links():
 
 def test_off_season_renders_empty_string():
     assert render_seasonal_strip_html(None) == ""
+
+
+def test_retail_cash_accounts_swap_boxes_for_food_items():
+    for dt in (date(2027, 1, 10), date(2027, 2, 10), date(2027, 3, 10)):
+        wholesale = get_active_season(dt, is_retail=False)
+        retail = get_active_season(dt, is_retail=True)
+        assert any("box" in p.lower() for p in wholesale["products"])
+        assert all("box" not in p.lower() for p in retail["products"])
+
+
+def test_frontend_and_backend_seasonal_configs_match():
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    be = json.loads((root / "backend" / "app" / "core" / "seasonal_themes.json").read_text(encoding="utf-8"))
+    fe = json.loads((root / "frontend" / "src" / "utils" / "seasonalThemes.json").read_text(encoding="utf-8"))
+    assert be == fe

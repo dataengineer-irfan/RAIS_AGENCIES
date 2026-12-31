@@ -6,8 +6,9 @@
 
 import { getProductImageUrl, preloadImage, getTeluguCompanionPhrase } from './productMediaMap.js';
 import { saveOrShareBlob } from './mobileHelpers.js';
-import { summarizeInvoiceSettlement, resolveInvoiceBuyerInfo } from './creditAccountHelpers.js';
+import { summarizeInvoiceSettlement, resolveInvoiceBuyerInfo, isAnyCashOrWalkInAccount } from './creditAccountHelpers.js';
 import { groupInvoiceItemsForDisplay } from './comboHelpers.js';
+import { getActiveSeason, drawSeasonalBannerStrip } from './seasonalInvoice.js';
 import {
   SANS_FONT,
   cleanDisplayText,
@@ -1052,18 +1053,25 @@ export const generateInvoiceCanvas = ({
     { item_description: 'Wholesale Frozen Food & Supplies', quantity: 1, packaging_unit: 'UNIT', unit_price: totalAmount, line_total: totalAmount }
   ];
 
-  // Derive 3 diverse IN-STOCK cross-sell items (zero extra DB calls)
-  const crossSells = includeRestockSuggestion !== false
+  // Always identify retail/walk-in Cash Accounts via account code (CUST-0044/CUST-0051),
+  // even when buyer name like "Asma" replaces businessName on the printed receipt.
+  const isRetailCash = isAnyCashOrWalkInAccount(customer) || isAnyCashOrWalkInAccount(invoice);
+  const crossSellCustomerCtx = isRetailCash ? 'Cash account' : bName;
+  const activeSeason = getActiveSeason(invoice?.invoice_date, isRetailCash);
+
+  // Derive 3 diverse IN-STOCK cross-sell items ONLY off-season (hidden during active festival)
+  const crossSells = (!activeSeason && includeRestockSuggestion !== false)
     ? deriveThreeCrossSells(
         processedItems,
         products,
         restockSuggestion || invoice?.restock_suggestion,
-        bName,
+        crossSellCustomerCtx,
         recentPurchases || customer?.recent_purchases || customer?.customerPricingHistory || invoice?.recent_purchases,
         `${invNumber}|${bName}`
       )
     : [];
   const restockStripHeight = crossSells.length > 0 ? 116 : 0;
+  const seasonalStripHeight = activeSeason ? 72 : 0;
 
   const isFullyClearedStamp = isPaid && (closingBalance === null || closingBalance <= 0.01);
   const isClearedCleanly = isSettled && (closingBalance === null || closingBalance <= 0.01) && priorBalance <= 0.01 && advanceCredit <= 0.01;
@@ -1095,7 +1103,7 @@ export const generateInvoiceCanvas = ({
   const wordsStripHeight = isClearedCleanly ? 0 : 22;
   const linksHeight = 186;
   const footerHeight = 132;
-  const height = headerHeight + 14 + custBoxHeight + 14 + tableHeight + restockStripHeight + 14 + boxHeight + wordsStripHeight + 12 + linksHeight + 12 + footerHeight;
+  const height = headerHeight + 14 + seasonalStripHeight + custBoxHeight + 14 + tableHeight + restockStripHeight + 14 + boxHeight + wordsStripHeight + 12 + linksHeight + 12 + footerHeight;
 
   const canvas = document.createElement('canvas');
   canvas.width = width * scale;
@@ -1167,9 +1175,22 @@ export const generateInvoiceCanvas = ({
       ctx.fillText(`STATUS: ${status}`, width - 225, 115);
     }
   } else {
+    const comboGroups = groupedItems.filter((g) => g.kind === 'combo');
+    const regularCount = groupedItems.filter((g) => g.kind !== 'combo').length;
+    let metaLine;
+    if (comboGroups.length > 0) {
+      const totalComboSets = comboGroups.reduce((sum, g) => sum + (parseFloat(g.combo_qty) || 1), 0);
+      const comboSetsStr = Number.isInteger(totalComboSets) ? String(totalComboSets) : String(totalComboSets);
+      const comboLabel = `${comboSetsStr} ${totalComboSets === 1 ? 'Combo' : 'Combos'}`;
+      metaLine = regularCount > 0
+        ? `${comboLabel} + ${regularCount} ${regularCount === 1 ? 'Item' : 'Items'}  •  ${itemCount} Total`
+        : `${comboLabel}  •  ${itemCount} ${itemCount === 1 ? 'Item' : 'Items'}`;
+    } else {
+      metaLine = `${itemCount} ${itemCount === 1 ? 'Item' : 'Items'}  •  ${totalUnitsStr} Units`;
+    }
     ctx.fillStyle = '#cbd5e1';
     ctx.font = `600 11px ${SANS_FONT}`;
-    ctx.fillText(`${itemCount} ${itemCount === 1 ? 'Item' : 'Items'}  •  ${totalUnitsStr} Units`, width - 225, 116);
+    ctx.fillText(fitTextToWidth(ctx, metaLine, 185), width - 225, 116);
   }
 
   // Slanted Header Status Stamp: PAID / PARTIAL PAID / ISSUED
@@ -1190,8 +1211,13 @@ export const generateInvoiceCanvas = ({
     drawSlantedStatusStamp(ctx, stampCfg);
   }
 
-  // 2. Compact Customer Info Section (Darker readable typography)
+  // 1b. Seasonal / Festival Greeting Strip (directly below header, driven by BILL date)
   let curY = headerHeight + 14;
+  if (activeSeason) {
+    curY += drawSeasonalBannerStrip(ctx, { curY, width, season: activeSeason });
+  }
+
+  // 2. Compact Customer Info Section (Darker readable typography)
   ctx.fillStyle = '#f8fafc';
   if (ctx.roundRect) {
     ctx.beginPath();

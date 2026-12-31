@@ -26,7 +26,8 @@
       "accent_border": "#fed7aa",
       "badge_color": "#9a3412",
       "offer": "Free delivery in Rayachoty above ₹1000.",
-      "products": ["Paneer", "Fresh Cream", "Packing Boxes"]
+      "products": ["Paneer", "Fresh Cream", "Packing Boxes"],
+      "retail_products": ["Paneer", "Fresh Cream", "Sweet Corn"]
     },
     {
       "id": "ramzan_2027",
@@ -39,7 +40,8 @@
       "accent_border": "#a7f3d0",
       "badge_color": "#065f46",
       "offer": "Free delivery in Rayachoty above ₹1000.",
-      "products": ["Chicken Nuggets", "Chicken Momos", "Shawarma Boxes"]
+      "products": ["Chicken Nuggets", "Chicken Momos", "Shawarma Boxes"],
+      "retail_products": ["Chicken Nuggets", "Chicken Momos", "French Fries"]
     },
     {
       "id": "eid_2027",
@@ -52,7 +54,8 @@
       "accent_border": "#99f6e4",
       "badge_color": "#b45309",
       "offer": "Free delivery in Rayachoty above ₹1000.",
-      "products": ["Fresh Cream", "Chicken Popcorn", "Chicken Boxes"]
+      "products": ["Fresh Cream", "Chicken Popcorn", "Chicken Boxes"],
+      "retail_products": ["Fresh Cream", "Chicken Popcorn", "Chicken Nuggets"]
     }
   ]
 }

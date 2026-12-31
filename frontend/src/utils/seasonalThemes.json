@@ -1,0 +1,61 @@
+{
+  "whatsapp_number": "919347453135",
+  "default_offer": "Free delivery in Rayachoty above ₹1000.",
+  "seasons": [
+    {
+      "id": "new_year_2027",
+      "name": "New Year 2027",
+      "start_date": "2026-12-28",
+      "end_date": "2027-01-05",
+      "greeting": "నూతన సంవత్సర శుభాకాంక్షలు 2027",
+      "accent_color": "#1e3a8a",
+      "accent_soft": "#eef2ff",
+      "accent_border": "#c7d2fe",
+      "badge_color": "#b45309",
+      "offer": "Free delivery in Rayachoty above ₹1000.",
+      "products": ["Pizza Base", "Mozzarella Cheese", "French Fries"]
+    },
+    {
+      "id": "sankranti_2027",
+      "name": "Sankranti 2027",
+      "start_date": "2027-01-08",
+      "end_date": "2027-01-16",
+      "greeting": "సంక్రాంతి శుభాకాంక్షలు",
+      "accent_color": "#c2410c",
+      "accent_soft": "#fff7ed",
+      "accent_border": "#fed7aa",
+      "badge_color": "#9a3412",
+      "offer": "Free delivery in Rayachoty above ₹1000.",
+      "products": ["Paneer", "Fresh Cream", "Packing Boxes"],
+      "retail_products": ["Paneer", "Fresh Cream", "Sweet Corn"]
+    },
+    {
+      "id": "ramzan_2027",
+      "name": "Ramzan 2027",
+      "start_date": "2027-02-01",
+      "end_date": "2027-03-08",
+      "greeting": "రంజాన్ ముబారక్",
+      "accent_color": "#047857",
+      "accent_soft": "#ecfdf5",
+      "accent_border": "#a7f3d0",
+      "badge_color": "#065f46",
+      "offer": "Free delivery in Rayachoty above ₹1000.",
+      "products": ["Chicken Nuggets", "Chicken Momos", "Shawarma Boxes"],
+      "retail_products": ["Chicken Nuggets", "Chicken Momos", "French Fries"]
+    },
+    {
+      "id": "eid_2027",
+      "name": "Eid 2027",
+      "start_date": "2027-03-09",
+      "end_date": "2027-03-12",
+      "greeting": "ఈద్ ముబారక్",
+      "accent_color": "#0f766e",
+      "accent_soft": "#f0fdfa",
+      "accent_border": "#99f6e4",
+      "badge_color": "#b45309",
+      "offer": "Free delivery in Rayachoty above ₹1000.",
+      "products": ["Fresh Cream", "Chicken Popcorn", "Chicken Boxes"],
+      "retail_products": ["Fresh Cream", "Chicken Popcorn", "Chicken Nuggets"]
+    }
+  ]
+}

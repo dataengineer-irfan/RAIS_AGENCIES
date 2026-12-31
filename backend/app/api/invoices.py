@@ -247,7 +247,10 @@ def get_printable_invoice(
 
     # Seasonal greeting strip strictly driven by BILL date (inv.invoice_date), never today's date
     from app.core.seasonal_invoice import get_active_season, render_seasonal_strip_html
-    active_season = get_active_season(getattr(inv, "invoice_date", None))
+    _cust_code_up = (getattr(inv, "customer_code", "") or "").upper().strip()
+    _cust_name_lo = (getattr(inv, "customer_name", "") or "").lower()
+    _is_retail_cash = _cust_code_up in ("CUST-0044", "CUST-0051") or ("cash" in _cust_name_lo) or ("walk-in" in _cust_name_lo)
+    active_season = get_active_season(getattr(inv, "invoice_date", None), is_retail=_is_retail_cash)
     seasonal_strip_html = render_seasonal_strip_html(active_season)
 
     # Render rich HTML invoice template for direct print / PDF generation
