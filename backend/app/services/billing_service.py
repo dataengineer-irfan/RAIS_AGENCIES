@@ -181,6 +181,25 @@ class BillingService:
         if not data.items:
             raise InvalidFinancialOperationException("An invoice must contain at least one line item.")
 
+        # If converting from a booked Order, lock & validate it up-front (block CANCELLED / double-convert)
+        linked_order = None
+        if data.order_id:
+            from app.models.order import Order as OrderModel
+            linked_order = db.query(OrderModel).filter(OrderModel.id == data.order_id).with_for_update().first()
+            if not linked_order:
+                raise EntityNotFoundException("Order", data.order_id)
+            if linked_order.status == "CANCELLED":
+                raise InvalidFinancialOperationException(
+                    f"Cancelled order '{linked_order.order_number}' cannot be converted to an invoice."
+                )
+            if linked_order.status == "COMPLETED":
+                existing_for_order = db.query(Invoice).filter(Invoice.order_id == linked_order.id).first()
+                if existing_for_order:
+                    return existing_for_order
+                raise InvalidFinancialOperationException(
+                    f"Order '{linked_order.order_number}' is already completed."
+                )
+
         # Prepare items data
         prepared_items = []
         for itm in data.items:
@@ -338,17 +357,17 @@ class BillingService:
 
         # Concurrency Invariant: Deduct stock in deterministic, monotonically sorted product_id order
         # to eliminate PostgreSQL deadlocks across parallel multi-terminal billing sessions.
-        if not data.order_id:
-            from app.services.inventory_service import InventoryService
-            product_deductions = defaultdict(Decimal)
-            good_returns = defaultdict(Decimal)
-            for itm in calc["items"]:
-                q_dec = Decimal(str(itm["quantity"]))
-                if q_dec > Decimal("0.00"):
-                    product_deductions[itm["product_id"]] += q_dec
-                elif q_dec < Decimal("0.00") and itm.get("return_condition", "GOOD") == "GOOD":
-                    good_returns[itm["product_id"]] += abs(q_dec)
+        from app.services.inventory_service import InventoryService
+        product_deductions = defaultdict(Decimal)
+        good_returns = defaultdict(Decimal)
+        for itm in calc["items"]:
+            q_dec = Decimal(str(itm["quantity"]))
+            if q_dec > Decimal("0.00"):
+                product_deductions[itm["product_id"]] += q_dec
+            elif q_dec < Decimal("0.00") and itm.get("return_condition", "GOOD") == "GOOD":
+                good_returns[itm["product_id"]] += abs(q_dec)
 
+        if not data.order_id:
             for pid in sorted(product_deductions.keys()):
                 InventoryService.deduct_stock_for_invoice(
                     db=db,
@@ -357,7 +376,33 @@ class BillingService:
                     invoice_number=invoice.invoice_number,
                     user_id=user_id
                 )
+        elif linked_order is not None:
+            # Order already reserved stock on booking — reconcile ONLY the delta if user adjusted items during review!
+            reserved_by_pid = defaultdict(Decimal)
+            for o_itm in (linked_order.items or []):
+                reserved_by_pid[o_itm.product_id] += Decimal(str(o_itm.quantity or "0"))
+            for pid in sorted(set(reserved_by_pid.keys()) | set(product_deductions.keys())):
+                delta = product_deductions.get(pid, Decimal("0.00")) - reserved_by_pid.get(pid, Decimal("0.00"))
+                if delta > Decimal("0.00"):
+                    InventoryService.deduct_stock_for_invoice(
+                        db=db,
+                        product_id=pid,
+                        quantity=delta,
+                        invoice_number=invoice.invoice_number,
+                        user_id=user_id
+                    )
+                elif delta < Decimal("0.00"):
+                    InventoryService.restore_stock_for_invoice(
+                        db=db,
+                        product_id=pid,
+                        quantity=abs(delta),
+                        invoice_number=invoice.invoice_number,
+                        reason=f"Order-to-Invoice edit: reduced {abs(delta)} from {linked_order.order_number}",
+                        user_id=user_id
+                    )
+            linked_order.status = "COMPLETED"
 
+        if True:
             for pid in sorted(good_returns.keys()):
                 ret_qty = good_returns[pid]
                 prod_obj = db.query(Product).filter(Product.id == pid).with_for_update().first()

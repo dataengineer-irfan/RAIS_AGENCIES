@@ -12,6 +12,8 @@ class OrderItemResponse(BaseModel):
     id: str
     product_id: str
     item_name: str
+    product_sku: Optional[str] = None
+    brand: Optional[str] = None
     packaging_unit: str
     quantity: Decimal
     unit_price: Decimal
@@ -28,6 +30,16 @@ class OrderCreate(BaseModel):
     delivery_address: Optional[str] = None
     notes: Optional[str] = None
     items: List[OrderItemCreate] = Field(..., min_length=1, description="Order must contain at least one item")
+
+class OrderUpdate(BaseModel):
+    customer_id: Optional[str] = None
+    status: Optional[str] = None
+    order_date: Optional[date] = None
+    expected_delivery_date: Optional[date] = None
+    delivery_address: Optional[str] = None
+    notes: Optional[str] = None
+    items: Optional[List[OrderItemCreate]] = Field(None, min_length=1, description="If provided, replaces all line items")
+
 
 class OrderStatusUpdate(BaseModel):
     status: str

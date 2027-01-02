@@ -20,7 +20,8 @@ import {
   AlertCircle,
   ArrowLeft,
   Share2,
-  XCircle
+  XCircle,
+  Pencil
 } from 'lucide-react';
 import { orderApi, billingApi } from '../services/api';
 import { EmptyState } from '../components/UiPolish';
@@ -28,6 +29,7 @@ import { copyToClipboard, openWhatsApp, openExternalUrl } from '../utils/mobileH
 import { shareOrderOnWhatsApp, shareInvoiceOnWhatsApp, shareInvoiceImageFile } from '../utils/whatsappShare';
 import { useAuth } from '../context/AuthContext';
 import { OrderBuilderModal } from '../components/OrderBuilderModal';
+import { InvoiceBuilderModal } from '../components/InvoiceBuilderModal';
 import { StatusBadge } from '../components/StatusBadge';
 
 export const OrdersPage = ({ onOpenBillingForInvoice }) => {
@@ -52,6 +54,8 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
 
   // Modal
   const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const [orderToEdit, setOrderToEdit] = useState(null);
+  const [orderToConvert, setOrderToConvert] = useState(null);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -104,19 +108,17 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
     setMobileView('detail');
   };
 
-  const handleConvertToInvoice = async (orderId) => {
-    setConvertingId(orderId);
-    try {
-      const inv = await orderApi.convertToInvoice(orderId);
-      setConvertedInvoiceModal(inv);
-      showToast(`Order converted to Invoice ${inv.invoice_number || 'INV'} successfully!`, 'success');
-      await loadOrders(orderId);
-    } catch (err) {
-      const msg = err.response?.data?.detail || err.message || 'Failed to convert order to invoice.';
-      showToast(msg, 'error');
-    } finally {
-      setConvertingId(null);
+  const handleConvertToInvoice = (orderOrId) => {
+    const target = typeof orderOrId === 'object' && orderOrId !== null
+      ? orderOrId
+      : (selectedOrder?.id === orderOrId ? selectedOrder : orders.find(o => o.id === orderOrId));
+    if (!target) return;
+    if (target.status === 'CANCELLED' || target.status === 'COMPLETED') {
+      showToast(`Order ${target.order_number} is ${target.status} and cannot be converted.`, 'error');
+      return;
     }
+    // Step 1: Open full Invoice Builder pre-filled with order items & agreed rates for review before issuing
+    setOrderToConvert(target);
   };
 
   const handleCancelOrder = async (ord) => {
@@ -294,7 +296,7 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
         {/* Right: + Booking CTA */}
         {hasRole(['ADMIN', 'OPERATOR']) && (
           <button
-            onClick={() => setOrderModalOpen(true)}
+            onClick={() => { setOrderToEdit(null); setOrderModalOpen(true); }}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs uppercase tracking-wider shadow-md shadow-amber-500/20 transition-all hover:scale-105 shrink-0"
           >
             <PlusCircle className="w-3.5 h-3.5" />
@@ -339,7 +341,7 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
 
           {hasRole(['ADMIN', 'OPERATOR']) && (
             <button
-              onClick={() => setOrderModalOpen(true)}
+              onClick={() => { setOrderToEdit(null); setOrderModalOpen(true); }}
               className="flex items-center gap-1 px-2.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-xs shrink-0 shadow-sm active:scale-95 transition"
               title="Create Order Booking"
             >
@@ -585,17 +587,30 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                 </div>
 
                 {/* Direct Action Chips */}
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {selectedOrder.status !== 'COMPLETED' && hasRole(['ADMIN', 'OPERATOR']) && (
-                    <button
-                      onClick={() => handleConvertToInvoice(selectedOrder.id)}
-                      disabled={convertingId === selectedOrder.id}
-                      className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1 shadow-md shadow-amber-500/20 transition-all hover:scale-105 disabled:opacity-50"
-                      title="Convert Order to Wholesale Bill"
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span>{convertingId === selectedOrder.id ? 'Converting...' : 'Convert to Invoice'}</span>
-                    </button>
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                  {selectedOrder.status !== 'COMPLETED' && selectedOrder.status !== 'CANCELLED' && hasRole(['ADMIN', 'OPERATOR']) && (
+                    <>
+                      <button
+                        onClick={() => {
+                          setOrderToEdit(selectedOrder);
+                          setOrderModalOpen(true);
+                        }}
+                        className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold flex items-center gap-1 transition-all"
+                        title="Edit quantities, rates, dates or notes"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        onClick={() => handleConvertToInvoice(selectedOrder)}
+                        disabled={convertingId === selectedOrder.id}
+                        className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1 shadow-md shadow-amber-500/20 transition-all hover:scale-105 disabled:opacity-50"
+                        title="Review, edit & convert Order to Wholesale Bill"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>{convertingId === selectedOrder.id ? 'Opening...' : 'Convert to Invoice'}</span>
+                      </button>
+                    </>
                   )}
                   <button
                     onClick={() => handlePrintOrder(selectedOrder)}
@@ -661,26 +676,26 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                           {selectedOrder.items.map((item, idx) => (
                             <div 
                               key={idx}
-                              className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-2.5 flex items-center justify-between text-xs"
+                              className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800/80 rounded-xl p-2.5 flex items-center justify-between text-xs"
                             >
                               <div className="overflow-hidden pr-2">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   {item.brand && (
-                                    <span className="font-mono text-[10px] text-amber-400 font-bold uppercase tracking-wider">{item.brand}</span>
+                                    <span className="font-mono text-[10px] text-amber-700 dark:text-amber-400 font-bold uppercase tracking-wider">{item.brand}</span>
                                   )}
                                   {item.product_sku && (
-                                    <span className="font-mono text-[10px] text-slate-400">{item.product_sku}</span>
+                                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">{item.product_sku}</span>
                                   )}
                                 </div>
-                                <h5 className="font-bold text-white text-xs truncate mt-0.5">
+                                <h5 className="font-bold text-slate-900 dark:text-white text-xs truncate mt-0.5">
                                   {item.item_name || item.item_description || item.product_name || 'Item'}
                                 </h5>
-                                <p className="text-[10px] text-slate-400 font-mono">
+                                <p className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">
                                   {item.quantity} {item.packaging_unit || 'units'} @ ₹{parseFloat(item.unit_price || 0).toFixed(2)}
                                 </p>
                               </div>
                               <div className="text-right shrink-0">
-                                <div className="font-mono font-bold text-white text-xs">
+                                <div className="font-mono font-bold text-slate-900 dark:text-white text-xs">
                                   ₹{parseFloat(item.line_total || item.total_amount || 0).toFixed(2)}
                                 </div>
                               </div>
@@ -689,16 +704,16 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                         </div>
 
                         {/* Order Subtotal & Total Banner */}
-                        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between text-xs">
+                        <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex items-center justify-between text-xs">
                           <div>
                             <span className="text-[10px] text-slate-500 uppercase font-bold block">Pricing Structure</span>
-                            <span className="text-slate-300 font-mono">
+                            <span className="text-slate-700 dark:text-slate-300 font-mono">
                               Direct Wholesale • No Tax Added
                             </span>
                           </div>
                           <div className="text-right">
                             <span className="text-[10px] text-slate-500 uppercase font-bold block">Grand Booking Total</span>
-                            <span className="text-base font-black text-amber-400 font-mono">
+                            <span className="text-base font-black text-amber-600 dark:text-amber-400 font-mono">
                               ₹{parseFloat(selectedOrder.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                             </span>
                           </div>
@@ -711,11 +726,11 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                 {/* ─── TAB 2: BOOKING & DELIVERY INFO ─── */}
                 {activeInspectorTab === 'details' && (
                   <div className="space-y-4">
-                    <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-2.5 text-xs">
-                      <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2.5 text-xs">
+                      <h4 className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                         Delivery Schedule & Logistics
                       </h4>
-                      <div className="grid grid-cols-2 gap-2.5 text-slate-300">
+                      <div className="grid grid-cols-2 gap-2.5 text-slate-700 dark:text-slate-300">
                         <div>
                           <span className="text-slate-500 text-[10px] block">Booking Date:</span>
                           <span className="font-mono font-bold">{selectedOrder.order_date}</span>
@@ -723,6 +738,10 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                         <div>
                           <span className="text-slate-500 text-[10px] block">Target Delivery Date:</span>
                           <span className="font-mono font-bold">{selectedOrder.expected_delivery_date || selectedOrder.delivery_date || 'Same Day / Immediate'}</span>
+                        </div>
+                        <div className="col-span-2">
+                          <span className="text-slate-500 text-[10px] block">Delivery Address:</span>
+                          <span className="font-medium">{selectedOrder.delivery_address || 'Standard outlet address'}</span>
                         </div>
                         <div className="col-span-2">
                           <span className="text-slate-500 text-[10px] block">Delivery Instructions / Notes:</span>
@@ -736,44 +755,60 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                 {/* ─── TAB 3: ACTION CONSOLE ─── */}
                 {activeInspectorTab === 'actions' && (
                   <div className="space-y-3">
-                    <p className="text-xs text-slate-400">
-                      Operations available for booking <strong className="text-white">{selectedOrder.order_number}</strong>:
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      Operations available for booking <strong className="text-slate-900 dark:text-white">{selectedOrder.order_number}</strong>:
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {selectedOrder.status !== 'COMPLETED' && hasRole(['ADMIN', 'OPERATOR']) && (
-                        <button
-                          onClick={() => handleConvertToInvoice(selectedOrder.id)}
-                          disabled={convertingId === selectedOrder.id}
-                          className="p-3 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-xl flex items-center gap-2.5 text-left text-amber-400 transition-all hover:scale-[1.02]"
-                        >
-                          <FileText className="w-5 h-5" />
-                          <div>
-                            <div className="font-bold text-xs text-white">Convert to Invoice</div>
-                            <span className="text-[10px] text-slate-400">Generate invoice & deduct warehouse stock</span>
-                          </div>
-                        </button>
+                      {selectedOrder.status !== 'COMPLETED' && selectedOrder.status !== 'CANCELLED' && hasRole(['ADMIN', 'OPERATOR']) && (
+                        <>
+                          <button
+                            onClick={() => {
+                              setOrderToEdit(selectedOrder);
+                              setOrderModalOpen(true);
+                            }}
+                            className="p-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/70 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl flex items-center gap-2.5 text-left text-slate-700 dark:text-slate-300 transition-all hover:scale-[1.02]"
+                          >
+                            <Pencil className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                            <div>
+                              <div className="font-bold text-xs text-slate-900 dark:text-white">Edit Booking</div>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400">Modify items, rates, qty or delivery date</span>
+                            </div>
+                          </button>
+
+                          <button
+                            onClick={() => handleConvertToInvoice(selectedOrder)}
+                            disabled={convertingId === selectedOrder.id}
+                            className="p-3 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-xl flex items-center gap-2.5 text-left text-amber-600 dark:text-amber-400 transition-all hover:scale-[1.02]"
+                          >
+                            <FileText className="w-5 h-5" />
+                            <div>
+                              <div className="font-bold text-xs text-slate-900 dark:text-white">Review &amp; Convert to Invoice</div>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400">Opens bill builder (combo, discount, payment, preview)</span>
+                            </div>
+                          </button>
+                        </>
                       )}
 
                       <button
                         onClick={() => handlePrintOrder(selectedOrder)}
-                        className="p-3 bg-blue-600/10 hover:bg-blue-600/20 border border-blue-600/30 rounded-xl flex items-center gap-2.5 text-left text-blue-400 transition-all hover:scale-[1.02]"
+                        className="p-3 bg-blue-600/10 hover:bg-blue-600/20 border border-blue-600/30 rounded-xl flex items-center gap-2.5 text-left text-blue-600 dark:text-blue-400 transition-all hover:scale-[1.02]"
                       >
                         <Printer className="w-5 h-5" />
                         <div>
-                          <div className="font-bold text-xs text-white">Print / PDF Order Slip</div>
-                          <span className="text-[10px] text-slate-400">Open official wholesale order confirmation</span>
+                          <div className="font-bold text-xs text-slate-900 dark:text-white">Print / PDF Order Slip</div>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">Open official wholesale order confirmation</span>
                         </div>
                       </button>
 
                       <button
                         onClick={() => handleSendWhatsAppConfirmation(selectedOrder)}
-                        className="p-3 bg-emerald-600/10 hover:bg-emerald-600/20 border border-emerald-600/30 rounded-xl flex items-center gap-2.5 text-left text-emerald-400 transition-all hover:scale-[1.02]"
+                        className="p-3 bg-emerald-600/10 hover:bg-emerald-600/20 border border-emerald-600/30 rounded-xl flex items-center gap-2.5 text-left text-emerald-600 dark:text-emerald-400 transition-all hover:scale-[1.02]"
                       >
                         <MessageSquare className="w-5 h-5" />
                         <div>
-                          <div className="font-bold text-xs text-white">Send WhatsApp Summary</div>
-                          <span className="text-[10px] text-slate-400">Dispatch booking confirmation slip</span>
+                          <div className="font-bold text-xs text-slate-900 dark:text-white">Send WhatsApp Summary</div>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">Dispatch booking confirmation slip</span>
                         </div>
                       </button>
 
@@ -781,12 +816,12 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
                         <button
                           onClick={() => handleCancelOrder(selectedOrder)}
                           disabled={cancellingId === selectedOrder.id}
-                          className="p-3 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-xl flex items-center gap-2.5 text-left text-rose-400 transition-all hover:scale-[1.02] disabled:opacity-50"
+                          className="p-3 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-xl flex items-center gap-2.5 text-left text-rose-600 dark:text-rose-400 transition-all hover:scale-[1.02] disabled:opacity-50"
                         >
-                          <XCircle className="w-5 h-5 text-rose-400" />
+                          <XCircle className="w-5 h-5 text-rose-500 dark:text-rose-400" />
                           <div>
-                            <div className="font-bold text-xs text-white">Cancel Booking</div>
-                            <span className="text-[10px] text-slate-400">Void order & restore warehouse inventory</span>
+                            <div className="font-bold text-xs text-slate-900 dark:text-white">Cancel Booking</div>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400">Void order &amp; restore warehouse inventory</span>
                           </div>
                         </button>
                       )}
@@ -805,13 +840,27 @@ export const OrdersPage = ({ onOpenBillingForInvoice }) => {
 
       </div>
 
-      {/* ─── ORDER BUILDER MODAL ─── */}
+      {/* ─── ORDER BUILDER MODAL (Create + Edit; keeps success screen visible until Done) ─── */}
       <OrderBuilderModal
         isOpen={orderModalOpen}
-        onClose={() => setOrderModalOpen(false)}
-        onOrderCreated={(newOrd) => {
+        orderToEdit={orderToEdit}
+        onClose={() => {
           setOrderModalOpen(false);
+          setOrderToEdit(null);
+        }}
+        onOrderCreated={(newOrd) => {
           loadOrders(newOrd?.id);
+        }}
+      />
+
+      {/* ─── REVIEW & CONVERT ORDER TO INVOICE MODAL (Full InvoiceBuilderModal power) ─── */}
+      <InvoiceBuilderModal
+        isOpen={Boolean(orderToConvert)}
+        orderToConvert={orderToConvert}
+        onClose={() => setOrderToConvert(null)}
+        onInvoiceCreated={(inv) => {
+          showToast(`Order converted to Invoice ${inv?.invoice_number || 'INV'}!`, 'success');
+          if (orderToConvert?.id) loadOrders(orderToConvert.id);
         }}
       />
 

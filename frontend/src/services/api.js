@@ -464,6 +464,10 @@ export const orderApi = {
     const res = await api.post('/orders', data);
     return res.data;
   },
+  update: async (id, data) => {
+    const res = await api.put(`/orders/${id}`, data);
+    return res.data;
+  },
   convertToInvoice: async (id) => {
     const res = await api.post(`/orders/${id}/convert-to-invoice`);
     return res.data;

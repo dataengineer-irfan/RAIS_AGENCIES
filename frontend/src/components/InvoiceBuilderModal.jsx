@@ -31,10 +31,12 @@ export const InvoiceBuilderModal = ({
   preselectedCustomer = null,
   preselectedProduct = null,
   invoiceToEdit = null,   // Pass existing invoice object to enter Edit Bill mode
+  orderToConvert = null,  // Pass booked Order object to review & convert to Invoice
   initialVoiceData = null
 }) => {
   useBodyScrollLock(isOpen);
   const isEditMode = Boolean(invoiceToEdit?.id);
+  const isOrderConvertMode = !isEditMode && Boolean(orderToConvert?.id);
   const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -191,6 +193,48 @@ export const InvoiceBuilderModal = ({
               combo_group_id: itm.combo_group_id || null,
               combo_label: itm.combo_label || null,
               combo_qty: itm.combo_qty ? parseFloat(itm.combo_qty) : null
+            };
+          }));
+        } else {
+          setItems([{ product_id: '', quantity: 1, unit_price: 0, discount_rate: 0, packaging_unit: 'PKT' }]);
+        }
+        return;
+      }
+
+      // ─── CONVERT FROM ORDER MODE: Pre-fill customer, rates & items for 1-step review ───
+      if (isOrderConvertMode && orderToConvert) {
+        setCustomerId(orderToConvert.customer_id || '');
+        setInvoiceDate(getLocalDateString());
+        setDueDate(getLocalDateString());
+        setInvoiceDiscount('0');
+        setCollectedAmount('');
+        setCollectionLockMode('none');
+        setMarkAsPaid(false);
+        setIsSplitPayment(false);
+        setUpiSplitAmount('');
+        setCashSplitAmount('');
+        setPaymentTerms('Cash on Delivery / Immediate Settlement');
+        const ordNote = `From Order ${orderToConvert.order_number}${orderToConvert.notes ? ` — ${orderToConvert.notes}` : ''}`;
+        setNotes(ordNote);
+        setShowNotes(true);
+        setWalkinName('');
+        setWalkinPhone('');
+        setWalkinAddress('');
+        setAutoCreditSwitchNotice('');
+        setComboPanelOpen(false);
+        setComboSelectedIndices([]);
+        setComboLabelInput('');
+        setComboQtyInput('1');
+        setComboPriceInput('');
+        if (Array.isArray(orderToConvert.items) && orderToConvert.items.length > 0) {
+          setItems(orderToConvert.items.map((itm) => {
+            const matched = prodData.find((p) => p.id === itm.product_id);
+            return {
+              product_id: itm.product_id,
+              quantity: parseFloat(itm.quantity) || 1,
+              unit_price: parseFloat(itm.unit_price) || (matched ? parseFloat(matched.base_price || 0) : 0),
+              discount_rate: 0,
+              packaging_unit: itm.packaging_unit || matched?.packaging_unit || 'PKT',
             };
           }));
         } else {
@@ -849,10 +893,20 @@ export const InvoiceBuilderModal = ({
     if (!validateForm()) return;
 
     // Check for exceeding warehouse stock items (Forgot inward stock protection)
+    // When converting a booked Order, add back that order's already-reserved qty to avoid false shortfalls.
     if (!bypassStockWarning && !isEditMode) {
+      const orderReserved = {};
+      if (isOrderConvertMode && Array.isArray(orderToConvert?.items)) {
+        orderToConvert.items.forEach((oItm) => {
+          if (oItm?.product_id) {
+            orderReserved[oItm.product_id] = (orderReserved[oItm.product_id] || 0) + (parseFloat(oItm.quantity) || 0);
+          }
+        });
+      }
       const exceeding = (items || []).map((itm, idx) => {
+        if (itm.is_return) return null;
         const prod = (products || []).find(p => p.id === itm.product_id);
-        const curStock = parseFloat(prod?.current_stock ?? 0);
+        const curStock = parseFloat(prod?.current_stock ?? 0) + (orderReserved[itm.product_id] || 0);
         const qtyVal = parseFloat(itm.quantity || 0);
         if (prod && qtyVal > curStock) {
           return {
@@ -1000,6 +1054,7 @@ export const InvoiceBuilderModal = ({
         const isCashWalkinSelected = isAnyCashOrWalkInAccount(selectedCustomerObj);
         const payload = {
           customer_id: customerId,
+          ...(isOrderConvertMode && orderToConvert?.id ? { order_id: orderToConvert.id } : {}),
           invoice_date: invoiceDate,
           due_date: dueDate,
           discount_amount: parseFloat(invoiceDiscount) || 0,
