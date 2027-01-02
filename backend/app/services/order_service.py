@@ -128,9 +128,10 @@ class OrderService:
 
     @staticmethod
     def update_order(db: Session, order_id: str, data: OrderUpdate, user_id: Optional[str] = None) -> Order:
-        order = db.query(Order).options(
-            joinedload(Order.items)
-        ).filter(or_(Order.id == order_id, Order.order_number == order_id)).with_for_update().first()
+        # Note: lock ONLY the Order row (no joinedload) — PostgreSQL forbids FOR UPDATE on outer joins.
+        order = db.query(Order).filter(
+            or_(Order.id == order_id, Order.order_number == order_id)
+        ).with_for_update().first()
         if not order:
             raise EntityNotFoundException("Order", order_id)
         if order.status in ("COMPLETED", "CANCELLED"):
